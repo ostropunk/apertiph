@@ -104,7 +104,7 @@ Snaps offers; it never calls ostrobar.
 
 Each one is usable on its own and ends with its tests passing.
 
-1. **Viewer:** open a file or folder; next/previous, zoom, pan, full screen, info panel; keys and
+1. **Viewer** (done 2026-12-07): open a file or folder; next/previous, zoom, pan, full screen, info panel; keys and
    screen reader names for all of it. JPEG, PNG, WebP, GIF (animated), BMP, TIFF.
 2. **Library and grid:** add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
 3. **Organising:** tags, ratings, favourites, gathered albums, views; copy/move/rename/trash.

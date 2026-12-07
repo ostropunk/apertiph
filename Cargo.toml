@@ -1,0 +1,19 @@
+[package]
+name = "snaps"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "A picture viewer that can also organise"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "ico", "tga", "qoi", "pnm", "rayon"] }
+kamadak-exif = "0.6"
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[profile.dev.package."*"]
+opt-level = 3

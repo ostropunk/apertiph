@@ -1,0 +1,172 @@
+//! Which pictures a folder holds, and in which order.
+
+use std::cmp::Ordering;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// File name endings Snaps lists in a folder. A file opened by name is shown whatever its name.
+pub const EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "gif", "bmp", "tif", "tiff", "ico", "tga", "qoi",
+    "ppm", "pgm", "pbm", "pam", "pnm",
+];
+
+pub fn is_picture(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The pictures directly in `dir` (not in sub-folders), hidden files left out, in natural
+/// name order.
+pub fn pictures_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| is_picture(p) && !is_hidden(p) && p.is_file())
+        .collect();
+    files.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
+    Ok(files)
+}
+
+/// Compares names the way people count: "img2" before "img10", case ignored.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        s.push(c);
+                        it.next();
+                    }
+                    s
+                };
+                let (n, m) = (take(&mut x), take(&mut y));
+                let (n, m) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
+                match n.len().cmp(&m.len()).then_with(|| n.cmp(m)) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+            }
+            (Some(c), Some(d)) => {
+                match c.to_lowercase().cmp(d.to_lowercase()) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// What to show after opening some paths: the list to step through and where to start.
+#[derive(Debug, PartialEq)]
+pub struct Opened {
+    pub files: Vec<PathBuf>,
+    pub index: usize,
+}
+
+/// One folder: its pictures from the first. One file: its folder's pictures, starting at it.
+/// Several paths: those files (and the pictures of any folders among them), in the order given.
+pub fn open(paths: &[PathBuf]) -> io::Result<Opened> {
+    match paths {
+        [] => Ok(Opened { files: vec![], index: 0 }),
+        [one] if one.is_dir() => Ok(Opened { files: pictures_in(one)?, index: 0 }),
+        [one] => {
+            if !one.is_file() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "no such file"));
+            }
+            let parent = one.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let mut files = pictures_in(parent).unwrap_or_default();
+            let index = match files.iter().position(|f| f.file_name() == one.file_name()) {
+                Some(i) => i,
+                None => {
+                    // Not listed (an unknown ending, or hidden): show it anyway, in name order.
+                    let name = name_of(one);
+                    let i = files.partition_point(|f| natural_cmp(&name_of(f), &name) == Ordering::Less);
+                    files.insert(i, parent.join(one.file_name().unwrap_or_default()));
+                    i
+                }
+            };
+            Ok(Opened { files, index })
+        }
+        many => {
+            let mut files = vec![];
+            for p in many {
+                if p.is_dir() {
+                    files.extend(pictures_in(p)?);
+                } else if p.is_file() {
+                    files.push(p.clone());
+                }
+            }
+            Ok(Opened { files, index: 0 })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    #[test]
+    fn natural_order() {
+        let mut v = vec!["img10.jpg", "IMG2.jpg", "img1.jpg", "a.png", "img02.jpg", "B.png"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        // Names equal but for case or leading zeros keep a fixed order (plain byte order).
+        assert_eq!(v, ["a.png", "B.png", "img1.jpg", "IMG2.jpg", "img02.jpg", "img10.jpg"]);
+    }
+
+    #[test]
+    fn lists_pictures_only() {
+        let d = TempDir::new("list");
+        for n in ["b10.JPG", "b9.png", ".hidden.png", "notes.txt", "c.webp"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        std::fs::create_dir(d.path().join("sub.png")).unwrap();
+        let names: Vec<String> = pictures_in(d.path()).unwrap().iter().map(|p| name_of(p)).collect();
+        assert_eq!(names, ["b9.png", "b10.JPG", "c.webp"]);
+    }
+
+    #[test]
+    fn open_file_starts_at_it() {
+        let d = TempDir::new("open");
+        for n in ["1.png", "2.png", "3.png", "odd.raw"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        let o = open(&[d.path().join("2.png")]).unwrap();
+        assert_eq!(o.index, 1);
+        assert_eq!(o.files.len(), 3);
+        // A file with an ending Snaps doesn't list is still shown, in name order.
+        let o = open(&[d.path().join("odd.raw")]).unwrap();
+        assert_eq!(o.files.len(), 4);
+        assert_eq!(name_of(&o.files[o.index]), "odd.raw");
+        assert_eq!(o.index, 3);
+    }
+
+    #[test]
+    fn open_folder_and_several() {
+        let d = TempDir::new("several");
+        for n in ["a.png", "b.png"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        assert_eq!(open(&[d.path().to_path_buf()]).unwrap().files.len(), 2);
+        let o = open(&[d.path().join("b.png"), d.path().join("a.png")]).unwrap();
+        assert_eq!(o.files, [d.path().join("b.png"), d.path().join("a.png")]);
+        assert!(open(&[d.path().join("missing.png")]).is_err());
+        assert_eq!(open(&[]).unwrap().files.len(), 0);
+    }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/ostropunk/Snaps/icons/scalable/actions">
+    <file preprocess="xml-stripblanks" alias="snaps-picture-symbolic.svg">icons/snaps-picture-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-picture-missing-symbolic.svg">icons/snaps-picture-missing-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-folder-open-symbolic.svg">icons/snaps-folder-open-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-info-symbolic.svg">icons/snaps-info-symbolic.svg</file>
+  </gresource>
+</gresources>
