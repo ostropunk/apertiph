@@ -12,6 +12,27 @@ use rusqlite::Connection;
 
 use crate::{folder, library};
 
+/// Why pictures couldn't be put into the album. Shown to the user as it says.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("An album needs a name")]
+    NoName,
+    #[error("No pictures given")]
+    NoPictures,
+    #[error("“{}” isn't a file", .0.display())]
+    NotAFile(PathBuf),
+    #[error("“{}” isn't a picture Snaps can show", name_of(.0))]
+    NotAPicture(PathBuf),
+    #[error("“{}” isn't in the library: pick one of its folders", .0.display())]
+    FolderOutside(PathBuf),
+    #[error("The album's name is taken")]
+    NameTaken,
+    #[error("“{}”: {source}", name_of(.path))]
+    File { path: PathBuf, source: std::io::Error },
+    #[error("The library: {0}")]
+    Library(#[from] rusqlite::Error),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum How {
     Copy,
@@ -93,8 +114,8 @@ fn place_in(dir: &Path, from: &Path) -> std::io::Result<(PathBuf, bool)> {
     unreachable!()
 }
 
-fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<PathBuf, String> {
-    let fail = |e: std::io::Error| format!("“{}”: {e}", name_of(from));
+fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<PathBuf, Error> {
+    let fail = |source| Error::File { path: from.to_path_buf(), source };
     let (to, there) = place_in(dir, from).map_err(fail)?;
     if there {
         if moving {
@@ -112,38 +133,41 @@ fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<PathBuf, String
     Ok(to)
 }
 
-/// Does what `plan` says, or says what it needs to know first. Errors are sentences for the user.
-pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, String> {
-    let db = |e: rusqlite::Error| format!("The library: {e}");
-    let Some(album_name) = library::clean_name(&plan.album) else {
-        return Err("An album needs a name".into());
-    };
+/// Opens the library file and does what `plan` says: for a thread of its own.
+pub fn run_in_default_library(plan: &Plan) -> Result<Outcome, Error> {
+    let mut conn = library::open(&library::default_path())?;
+    run(&mut conn, plan)
+}
+
+/// Does what `plan` says, or says what it needs to know first.
+pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
+    let album_name = library::clean_name(&plan.album).ok_or(Error::NoName)?;
     if plan.files.is_empty() {
-        return Err("No pictures given".into());
+        return Err(Error::NoPictures);
     }
     for f in &plan.files {
         if !f.is_file() {
-            return Err(format!("“{}” isn't a file", f.display()));
+            return Err(Error::NotAFile(f.clone()));
         }
         if !folder::is_picture(f) {
-            return Err(format!("“{}” isn't a picture Snaps can show", name_of(f)));
+            return Err(Error::NotAPicture(f.clone()));
         }
     }
     let files: Vec<PathBuf> =
         plan.files.iter().map(|f| f.canonicalize().unwrap_or_else(|_| f.clone())).collect();
-    let roots = library::roots(conn).map_err(db)?;
+    let roots = library::roots(conn)?;
     let inside = |p: &Path| roots.iter().any(|r| p.starts_with(r));
     let outside: Vec<PathBuf> = files.iter().filter(|f| !inside(f)).cloned().collect();
-    let album = library::album_named(conn, &album_name).map_err(db)?;
+    let album = library::album_named(conn, &album_name)?;
     let remembered = match &album {
-        Some(a) => library::album_folder(conn, a.id).map_err(db)?.filter(|f| inside(f) && f.is_dir()),
+        Some(a) => library::album_folder(conn, a.id)?.filter(|f| inside(f) && f.is_dir()),
         None => None,
     };
     let to = match &plan.to {
         Some(t) => {
-            let t = t.canonicalize().map_err(|e| format!("“{}”: {e}", t.display()))?;
+            let t = t.canonicalize().map_err(|source| Error::File { path: t.clone(), source })?;
             if !inside(&t) {
-                return Err(format!("“{}” isn't in the library: pick one of its folders", t.display()));
+                return Err(Error::FolderOutside(t));
             }
             Some(t)
         }
@@ -170,7 +194,7 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, String> {
             dirs.sort();
             dirs.dedup();
             for d in dirs {
-                library::add_root(conn, &d).map_err(db)?;
+                library::add_root(conn, &d)?;
                 roots_added.push(d);
             }
         }
@@ -190,18 +214,18 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, String> {
                 force.insert(d.to_path_buf());
             }
         }
-        library::scan_with(conn, false, &force).map_err(db)?;
+        library::scan_with(conn, false, &force)?;
     }
     let id = match album {
         Some(a) => a.id,
-        None => library::create_album(conn, &album_name).map_err(db)?.ok_or("The album's name is taken")?,
+        None => library::create_album(conn, &album_name)?.ok_or(Error::NameTaken)?,
     };
     if let (Some(dir), Some(How::Copy | How::Move)) = (&to, how) {
         if remembered.as_ref() != Some(dir) {
-            library::set_album_folder(conn, id, dir).map_err(db)?;
+            library::set_album_folder(conn, id, dir)?;
         }
     }
-    let added = library::add_to_album(conn, id, &paths).map_err(db)?;
+    let added = library::add_to_album(conn, id, &paths)?;
     Ok(Outcome::Done { album: album_name, added, roots_added })
 }
 
@@ -334,6 +358,6 @@ mod tests {
         assert!(run(&mut conn, &plan("  ", &[lib.join("a.png")], None, None)).is_err());
         // A folder outside the library to copy to.
         let r = run(&mut conn, &plan("A", &[out.join("shot.png")], Some(How::Copy), Some(&out)));
-        assert!(r.unwrap_err().contains("isn't in the library"));
+        assert!(matches!(r, Err(Error::FolderOutside(_))));
     }
 }

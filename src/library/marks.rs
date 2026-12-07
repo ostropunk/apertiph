@@ -1,0 +1,270 @@
+//! What only the library knows about pictures: ratings, favourites, tags and gathered albums;
+//! and keeping it when Snaps moves a file or it goes missing.
+//!
+//! All of these take paths; pictures the library doesn't hold (outside its folders) are skipped.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{now, roots, text};
+
+fn ids(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>> {
+    let mut st = conn.prepare_cached("SELECT id FROM pictures WHERE path = ?1")?;
+    let mut out = vec![];
+    for p in paths {
+        if let Some(id) = st.query_row([p.to_string_lossy()], |r| r.get(0)).optional()? {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+pub fn set_rating(conn: &Connection, paths: &[PathBuf], rating: u8) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("UPDATE pictures SET rating = ?2 WHERE id = ?1", params![id, rating.min(5)])?;
+    }
+    Ok(ids.len())
+}
+
+pub fn set_favourite(conn: &Connection, paths: &[PathBuf], on: bool) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("UPDATE pictures SET favourite = ?2 WHERE id = ?1", params![id, on])?;
+    }
+    Ok(ids.len())
+}
+
+/// Trims, folds runs of spaces; empty is no name.
+pub fn clean_name(name: &str) -> Option<String> {
+    let n = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!n.is_empty()).then_some(n)
+}
+
+pub fn add_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
+    let Some(name) = clean_name(name) else { return Ok(0) };
+    conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
+    let tag: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))?;
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("INSERT OR IGNORE INTO picture_tags (picture, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    Ok(ids.len())
+}
+
+pub fn remove_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute(
+            "DELETE FROM picture_tags WHERE picture = ?1 AND tag = (SELECT id FROM tags WHERE name = ?2)",
+            params![id, name],
+        )?;
+    }
+    // A tag no picture carries any more is gone.
+    conn.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag FROM picture_tags)", [])?;
+    Ok(ids.len())
+}
+
+/// A tag or album with how many shown pictures it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub id: i64,
+    pub name: String,
+    pub count: usize,
+}
+
+fn named(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<Named>> {
+    let mut st = conn.prepare(sql)?;
+    let rows = st.query_map([], |r| {
+        Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize })
+    })?;
+    rows.collect()
+}
+
+pub fn tags(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
+    named(
+        conn,
+        "SELECT t.id, t.name, COUNT(p.id) FROM tags t
+         LEFT JOIN picture_tags pt ON pt.tag = t.id
+         LEFT JOIN pictures p ON p.id = pt.picture AND p.missing_since IS NULL
+         GROUP BY t.id ORDER BY t.name COLLATE NOCASE",
+    )
+}
+
+pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
+    named(
+        conn,
+        "SELECT a.id, a.name, COUNT(p.id) FROM albums a
+         LEFT JOIN album_pictures ap ON ap.album = a.id
+         LEFT JOIN pictures p ON p.id = ap.picture AND p.missing_since IS NULL
+         GROUP BY a.id ORDER BY a.name COLLATE NOCASE",
+    )
+}
+
+/// Tags on any of `paths`, each with how many of them carry it.
+pub fn tags_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<(String, usize)>> {
+    let ids = ids(conn, paths)?;
+    let mut counts: Vec<(String, usize)> = vec![];
+    let mut st = conn.prepare_cached(
+        "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1",
+    )?;
+    for id in ids {
+        for name in st.query_map([id], |r| r.get::<_, String>(0))? {
+            let name = name?;
+            match counts.iter_mut().find(|(n, _)| *n == name) {
+                Some(c) => c.1 += 1,
+                None => counts.push((name, 1)),
+            }
+        }
+    }
+    counts.sort_by_key(|c| c.0.to_lowercase());
+    Ok(counts)
+}
+
+pub fn create_album(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
+    let Some(name) = clean_name(name) else { return Ok(None) };
+    let n =
+        conn.execute("INSERT OR IGNORE INTO albums (name, created) VALUES (?1, ?2)", params![name, now()])?;
+    if n == 0 {
+        return Ok(None); // the name is taken
+    }
+    Ok(Some(conn.last_insert_rowid()))
+}
+
+/// False if the name is empty or another album has it.
+pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<bool> {
+    let Some(name) = clean_name(name) else { return Ok(false) };
+    let taken: Option<i64> =
+        conn.query_row("SELECT id FROM albums WHERE name = ?1", [&name], |r| r.get(0)).optional()?;
+    if taken.is_some_and(|t| t != id) {
+        return Ok(false);
+    }
+    conn.execute("UPDATE albums SET name = ?2 WHERE id = ?1", params![id, name])?;
+    Ok(true)
+}
+
+/// The album with this name (case doesn't matter).
+pub fn album_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<Named>> {
+    conn.query_row(
+        "SELECT a.id, a.name, (SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+                               WHERE ap.album = a.id AND p.missing_since IS NULL)
+         FROM albums a WHERE a.name = ?1",
+        [name.trim()],
+        |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize }),
+    )
+    .optional()
+}
+
+/// The folder pictures from outside the library are copied or moved into, for this album.
+pub fn album_folder(conn: &Connection, id: i64) -> rusqlite::Result<Option<PathBuf>> {
+    let f: Option<String> =
+        conn.query_row("SELECT folder FROM albums WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
+    Ok(f.map(PathBuf::from))
+}
+
+pub fn set_album_folder(conn: &Connection, id: i64, folder: &Path) -> rusqlite::Result<()> {
+    conn.execute("UPDATE albums SET folder = ?2 WHERE id = ?1", params![id, text(folder)])?;
+    Ok(())
+}
+
+/// Whether a path is inside one of the library's folders.
+pub fn in_library(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
+    Ok(roots(conn)?.iter().any(|r| path.starts_with(r)))
+}
+
+/// Whether the library has a record of this picture (found by a scan, not missing).
+pub fn known(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pictures WHERE path = ?1 AND missing_since IS NULL",
+        [path.to_string_lossy()],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
+/// The album goes; its pictures stay where they are.
+pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM albums WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Puts pictures at the end of an album (those already in it stay where they are).
+pub fn add_to_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    let mut added = 0;
+    for id in &ids {
+        added += conn.execute(
+            "INSERT OR IGNORE INTO album_pictures (album, picture, position)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM album_pictures WHERE album = ?1))",
+            params![album, id],
+        )?;
+    }
+    Ok(added)
+}
+
+pub fn remove_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    let mut n = 0;
+    for id in &ids {
+        n +=
+            conn.execute("DELETE FROM album_pictures WHERE album = ?1 AND picture = ?2", params![album, id])?;
+    }
+    Ok(n)
+}
+
+/// What only the library knows about one picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub rating: u8,
+    pub favourite: bool,
+    pub tags: Vec<String>,
+    pub albums: Vec<String>,
+}
+
+pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> {
+    let Some((id, rating, favourite)) = conn
+        .query_row(
+            "SELECT id, rating, favourite FROM pictures WHERE path = ?1",
+            [path.to_string_lossy()],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let list = |sql: &str| -> rusqlite::Result<Vec<String>> {
+        let mut st = conn.prepare_cached(sql)?;
+        let rows = st.query_map([id], |r| r.get(0))?;
+        rows.collect()
+    };
+    Ok(Some(Marks {
+        rating: rating as u8,
+        favourite,
+        tags: list(
+            "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1 ORDER BY t.name COLLATE NOCASE",
+        )?,
+        albums: list(
+            "SELECT a.name FROM albums a JOIN album_pictures ap ON ap.album = a.id WHERE ap.picture = ?1 ORDER BY a.name COLLATE NOCASE",
+        )?,
+    }))
+}
+
+/// Snaps moved or renamed a picture: the record follows it (with its marks).
+pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
+    let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    conn.execute(
+        "UPDATE pictures SET path = ?2, folder = ?3 WHERE path = ?1",
+        params![from.to_string_lossy(), to.to_string_lossy(), folder],
+    )?;
+    Ok(())
+}
+
+/// Snaps put pictures in the trash: missing from now (their marks kept a while, in case they
+/// come back from the trash).
+pub fn mark_missing(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
+    for id in ids(conn, paths)? {
+        conn.execute("UPDATE pictures SET missing_since = ?2 WHERE id = ?1", params![id, now()])?;
+    }
+    Ok(())
+}

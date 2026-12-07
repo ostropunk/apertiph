@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use crate::cli::{Request, Show};
+use crate::contract::cli::{Request, Show};
 use crate::grid::LibraryView;
 use crate::organise::{BringDone, Organiser};
 use crate::viewer::Viewer;
@@ -44,9 +44,8 @@ impl Window {
 
         let weak = Rc::downgrade(&viewer);
         library.connect_open(move |files, index| {
-            if let Some(v) = weak.upgrade() {
-                v.open_list(files, index);
-            }
+            let Some(v) = weak.upgrade() else { return };
+            v.open_list(files, index);
         });
 
         let (wv, wl, w) = (Rc::downgrade(&viewer), Rc::downgrade(&library), window.clone());
@@ -64,15 +63,17 @@ impl Window {
             let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(&viewer);
             action.connect_activate(move |_, _| {
-                if let Some(v) = weak.upgrade() {
-                    f(&v);
-                }
+                let Some(v) = weak.upgrade() else { return };
+                f(&v);
             });
             window.add_action(&action);
         };
         add("open", |v| v.open_dialog(false));
         add("open-folder", |v| v.open_dialog(true));
-        add("shortcuts", |v| v.show_shortcuts());
+        let shortcuts = gio::SimpleAction::new("shortcuts", None);
+        let w = window.clone();
+        shortcuts.connect_activate(move |_, _| crate::keys::shortcuts_dialog().present(Some(&w)));
+        window.add_action(&shortcuts);
         // F5: a slideshow of what is shown (the viewer's pictures, or the grid's), or its end.
         let slideshow = gio::SimpleAction::new("slideshow", None);
         let (wv, wl) = (Rc::downgrade(&viewer), Rc::downgrade(&library));
@@ -199,9 +200,8 @@ impl Window {
         if first && self.nav.visible_page().as_ref() == Some(&self.library.page) {
             let weak = std::rc::Rc::downgrade(&self.library);
             gtk::glib::idle_add_local_once(move || {
-                if let Some(l) = weak.upgrade() {
-                    l.take_focus();
-                }
+                let Some(l) = weak.upgrade() else { return };
+                l.take_focus();
             });
         }
     }

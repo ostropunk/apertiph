@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gtk::{gio, glib, prelude::*};
 
-use crate::bring::How;
-use crate::cli::{PlanArgs, Request, Show};
+use crate::contract::cli::{PlanArgs, Request, Show};
+use crate::library::bring::How;
 
 pub const PATH: &str = "/io/github/ostropunk/Snaps";
 pub const INTERFACE: &str = "io.github.ostropunk.Snaps";

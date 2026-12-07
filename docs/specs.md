@@ -27,10 +27,57 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Snaps, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
 | `toml` | 0.9 | MIT OR Apache-2.0 | settings; later export/import |
+| `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 Later (milestone 6), each checked again before use: `libheif-rs` (HEIC/AVIF; libheif is
 LGPL-3.0), a RAW preview reader such as `rawler` (LGPL-2.1).
+
+## The code
+
+Three layers. The lower ones never use the higher ones.
+
+**1. The core, without GTK** (unit tests in `cargo test`):
+
+| Where | What |
+|---|---|
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library); `tests.rs` |
+| `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
+| `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding, EXIF, the thumbnail cache, zoom arithmetic |
+| `settings.rs` | `settings.toml` |
+
+**2. The window** (GTK; checked by the VM tests):
+
+| Where | What |
+|---|---|
+| `window.rs` | the window: the two pages, their window actions, the requests from outside |
+| `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events` |
+| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input` |
+| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files` |
+| `keys.rs` | every key, in one table: bindings and the shortcuts window come from it |
+| `canvas.rs` | the widget that draws the picture |
+
+**3. Starting, and the outside:**
+
+| Where | What |
+|---|---|
+| `main.rs` | checks the command line, then runs `app` |
+| `app.rs` | one Snaps per session; requests from the command line and D-Bus; makes the window when needed |
+| `contract/` | `cli` (the command line), `dbus` (the interface), `style` (the user stylesheet) |
+
+How the parts are written:
+
+- A page is a plain struct (`Viewer`, `LibraryView`, `Organiser`) held in an `Rc`. Its widgets are
+  built in its `build.rs`; its methods are spread over the files in its folder by topic (one
+  `impl` block per file).
+- Callbacks hold the page weakly, so closing the window frees it: `let weak = Rc::downgrade(self);`
+  then, first thing in the callback, `let Some(v) = weak.upgrade() else { return };`. (Not
+  `glib::clone!`: formatted, it is no shorter, and async callbacks must upgrade after their
+  `await`, not before.)
+- The pages hear about changes through the organiser's `Change` events (marks, moved or trashed
+  files, folders added); the window connects the rest (`connect_open`, `connect_current`).
+- The core's errors are typed (`rusqlite::Error`, `bring::Error`); the window turns them into
+  sentences in a toast, the command line and D-Bus send them back as text.
 
 ## The library file
 

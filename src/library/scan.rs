@@ -1,0 +1,272 @@
+//! The library's folders ("roots"), and scanning them: new pictures, changed ones, moved ones
+//! (found again by their fingerprint) and missing ones (kept a while, in case they come back).
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use md5::{Digest, Md5};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{KEEP_MISSING_SECS, mtime_of, now, text};
+use crate::folder;
+
+pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
+    let mut st = conn.prepare("SELECT path FROM roots ORDER BY path")?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+    rows.map(|r| r.map(PathBuf::from)).collect()
+}
+
+pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+    if let Some(p) = text(path) {
+        conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [p])?;
+    }
+    Ok(())
+}
+
+/// Stops keeping track of a folder. Its pictures count as missing (so what only the library knows
+/// about them survives a while), unless another folder in the library still holds them.
+pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+    let Some(p) = text(path) else { return Ok(()) };
+    conn.execute("DELETE FROM roots WHERE path = ?1", [p])?;
+    let others = roots(conn)?;
+    let still_held = |f: &Path| others.iter().any(|r| f.starts_with(r));
+    let mut st = conn.prepare("SELECT path FROM folders")?;
+    let folders: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    for f in folders {
+        let fp = Path::new(&f);
+        if fp.starts_with(path) && !still_held(fp) {
+            forget_folder(conn, &f)?;
+        }
+    }
+    Ok(())
+}
+
+fn forget_folder(conn: &Connection, folder: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE pictures SET missing_since = ?2 WHERE folder = ?1 AND missing_since IS NULL",
+        params![folder, now()],
+    )?;
+    conn.execute("DELETE FROM folders WHERE path = ?1", [folder])?;
+    Ok(())
+}
+
+// --- scanning ------------------------------------------------------------------------------
+
+/// What a scan changed.
+#[derive(Debug, Default, PartialEq)]
+pub struct ScanReport {
+    pub added: usize,
+    pub updated: usize,
+    pub moved: usize,
+    pub missing: usize,
+}
+
+impl ScanReport {
+    pub fn changed(&self) -> bool {
+        self.added + self.updated + self.moved + self.missing > 0
+    }
+}
+
+/// A fingerprint that finds a picture again after a move or rename: its size and a hash of its
+/// first and last 64 KiB.
+pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
+    const PART: u64 = 64 * 1024;
+    let mut f = File::open(path)?;
+    let mut h = Md5::new();
+    h.update(size.to_le_bytes());
+    let mut buf = vec![0; PART.min(size) as usize];
+    f.read_exact(&mut buf)?;
+    h.update(&buf);
+    if size > PART {
+        let start = size.saturating_sub(PART).max(PART);
+        f.seek(SeekFrom::Start(start))?;
+        let mut tail = vec![0; (size - start) as usize];
+        f.read_exact(&mut tail)?;
+        h.update(&tail);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
+pub fn taken(path: &Path) -> Option<i64> {
+    let file = File::open(path).ok()?;
+    let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+    let f = ex
+        .get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)
+        .or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
+    let exif::Value::Ascii(parts) = &f.value else { return None };
+    let d = exif::DateTime::from_ascii(parts.first()?).ok()?;
+    let t = gtk::glib::DateTime::from_local(
+        d.year as i32,
+        d.month as i32,
+        d.day as i32,
+        d.hour as i32,
+        d.minute as i32,
+        d.second as f64,
+    )
+    .ok()?;
+    Some(t.to_unix())
+}
+
+struct NewFile {
+    path: String,
+    folder: String,
+    size: u64,
+    mtime: i64,
+}
+
+/// Brings the library up to date with the folders. Only folders whose own date changed are
+/// looked into (a file added, removed or renamed changes it), unless `full`.
+#[cfg(test)]
+pub fn scan(conn: &mut Connection, full: bool) -> rusqlite::Result<ScanReport> {
+    scan_with(conn, full, &HashSet::new())
+}
+
+/// Like [`scan`], also looking into the folders in `force` (where a file may have changed
+/// without the folder's date changing).
+pub fn scan_with(
+    conn: &mut Connection,
+    full: bool,
+    force: &HashSet<PathBuf>,
+) -> rusqlite::Result<ScanReport> {
+    let mut report = ScanReport::default();
+    let roots = roots(conn)?;
+    let known_folders: HashMap<String, i64> = {
+        let mut st = conn.prepare("SELECT path, mtime FROM folders")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+    };
+    let tx = conn.transaction()?;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut new_files = vec![];
+    for root in &roots {
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            let Some(dir_s) = text(&dir).map(str::to_string) else { continue };
+            if !seen.insert(dir_s.clone()) {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&dir) else { continue };
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let mtime = mtime_of(&meta);
+            let changed = full || force.contains(&dir) || known_folders.get(&dir_s) != Some(&mtime);
+            let mut files = vec![];
+            for e in entries.flatten() {
+                let name = e.file_name();
+                if name.to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                let Ok(ft) = e.file_type() else { continue };
+                let p = e.path();
+                if ft.is_dir() {
+                    stack.push(p);
+                } else if changed && folder::is_picture(&p) && (ft.is_file() || p.is_file()) {
+                    files.push(p);
+                }
+            }
+            if !changed {
+                continue;
+            }
+            scan_folder(&tx, &dir_s, &files, &mut new_files, &mut report)?;
+            tx.execute(
+                "INSERT INTO folders (path, mtime) VALUES (?1, ?2)
+                 ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime",
+                params![dir_s, mtime],
+            )?;
+        }
+    }
+    // Folders that are gone.
+    for f in known_folders.keys() {
+        if !seen.contains(f) {
+            let n = tx.execute(
+                "UPDATE pictures SET missing_since = ?2 WHERE folder = ?1 AND missing_since IS NULL",
+                params![f, now()],
+            )?;
+            report.missing += n;
+            tx.execute("DELETE FROM folders WHERE path = ?1", [f])?;
+        }
+    }
+    // New files last, so a picture moved from a folder scanned later is found as moved.
+    for nf in new_files {
+        let Ok(fp) = fingerprint(Path::new(&nf.path), nf.size) else { continue };
+        let taken = taken(Path::new(&nf.path));
+        let moved: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL LIMIT 1",
+                [&fp],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match moved {
+            Some(id) => {
+                tx.execute(
+                    "UPDATE pictures SET path = ?2, folder = ?3, size = ?4, mtime = ?5, taken = ?6,
+                     missing_since = NULL WHERE id = ?1",
+                    params![id, nf.path, nf.folder, nf.size as i64, nf.mtime, taken],
+                )?;
+                report.moved += 1;
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint, added)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, now()],
+                )?;
+                report.added += 1;
+            }
+        }
+    }
+    tx.execute("DELETE FROM pictures WHERE missing_since < ?1", [now() - KEEP_MISSING_SECS])?;
+    tx.commit()?;
+    Ok(report)
+}
+
+fn scan_folder(
+    tx: &rusqlite::Transaction,
+    dir: &str,
+    files: &[PathBuf],
+    new_files: &mut Vec<NewFile>,
+    report: &mut ScanReport,
+) -> rusqlite::Result<()> {
+    let known: HashMap<String, (i64, i64, bool)> = {
+        let mut st = tx
+            .prepare("SELECT path, size, mtime, missing_since IS NOT NULL FROM pictures WHERE folder = ?1")?;
+        st.query_map([dir], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
+            .collect::<Result<_, _>>()?
+    };
+    let mut here = HashSet::new();
+    for p in files {
+        let Some(ps) = text(p) else { continue };
+        let Ok(meta) = std::fs::metadata(p) else { continue };
+        let (size, mtime) = (meta.len(), mtime_of(&meta));
+        here.insert(ps.to_string());
+        match known.get(ps) {
+            Some(&(s, m, missing)) if s == size as i64 && m == mtime => {
+                if missing {
+                    // Back where it was: the same record, shown again.
+                    tx.execute("UPDATE pictures SET missing_since = NULL WHERE path = ?1", [ps])?;
+                    report.added += 1;
+                }
+            }
+            Some(_) => {
+                // Changed in place: same picture, new content.
+                let fp = fingerprint(p, size).unwrap_or_default();
+                tx.execute(
+                    "UPDATE pictures SET size = ?2, mtime = ?3, taken = ?4, fingerprint = ?5, missing_since = NULL
+                     WHERE path = ?1",
+                    params![ps, size as i64, mtime, taken(p), fp],
+                )?;
+                report.updated += 1;
+            }
+            None => new_files.push(NewFile { path: ps.to_string(), folder: dir.to_string(), size, mtime }),
+        }
+    }
+    for (path, &(_, _, missing)) in &known {
+        if !missing && !here.contains(path) {
+            tx.execute("UPDATE pictures SET missing_since = ?2 WHERE path = ?1", params![path, now()])?;
+            report.missing += 1;
+        }
+    }
+    Ok(())
+}

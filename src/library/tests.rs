@@ -1,0 +1,337 @@
+//! The library's tests, on folders of generated pictures.
+
+use super::schema::SCHEMA;
+use super::*;
+use crate::testutil::TempDir;
+use image::{ImageFormat, Rgba, RgbaImage};
+use rusqlite::{OptionalExtension, params};
+
+fn picture(path: &Path, seed: u8) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    RgbaImage::from_fn(8, 8, |x, y| Rgba([seed, x as u8, y as u8, 255]))
+        .save_with_format(path, ImageFormat::Png)
+        .unwrap();
+}
+
+fn setup(name: &str) -> (TempDir, Connection, PathBuf) {
+    let d = TempDir::new(name);
+    let conn = open(&d.path().join("lib/library.db")).unwrap();
+    let root = d.path().join("Pictures");
+    std::fs::create_dir_all(&root).unwrap();
+    add_root(&conn, &root).unwrap();
+    (d, conn, root)
+}
+
+fn names(conn: &Connection, folder: Option<&Path>) -> Vec<String> {
+    let mut v: Vec<String> = pictures(conn, folder)
+        .unwrap()
+        .iter()
+        .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn scan_finds_pictures_in_sub_folders() {
+    let (_d, mut conn, root) = setup("lib-scan");
+    picture(&root.join("a.png"), 1);
+    picture(&root.join("2024/b.png"), 2);
+    picture(&root.join("2024/summer/c.png"), 3);
+    picture(&root.join(".hidden/d.png"), 4);
+    std::fs::write(root.join("notes.txt"), "x").unwrap();
+    let r = scan(&mut conn, false).unwrap();
+    assert_eq!(r.added, 3);
+    assert_eq!(names(&conn, None), ["a.png", "b.png", "c.png"]);
+    assert_eq!(names(&conn, Some(&root.join("2024"))), ["b.png"]);
+    // Nothing changed: nothing to do.
+    assert!(!scan(&mut conn, false).unwrap().changed());
+}
+
+#[test]
+fn tree_of_folders() {
+    let (_d, mut conn, root) = setup("lib-tree");
+    picture(&root.join("2024/summer/c.png"), 3);
+    picture(&root.join("2024/b.png"), 2);
+    picture(&root.join("2023/x/y/e.png"), 5);
+    std::fs::create_dir_all(root.join("empty")).unwrap();
+    scan(&mut conn, false).unwrap();
+    let tree = folder_tree(&conn).unwrap();
+    assert_eq!(tree.len(), 1);
+    let t = &tree[0];
+    assert_eq!(t.total(), 3);
+    let kids: Vec<_> = t.children.iter().map(|c| c.path.file_name().unwrap().to_owned()).collect();
+    assert_eq!(kids, ["2023", "2024"]);
+    assert_eq!(t.children[1].count, 1);
+    assert_eq!(t.children[1].children[0].count, 1);
+    assert_eq!(t.children[0].children[0].children[0].count, 1); // 2023/x/y
+}
+
+#[test]
+fn removed_then_moved_keeps_the_record() {
+    let (_d, mut conn, root) = setup("lib-move");
+    picture(&root.join("a/one.png"), 1);
+    picture(&root.join("a/two.png"), 2);
+    scan(&mut conn, false).unwrap();
+    let id: i64 =
+        conn.query_row("SELECT id FROM pictures WHERE path LIKE '%one.png'", [], |r| r.get(0)).unwrap();
+
+    // Moved to another folder and renamed.
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    std::fs::rename(root.join("a/one.png"), root.join("b/first.png")).unwrap();
+    let r = scan(&mut conn, true).unwrap();
+    assert_eq!((r.moved, r.added), (1, 0));
+    let (id2, missing): (i64, Option<i64>) = conn
+        .query_row("SELECT id, missing_since FROM pictures WHERE path LIKE '%first.png'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(id2, id);
+    assert_eq!(missing, None);
+
+    // Deleted: remembered as missing, not shown.
+    std::fs::remove_file(root.join("a/two.png")).unwrap();
+    let r = scan(&mut conn, true).unwrap();
+    assert_eq!(r.missing, 1);
+    assert_eq!(names(&conn, None), ["first.png"]);
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM pictures", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+
+    // Back again: the same record.
+    let id: i64 =
+        conn.query_row("SELECT id FROM pictures WHERE path LIKE '%two.png'", [], |r| r.get(0)).unwrap();
+    picture(&root.join("a/two.png"), 2);
+    let r = scan(&mut conn, true).unwrap();
+    assert_eq!(r.added, 1);
+    let id2: i64 =
+        conn.query_row("SELECT id FROM pictures WHERE path LIKE '%two.png'", [], |r| r.get(0)).unwrap();
+    assert_eq!(id, id2);
+    assert_eq!(names(&conn, None), ["first.png", "two.png"]);
+}
+
+#[test]
+fn missing_for_long_is_dropped() {
+    let (_d, mut conn, root) = setup("lib-purge");
+    picture(&root.join("a.png"), 1);
+    scan(&mut conn, false).unwrap();
+    conn.execute("UPDATE pictures SET missing_since = ?1", [now() - KEEP_MISSING_SECS - 10]).unwrap();
+    scan(&mut conn, false).unwrap();
+    let count =
+        |c: &Connection| c.query_row("SELECT COUNT(*) FROM pictures", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(&conn), 0);
+    // A full scan finds the file again, as new.
+    assert_eq!(scan(&mut conn, true).unwrap().added, 1);
+    assert_eq!(count(&conn), 1);
+}
+
+#[test]
+fn changed_in_place_is_updated() {
+    let (_d, mut conn, root) = setup("lib-update");
+    picture(&root.join("a.png"), 1);
+    scan(&mut conn, false).unwrap();
+    // A bigger picture under the same name.
+    RgbaImage::from_pixel(64, 64, Rgba([9, 9, 9, 255])).save(root.join("a.png")).unwrap();
+    let r = scan(&mut conn, true).unwrap();
+    assert_eq!(r.updated, 1);
+}
+
+#[test]
+fn remove_root_forgets_its_pictures() {
+    let (d, mut conn, root) = setup("lib-remove");
+    picture(&root.join("a.png"), 1);
+    let other = d.path().join("Other");
+    picture(&other.join("b.png"), 2);
+    add_root(&conn, &other).unwrap();
+    scan(&mut conn, false).unwrap();
+    assert_eq!(names(&conn, None), ["a.png", "b.png"]);
+    remove_root(&conn, &other).unwrap();
+    assert_eq!(names(&conn, None), ["a.png"]);
+    assert_eq!(roots(&conn).unwrap(), std::slice::from_ref(&root));
+    // A nested root keeps pictures that its parent root still holds.
+    add_root(&conn, &root.join("sub")).unwrap();
+    picture(&root.join("sub/c.png"), 3);
+    scan(&mut conn, false).unwrap();
+    remove_root(&conn, &root.join("sub")).unwrap();
+    assert_eq!(names(&conn, None), ["a.png", "c.png"]);
+}
+
+#[test]
+fn fingerprints() {
+    let d = TempDir::new("lib-fp");
+    let (a, b) = (d.path().join("a"), d.path().join("b"));
+    std::fs::write(&a, vec![7u8; 200_000]).unwrap();
+    std::fs::write(&b, vec![7u8; 200_000]).unwrap();
+    assert_eq!(fingerprint(&a, 200_000).unwrap(), fingerprint(&b, 200_000).unwrap());
+    let mut v = vec![7u8; 200_000];
+    v[199_999] = 8; // differs only at the end
+    std::fs::write(&b, v).unwrap();
+    assert_ne!(fingerprint(&a, 200_000).unwrap(), fingerprint(&b, 200_000).unwrap());
+    std::fs::write(&b, b"tiny").unwrap();
+    assert_eq!(fingerprint(&b, 4).unwrap().len(), 32);
+}
+
+/// Timing, not run by default: `cargo test --release rescan_speed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn rescan_speed() {
+    let (_d, mut conn, root) = setup("lib-speed");
+    picture(&root.join("seed.png"), 1);
+    let seed = std::fs::read(root.join("seed.png")).unwrap();
+    for f in 0..400 {
+        let dir = root.join(format!("{}/{f}", f / 20));
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..50 {
+            let mut bytes = seed.clone();
+            bytes.extend_from_slice(format!("{f}-{i}").as_bytes()); // unique fingerprints
+            std::fs::write(dir.join(format!("{i}.png")), bytes).unwrap();
+        }
+    }
+    let t = std::time::Instant::now();
+    let r = scan(&mut conn, false).unwrap();
+    println!("first scan of {} pictures: {} ms", r.added, t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    assert!(!scan(&mut conn, false).unwrap().changed());
+    println!("rescan, nothing changed: {} ms", t.elapsed().as_millis());
+}
+
+fn three(name: &str) -> (TempDir, Connection, Vec<PathBuf>) {
+    let (d, mut conn, root) = setup(name);
+    let paths: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| root.join(format!("{n}.png"))).collect();
+    for (i, p) in paths.iter().enumerate() {
+        picture(p, i as u8);
+    }
+    scan(&mut conn, false).unwrap();
+    (d, conn, paths)
+}
+
+fn view_names(conn: &Connection, v: &View) -> Vec<String> {
+    pictures_in(conn, v)
+        .unwrap()
+        .iter()
+        .map(|p| p.path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn an_old_library_is_brought_up_to_date() {
+    let d = TempDir::new("lib-migrate");
+    let db = d.path().join("old.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("PRAGMA user_version = 1;").unwrap();
+        c.execute("INSERT INTO pictures (path, folder, size, mtime, fingerprint) VALUES ('/x/a.png', '/x', 1, 42, 'f')", [])
+            .unwrap();
+    }
+    let c = open(&db).unwrap();
+    let (added, rating): (i64, i64) =
+        c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((added, rating), (42, 0));
+    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 3);
+    let folder: Option<String> =
+        c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
+    assert_eq!(folder, None); // the column is there
+    drop(c);
+    open(&db).unwrap(); // opening again changes nothing
+}
+
+#[test]
+fn ratings_and_favourites() {
+    let (_d, conn, p) = three("lib-rate");
+    set_rating(&conn, &p[..2], 4).unwrap();
+    set_rating(&conn, &p[1..2], 9).unwrap(); // at most 5
+    set_favourite(&conn, &p[2..], true).unwrap();
+    assert_eq!(view_names(&conn, &View::Rated(4)), ["b", "a"]); // best first
+    assert_eq!(view_names(&conn, &View::Favourites), ["c"]);
+    let (fav, recent, rated) = view_counts(&conn).unwrap();
+    assert_eq!((fav, recent, rated), (1, 3, [2, 2, 2, 2, 1]));
+    let pics = pictures_in(&conn, &View::All).unwrap();
+    assert!(pics.iter().any(|x| x.rating == 5 && !x.favourite));
+    // Not in the library: skipped.
+    assert_eq!(set_rating(&conn, &[PathBuf::from("/nowhere.png")], 3).unwrap(), 0);
+}
+
+#[test]
+fn tags_come_and_go() {
+    let (_d, conn, p) = three("lib-tags");
+    add_tag(&conn, &p, "  Summer   holiday ").unwrap();
+    add_tag(&conn, &p[..1], "summer HOLIDAY").unwrap(); // the same tag, case aside
+    add_tag(&conn, &p[..1], "Cat").unwrap();
+    let t = tags(&conn).unwrap();
+    assert_eq!(
+        t.iter().map(|t| (t.name.as_str(), t.count)).collect::<Vec<_>>(),
+        [("Cat", 1), ("Summer holiday", 3)]
+    );
+    assert_eq!(view_names(&conn, &View::Tag(t[0].id)), ["a"]);
+    assert_eq!(tags_of(&conn, &p[..2]).unwrap(), [("Cat".to_string(), 1), ("Summer holiday".to_string(), 2)]);
+    remove_tag(&conn, &p[..1], "Cat").unwrap();
+    assert_eq!(tags(&conn).unwrap().len(), 1); // nobody carries "Cat": gone
+    assert!(add_tag(&conn, &p, "   ").unwrap() == 0);
+}
+
+#[test]
+fn albums_keep_their_order() {
+    let (_d, conn, p) = three("lib-albums");
+    let id = create_album(&conn, "Best of").unwrap().unwrap();
+    assert_eq!(create_album(&conn, "best OF").unwrap(), None); // the name is taken
+    add_to_album(&conn, id, &[p[2].clone(), p[0].clone()]).unwrap();
+    assert_eq!(add_to_album(&conn, id, &[p[0].clone(), p[1].clone()]).unwrap(), 1);
+    assert_eq!(view_names(&conn, &View::Album(id)), ["c", "a", "b"]);
+    remove_from_album(&conn, id, &p[..1]).unwrap();
+    assert_eq!(view_names(&conn, &View::Album(id)), ["c", "b"]);
+    assert_eq!(albums(&conn).unwrap()[0].count, 2);
+    let other = create_album(&conn, "Other").unwrap().unwrap();
+    assert!(!rename_album(&conn, other, "best of").unwrap());
+    assert!(rename_album(&conn, other, "Later").unwrap());
+    assert_eq!(marks(&conn, &p[2]).unwrap().unwrap().albums, ["Best of"]);
+    delete_album(&conn, id).unwrap();
+    assert_eq!(albums(&conn).unwrap().len(), 1);
+    assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 3); // the pictures stay
+}
+
+#[test]
+fn marks_follow_a_move_and_survive_the_trash() {
+    let (_d, mut conn, p) = three("lib-marks");
+    add_tag(&conn, &p[..1], "Cat").unwrap();
+    set_rating(&conn, &p[..1], 3).unwrap();
+    let to = p[0].with_file_name("renamed.png");
+    std::fs::rename(&p[0], &to).unwrap();
+    moved(&conn, &p[0], &to).unwrap();
+    let m = marks(&conn, &to).unwrap().unwrap();
+    assert_eq!((m.rating, m.tags), (3, vec!["Cat".to_string()]));
+    assert!(!scan(&mut conn, true).unwrap().changed()); // the scan agrees
+
+    // Into the trash and back.
+    let held = std::fs::read(&to).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    mark_missing(&conn, std::slice::from_ref(&to)).unwrap();
+    assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 2);
+    std::fs::write(&to, held).unwrap();
+    scan(&mut conn, true).unwrap();
+    assert_eq!(marks(&conn, &to).unwrap().unwrap().tags, ["Cat"]);
+}
+
+#[test]
+fn dates_by_year_and_month() {
+    let (_d, conn, p) = three("lib-dates");
+    let at = |y, m| gtk::glib::DateTime::from_local(y, m, 15, 12, 0, 0.0).unwrap().to_unix();
+    conn.execute(
+        "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+        params![p[0].to_string_lossy(), at(2023, 7)],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+        params![p[1].to_string_lossy(), at(2023, 2)],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+        params![p[2].to_string_lossy(), at(2021, 7)],
+    )
+    .unwrap();
+    assert_eq!(dates(&conn).unwrap(), [(2023, vec![(7, 1), (2, 1)]), (2021, vec![(7, 1)])]);
+    assert_eq!(view_names(&conn, &View::Year(2023)), ["a", "b"]);
+    assert_eq!(view_names(&conn, &View::Month(2021, 7)), ["c"]);
+}

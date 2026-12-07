@@ -1,0 +1,183 @@
+//! The library page's own actions (`library.…`): add and remove folders, albums, select all.
+
+use super::*;
+
+impl LibraryView {
+    pub(super) fn add_actions(self: &Rc<Self>, pictures_dir: Option<PathBuf>) {
+        let group = gio::SimpleActionGroup::new();
+        let add = gio::SimpleAction::new("add-folder", None);
+        let weak = Rc::downgrade(self);
+        add.connect_activate(move |_, _| {
+            let Some(v) = weak.upgrade() else { return };
+            let dialog = gtk::FileDialog::builder().title("Add Folder to Library").modal(true).build();
+            glib::spawn_future_local(async move {
+                if let Some(path) =
+                    dialog.select_folder_future(Some(&v.window)).await.ok().and_then(|f| f.path())
+                {
+                    v.add_root(path);
+                }
+            });
+        });
+        group.add_action(&add);
+        let add_pics = gio::SimpleAction::new("add-pictures-dir", None);
+        let weak = Rc::downgrade(self);
+        add_pics.connect_activate(move |_, _| {
+            if let (Some(v), Some(dir)) = (weak.upgrade(), pictures_dir.clone()) {
+                v.add_root(dir);
+            }
+        });
+        group.add_action(&add_pics);
+        let remove = self.remove_action.clone();
+        let weak = Rc::downgrade(self);
+        remove.connect_activate(move |_, _| {
+            let Some(v) = weak.upgrade() else { return };
+            v.confirm_remove();
+        });
+        group.add_action(&remove);
+        let simple = |name: &str, f: fn(&Rc<LibraryView>)| {
+            let a = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            a.connect_activate(move |_, _| {
+                let Some(v) = weak.upgrade() else { return };
+                f(&v);
+            });
+            a
+        };
+        group.add_action(&simple("new-album", |v| {
+            let weak = Rc::downgrade(v);
+            v.organiser.ask_name("New Album", "Make", "", move |name| {
+                let Some(v) = weak.upgrade() else { return };
+                match library::create_album(&v.conn, &name) {
+                    Ok(Some(id)) => {
+                        *v.current.borrow_mut() = (View::Album(id), name.clone());
+                        v.organiser.tell(&format!("New album “{name}”: add pictures with Add to Album"));
+                        v.refresh();
+                    }
+                    Ok(None) => v.organiser.tell("An album has that name already"),
+                    Err(e) => v.organiser.tell(&format!("Couldn't make the album: {e}")),
+                }
+            });
+        }));
+        group.add_action(&simple("select-all", |v| {
+            v.grid_sel.select_all();
+        }));
+        let [rename, delete] = self.album_actions.clone();
+        let weak = Rc::downgrade(self);
+        rename.connect_activate(move |_, _| {
+            let Some(v) = weak.upgrade() else { return };
+            let (View::Album(id), old) = v.current.borrow().clone() else { return };
+            let w = Rc::downgrade(&v);
+            v.organiser.ask_name(&format!("Rename “{old}”"), "Rename", &old, move |name| {
+                let Some(v) = w.upgrade() else { return };
+                match library::rename_album(&v.conn, id, &name) {
+                    Ok(true) => {
+                        v.current.borrow_mut().1 = name.clone();
+                        v.organiser.tell(&format!("Album renamed to “{name}”"));
+                        v.refresh();
+                    }
+                    Ok(false) => v.organiser.tell("Another album has that name"),
+                    Err(e) => v.organiser.tell(&format!("Couldn't rename it: {e}")),
+                }
+            });
+        });
+        group.add_action(&rename);
+        let weak = Rc::downgrade(self);
+        delete.connect_activate(move |_, _| {
+            let Some(v) = weak.upgrade() else { return };
+            let (View::Album(id), name) = v.current.borrow().clone() else { return };
+            let dialog = adw::AlertDialog::new(
+                Some(&format!("Delete the album “{name}”?")),
+                Some("Its pictures stay where they are, with their tags and ratings."),
+            );
+            dialog.add_responses(&[("cancel", "Cancel"), ("delete", "Delete Album")]);
+            dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_close_response("cancel");
+            let w = Rc::downgrade(&v);
+            dialog.connect_response(None, move |_, r| {
+                if let Some(v) = w.upgrade().filter(|_| r == "delete") {
+                    let _ = library::delete_album(&v.conn, id);
+                    *v.current.borrow_mut() = (View::All, "All Pictures".into());
+                    v.organiser.tell(&format!("Album “{name}” deleted"));
+                    v.refresh();
+                }
+            });
+            dialog.present(Some(&v.window));
+        });
+        group.add_action(&delete);
+        self.page.insert_action_group("library", Some(&group));
+
+        // The picture actions act on the grid's selection.
+        let weak = Rc::downgrade(self);
+        let weak2 = Rc::downgrade(self);
+        let pic = self.organiser.actions(
+            move || weak.upgrade().map(|v| v.selected_paths()).unwrap_or_default(),
+            move || match weak2.upgrade()?.current.borrow().0 {
+                View::Album(id) => Some(id),
+                _ => None,
+            },
+        );
+        self.page.insert_action_group("pic", Some(&pic));
+        *self.pic_actions.borrow_mut() = Some(pic);
+        self.page.add_controller(crate::keys::page_keys("pic."));
+    }
+
+    pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
+        let sel = self.grid_sel.selection();
+        (0..sel.size())
+            .filter_map(|i| self.pictures.item(sel.nth(i as u32)))
+            .filter_map(|o| picture_of(&o))
+            .map(|p| p.path)
+            .collect()
+    }
+
+    pub(super) fn add_root(&self, path: PathBuf) {
+        // Afterwards, all pictures: the new ones among them.
+        *self.current.borrow_mut() = (View::All, "All Pictures".into());
+        self.scanner.send(Command::AddRoot(path));
+    }
+
+    pub(super) fn selected_place(&self) -> Option<Place> {
+        self.sidebar_sel.selected_item().and_then(|o| place_of(&o))
+    }
+
+    pub(super) fn confirm_remove(self: &Rc<Self>) {
+        let Some(Place::Folder { node, root: true }) = self.selected_place() else { return };
+        let name = Place::Folder { node: node.clone(), root: true }.label();
+        let dialog = adw::AlertDialog::new(
+            Some(&format!("Remove “{name}” from the library?")),
+            Some("Its pictures stay where they are; Snaps just stops showing them here."),
+        );
+        dialog.add_responses(&[("cancel", "Cancel"), ("remove", "Remove")]);
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if let Some(v) = weak.upgrade().filter(|_| response == "remove") {
+                *v.current.borrow_mut() = (View::All, "All Pictures".into());
+                v.scanner.send(Command::RemoveRoot(node.path.clone()));
+            }
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    pub(super) fn update_remove_button(&self) {
+        let root = matches!(self.selected_place(), Some(Place::Folder { root: true, .. }));
+        self.remove_action.set_enabled(root);
+        self.remove_button.set_visible(root);
+        let album = matches!(self.current.borrow().0, View::Album(_));
+        for a in &self.album_actions {
+            a.set_enabled(album);
+        }
+        if let Some(a) = self
+            .pic_actions
+            .borrow()
+            .as_ref()
+            .and_then(|g| g.lookup_action("remove-from-album"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            a.set_enabled(album);
+        }
+    }
+}
