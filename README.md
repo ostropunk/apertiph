@@ -4,7 +4,7 @@ A picture viewer for Linux that can also organise. Your folders are your albums;
 top adds tags, ratings and albums gathered from several folders. It never changes your files unless
 you ask.
 
-Early days: the viewer, the library and organising work (milestones 1–3). See
+Early days: the viewer, the library, organising and the command line work (milestones 1–4). See
 [docs/design.md](docs/design.md) for what it will do and [docs/specs.md](docs/specs.md) for what
 it is built from.
 
@@ -55,8 +55,29 @@ its first picture. Pictures can also be dropped onto the window.
 | Escape, Alt+Left | back to the library |
 | q, Ctrl+w | close |
 
+**Slideshow.** F5 (or ☰ → Slideshow) shows the viewer's pictures, or the grid's from the chosen
+one, in full screen, round and round. Space pauses, Escape or F5 stops; ☰ → Slideshow Interval
+sets the seconds (3, 5, 10 or 30, remembered).
+
 With the pointer: Ctrl+wheel or pinch zooms, the wheel steps through pictures (scrolls when zoomed
 in), dragging moves a zoomed picture, a double click switches between fit and 100%.
+
+**From the command line** (a running Snaps gets it; `snaps --help` for all):
+
+| Command | Does |
+|---|---|
+| `snaps [FILE\|FOLDER]…` | show them in the viewer |
+| `snaps --album NAME` / `--folder PATH` | show an album / a library folder in the grid |
+| `snaps add-to-album NAME FILE…` | put pictures into an album (made if needed), no window |
+| `snaps slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
+
+An album holds only library pictures. For one from outside the library, `add-to-album` asks
+whether to copy or move it into a library folder (the album remembers which) or to add its folder
+to the library; `--copy`, `--move` or `--add-folder` (and `--to FOLDER`) decide up front.
+
+Other programs can do the same over D-Bus (`io.github.ostropunk.Snaps`, see
+[docs/specs.md](docs/specs.md#d-bus)), and read the picture on screen. A stylesheet in
+`~/.config/snaps/style.css` goes over the theme, and is read again whenever it changes.
 
 Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
 TGA, QOI, PNM.
@@ -70,19 +91,25 @@ cargo build --release      # → target/release/snaps
 cargo test
 ```
 
-`data/io.github.ostropunk.Snaps.desktop` makes it show up under "Open with".
+`data/io.github.ostropunk.Snaps.desktop` (to `/usr/share/applications/`) makes it show up under
+"Open with"; `data/io.github.ostropunk.Snaps.service` (to `/usr/share/dbus-1/services/`) starts it
+for a D-Bus call.
 
 ## Testing
 
 - `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
-  missing pictures, the folder tree, marks, tags, albums, views) and the thumbnail cache. It makes its own pictures.
+  missing pictures, the folder tree, marks, tags, albums, views), bringing pictures into albums,
+  the command line, the D-Bus calls and the thumbnail cache. It makes its own pictures.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
   through the library in a home of its own (from the empty start to a restart) and prints `FAIL:`
   lines for what didn't work; `tests/organise-shots.sh target/release/snaps DIR OUT` rates, tags,
   makes an album, renames, copies, moves and trashes, checking the library file and the disk (it
-  also needs ydotool); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
+  also needs ydotool); `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
+  line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
+  the stylesheet (for starting by D-Bus it needs the `.service` file in
+  `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

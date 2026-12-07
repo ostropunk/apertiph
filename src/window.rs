@@ -4,11 +4,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, gio};
+use gtk::{gdk, gio, glib};
 
+use crate::cli::{Request, Show};
 use crate::grid::LibraryView;
-use crate::organise::Organiser;
+use crate::organise::{BringDone, Organiser};
 use crate::viewer::Viewer;
+
+/// Told how a request ended: what to say (and how many pictures were added), or why it failed.
+pub type Reply = BringDone;
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -16,6 +20,7 @@ pub struct Window {
     pub viewer: Rc<Viewer>,
     /// Held here: everything else only holds it weakly.
     pub library: Rc<LibraryView>,
+    pub organiser: Rc<Organiser>,
 }
 
 impl Window {
@@ -34,7 +39,7 @@ impl Window {
         let conn = Rc::new(crate::library::open(&db).expect("the library file"));
         let organiser = Organiser::new(conn.clone(), &window, &toasts);
         let library = LibraryView::new(&window, conn.clone(), &db, organiser.clone());
-        let viewer = Viewer::new(&window, &nav, conn, organiser);
+        let viewer = Viewer::new(&window, &nav, conn, organiser.clone());
         nav.add(&library.page);
 
         let weak = Rc::downgrade(&viewer);
@@ -68,6 +73,37 @@ impl Window {
         add("open", |v| v.open_dialog(false));
         add("open-folder", |v| v.open_dialog(true));
         add("shortcuts", |v| v.show_shortcuts());
+        // F5: a slideshow of what is shown (the viewer's pictures, or the grid's), or its end.
+        let slideshow = gio::SimpleAction::new("slideshow", None);
+        let (wv, wl) = (Rc::downgrade(&viewer), Rc::downgrade(&library));
+        slideshow.connect_activate(move |_, _| {
+            let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) else { return };
+            if v.slideshow_running() {
+                v.stop_slideshow();
+                return;
+            }
+            if !v.showing() {
+                let (files, start) = l.shown_pictures();
+                if files.is_empty() {
+                    return;
+                }
+                v.open_list(files, start);
+            }
+            v.start_slideshow(crate::settings::slideshow_interval());
+        });
+        window.add_action(&slideshow);
+        let interval = gio::SimpleAction::new_stateful(
+            "slideshow-interval",
+            Some(glib::VariantTy::UINT32),
+            &crate::settings::slideshow_interval().to_variant(),
+        );
+        interval.connect_change_state(|a, value| {
+            if let Some(secs) = value.and_then(|v| v.get::<u32>()) {
+                crate::settings::set_slideshow_interval(secs);
+                a.set_state(&secs.to_variant());
+            }
+        });
+        window.add_action(&interval);
         let close = gio::SimpleAction::new("close", None);
         let w = window.clone();
         close.connect_activate(move |_, _| w.close());
@@ -84,7 +120,77 @@ impl Window {
         });
         window.add_controller(drop);
 
-        Rc::new(Window { window, nav, viewer, library })
+        Rc::new(Window { window, nav, viewer, library, organiser })
+    }
+
+    /// Back to the library page (from the viewer).
+    fn to_library(&self) {
+        if self.nav.visible_page().as_ref() != Some(&self.library.page) {
+            self.nav.pop_to_page(&self.library.page);
+        }
+    }
+
+    /// Does what the command line or D-Bus asked.
+    pub fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
+        let ok = |text: &str| Ok((text.to_string(), 0));
+        match request {
+            Request::Present => {
+                self.present();
+                reply(ok(""));
+            }
+            Request::Open(paths) => {
+                self.viewer.open(&paths);
+                self.present();
+                reply(ok(""));
+            }
+            Request::ShowAlbum(name) => {
+                let r = self.library.show_album(&name);
+                if r.is_ok() {
+                    self.to_library();
+                }
+                self.present();
+                reply(r.map(|_| (String::new(), 0)));
+            }
+            Request::ShowFolder(path) => {
+                // A folder the library doesn't hold is still shown, in the viewer.
+                if self.library.show_folder(&path).is_ok() {
+                    self.to_library();
+                    reply(ok(""));
+                } else {
+                    self.viewer.open(std::slice::from_ref(&path));
+                    reply(ok("Not a library folder: shown in the viewer"));
+                }
+                self.present();
+            }
+            Request::AddToAlbum(args) => self.organiser.bring_in(args.plan(), Some(reply)),
+            Request::Slideshow(show, interval) => {
+                let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);
+                match show {
+                    Show::Current if self.viewer.showing() => {}
+                    Show::Current => {
+                        let (files, start) = self.library.shown_pictures();
+                        self.viewer.open_list(files, start);
+                    }
+                    Show::Paths(paths) => self.viewer.open(&paths),
+                    Show::Album(name) => {
+                        if let Err(e) = self.library.show_album(&name) {
+                            self.present();
+                            reply(Err(e));
+                            return;
+                        }
+                        let (files, _) = self.library.shown_pictures();
+                        self.viewer.open_list(files, 0);
+                    }
+                }
+                self.present();
+                if self.viewer.current().is_none() {
+                    reply(Err("No pictures for a slideshow".into()));
+                    return;
+                }
+                self.viewer.start_slideshow(secs);
+                reply(ok(""));
+            }
+        }
     }
 
     pub fn present(&self) {

@@ -32,7 +32,9 @@ One picture, filling the window.
 - Rotate the view (not the file) and full screen.
 - An info panel (key `i`): file name, size, dimensions, date taken, camera, place if the file has
   one, tags and rating.
-- Slideshow with a chosen interval.
+- Slideshow (F5, also from the grid: its pictures, from the chosen one): full screen, round and
+  round, 3/5/10/30 s (the menu's Slideshow Interval, remembered). Space pauses, Escape or F5 stops,
+  arrows step and start the count again.
 
 ### The grid
 
@@ -68,6 +70,19 @@ the library: Snaps then is just a viewer.
 - **Not now:** editing pixels, faces, maps, search by content. Cropping and editing belong to other
   programs, which "Open with…" reaches.
 
+### Pictures from outside the library
+
+An album holds only pictures from the library, never a file somewhere else (user, 2026-12-07: no
+albums of pictures from here and there). A picture from outside (a screenshot sent to an album,
+one opened from a file manager) is brought in first, in one of these ways:
+
+- **Copy** or **move** it into a library folder. Each album remembers the folder it copies into;
+  the question shows it, with "Change…" to pick another library folder. The same picture already
+  there isn't copied again; another file with its name gets "name (2).png".
+- **Add its folder** to the library: all of that folder's pictures come in.
+
+Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, in its window.
+
 ## Library
 
 - One SQLite file in `~/.local/share/snaps/library.db`.
@@ -89,11 +104,15 @@ the library: Snaps then is just a viewer.
 Snaps offers; it never calls ostrobar.
 
 - **`.desktop` file** with the image types it opens, so "Open with" and `xdg-open` find it.
-- **Command line:**
+- **Command line** (one Snaps per session: a second `snaps` hands its command line to the running
+  one and waits for its answer and exit status):
   - `snaps [FILE|FOLDER]…`: open in the running window (or start one).
-  - `snaps --album NAME` / `--folder PATH`: open the grid there.
-  - `snaps add-to-album NAME FILE…`: put pictures into a gathered album without opening a window.
-  - `snaps slideshow [FOLDER|--album NAME]`.
+  - `snaps --album NAME` / `--folder PATH`: open the grid there (a folder outside the library opens
+    in the viewer).
+  - `snaps add-to-album NAME FILE… [--copy|--move|--add-folder] [--to FOLDER]`: put pictures into
+    an album (made if needed) without opening a window. See "Pictures from outside the library".
+  - `snaps slideshow [FOLDER|FILE…|--album NAME] [--interval SECONDS]`; without a target, what the
+    window shows.
 - **D-Bus** (`io.github.ostropunk.Snaps`, session bus): the same actions, plus `Current` (the picture on screen)
   and a `CurrentChanged` signal, for anything that wants to show or share what you're looking at.
 - **Theme:** Snaps follows the desktop's light/dark and accent through libadwaita, and loads an
@@ -117,7 +136,8 @@ Each one is usable on its own and ends with its tests passing.
 2. **Library and grid** (done 2026-12-07): add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
 3. **Organising** (done 2026-12-07): tags, ratings, favourites, gathered albums, views;
    copy/move/rename/trash. Set as wallpaper waits for milestone 4/5.
-4. **Contract:** command line, D-Bus, single window, slideshow, user stylesheet.
+4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
+   stylesheet; pictures from outside the library are copied, moved or their folder added.
 5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo).
 6. **More formats:** HEIC/AVIF, then RAW previews; export/import and XMP sidecars.
 

@@ -33,6 +33,7 @@ pub const ACCELS: &[(&str, &[&str])] = &[
     ("viewer.fullscreen", &["F11", "f"]),
     ("viewer.info", &["i", "<Alt>Return"]),
     ("win.shortcuts", &["question", "<Ctrl>question"]),
+    ("win.slideshow", &["F5"]),
     ("win.close", &["<Ctrl>w", "q"]),
 ];
 
@@ -55,6 +56,23 @@ fn page_shortcuts() -> gtk::ShortcutController {
     }
     c
 }
+
+/// "Slideshow" and its interval, for a page's menu (`win.slideshow`, `win.slideshow-interval`).
+pub fn slideshow_menu() -> gio::Menu {
+    let section = gio::Menu::new();
+    section.append(Some("Slideshow"), Some("win.slideshow"));
+    let every = gio::Menu::new();
+    for &secs in crate::settings::INTERVALS {
+        let item = gio::MenuItem::new(Some(&format!("{secs} seconds")), None);
+        item.set_action_and_target_value(Some("win.slideshow-interval"), Some(&secs.to_variant()));
+        every.append_item(&item);
+    }
+    section.append_submenu(Some("Slideshow Interval"), &every);
+    section
+}
+
+/// Told the picture on screen.
+type CurrentFn = Box<dyn Fn(Option<&Path>)>;
 
 struct Loaded {
     frames: Vec<(gdk::Texture, u32)>,
@@ -93,6 +111,11 @@ pub struct Viewer {
     pending_scroll: Cell<(Option<f64>, Option<f64>)>,
     pointer: Cell<Option<(f64, f64)>>,
     wheel: Cell<f64>,
+    /// The running slideshow: seconds per picture, and its timer (None while paused).
+    slideshow: Cell<Option<u32>>,
+    slideshow_timer: RefCell<Option<glib::SourceId>>,
+    /// Told the picture on screen whenever it changes (None: none).
+    on_current: RefCell<Vec<CurrentFn>>,
 }
 
 fn icon_button(icon: &str, label: &str, action: &str) -> gtk::Button {
@@ -133,6 +156,7 @@ impl Viewer {
             .build();
         info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
         let menu = organise::picture_menu(false);
+        menu.append_section(None, &slideshow_menu());
         let other = gio::Menu::new();
         other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
         menu.append_section(None, &other);
@@ -239,6 +263,9 @@ impl Viewer {
             pending_scroll: Cell::new((None, None)),
             pointer: Cell::new(None),
             wheel: Cell::new(0.0),
+            slideshow: Cell::new(None),
+            slideshow_timer: RefCell::default(),
+            on_current: RefCell::default(),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
@@ -287,6 +314,8 @@ impl Viewer {
 
     /// The page was left: stop animations, leave full screen and let go of the pictures.
     pub fn leave(&self) {
+        self.stop_slideshow();
+        self.tell_current(None);
         self.wants_focus.set(false);
         self.shown.set(self.shown.get() + 1);
         if self.window.is_fullscreen() {
@@ -363,8 +392,91 @@ impl Viewer {
 
     // --- showing -------------------------------------------------------------------------
 
-    fn current(&self) -> Option<PathBuf> {
+    pub fn current(&self) -> Option<PathBuf> {
         self.files.borrow().get(self.index.get()).cloned()
+    }
+
+    /// Whether the viewer page is up.
+    pub fn showing(&self) -> bool {
+        self.nav.visible_page().as_ref() == Some(&self.page)
+    }
+
+    /// `f` is told the picture on screen each time it changes (None: the viewer was left).
+    pub fn connect_current(&self, f: impl Fn(Option<&Path>) + 'static) {
+        self.on_current.borrow_mut().push(Box::new(f));
+    }
+
+    fn tell_current(&self, path: Option<&Path>) {
+        for f in self.on_current.borrow().iter() {
+            f(path);
+        }
+    }
+
+    // --- slideshow -----------------------------------------------------------------------
+
+    pub fn slideshow_running(&self) -> bool {
+        self.slideshow.get().is_some()
+    }
+
+    /// Starts a slideshow of the pictures open now, from the one shown, `secs` seconds each:
+    /// full screen, round and round. Space pauses, Escape (or F5) stops it.
+    pub fn start_slideshow(self: &Rc<Self>, secs: u32) {
+        if self.files.borrow().is_empty() {
+            self.announce("No pictures for a slideshow");
+            return;
+        }
+        self.show_page();
+        self.slideshow.set(Some(secs.max(1)));
+        self.window.fullscreen();
+        self.schedule_slide();
+        let n = self.files.borrow().len();
+        self.announce(&format!(
+            "Slideshow of {n} pictures, every {secs} seconds. Space pauses, Escape stops."
+        ));
+    }
+
+    pub fn stop_slideshow(&self) {
+        if self.slideshow.take().is_none() {
+            return;
+        }
+        if let Some(t) = self.slideshow_timer.take() {
+            t.remove();
+        }
+        if self.window.is_fullscreen() {
+            self.window.unfullscreen();
+        }
+        self.announce("Slideshow stopped");
+    }
+
+    fn toggle_pause(self: &Rc<Self>) {
+        if let Some(t) = self.slideshow_timer.take() {
+            t.remove();
+            self.announce("Slideshow paused");
+        } else {
+            self.schedule_slide();
+            self.announce("Slideshow goes on");
+        }
+    }
+
+    /// The next picture in `secs` (again from now: a step by hand starts the count again).
+    fn schedule_slide(self: &Rc<Self>) {
+        let Some(secs) = self.slideshow.get() else { return };
+        if let Some(t) = self.slideshow_timer.take() {
+            t.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_seconds_local_once(secs, move || {
+            let Some(v) = weak.upgrade() else { return };
+            v.slideshow_timer.take();
+            let n = v.files.borrow().len();
+            if n == 0 {
+                v.stop_slideshow();
+                return;
+            }
+            v.index.set((v.index.get() + 1) % n);
+            v.show_current();
+        });
+        *self.slideshow_timer.borrow_mut() = Some(id);
     }
 
     fn announce(&self, text: &str) {
@@ -386,6 +498,8 @@ impl Viewer {
 
     fn show_current(self: &Rc<Self>) {
         self.shown.set(self.shown.get() + 1);
+        self.tell_current(self.current().as_deref());
+        self.schedule_slide();
         let Some(path) = self.current() else {
             self.title.set_title("Snaps");
             self.title.set_subtitle("");
@@ -765,6 +879,7 @@ impl Viewer {
             match change {
                 Change::Marks => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
+                Change::Roots(_) => {}
             }
         });
     }
@@ -884,6 +999,8 @@ impl Viewer {
                     ("Turn left", "<Shift>r"),
                     ("Full screen", "f"),
                     ("Information", "i"),
+                    ("Slideshow (again: stop)", "F5"),
+                    ("Pause the slideshow", "space"),
                     ("Keyboard shortcuts", "question"),
                     ("Close", "q"),
                 ],
@@ -915,6 +1032,16 @@ impl Viewer {
                 | gdk::ModifierType::SUPER_MASK
                 | gdk::ModifierType::META_MASK;
             let plain = !state.intersects(mods);
+            if v.slideshow_running() && plain && !in_sidebar {
+                if key == gdk::Key::Escape {
+                    v.stop_slideshow();
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::space {
+                    v.toggle_pause();
+                    return glib::Propagation::Stop;
+                }
+            }
             if key == gdk::Key::Escape {
                 if v.window.is_fullscreen() {
                     v.window.unfullscreen();

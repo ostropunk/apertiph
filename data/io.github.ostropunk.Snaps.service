@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.ostropunk.Snaps
+Exec=/usr/bin/snaps --gapplication-service

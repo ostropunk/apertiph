@@ -24,9 +24,9 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints |
 | `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
-| `zbus` | 6 | MIT | D-Bus interface (milestone 4) |
-| `clap` | 4 | MIT OR Apache-2.0 | command line (milestone 4) |
-| `serde`, `toml` | 1 | MIT OR Apache-2.0 | export/import, settings (later) |
+| `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Snaps, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
+| `clap` | 4 | MIT OR Apache-2.0 | the command line |
+| `toml` | 0.9 | MIT OR Apache-2.0 | settings; later export/import |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 Later (milestone 6), each checked again before use: `libheif-rs` (HEIC/AVIF; libheif is
@@ -41,16 +41,36 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | `roots` | the folders added to the library |
 | `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
-| `albums`, `album_pictures` | gathered albums and their pictures, in order |
+| `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
 
 ## Paths
 
 | What | Where |
 |---|---|
 | Library | `~/.local/share/snaps/library.db` |
-| Settings | `~/.config/snaps/settings.toml` |
+| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds) |
 | User stylesheet | `~/.config/snaps/style.css` |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
+
+## D-Bus
+
+`io.github.ostropunk.Snaps` on the session bus, object `/io/github/ostropunk/Snaps` (GApplication
+owns the name and puts its own `org.gtk.Application` there too). Paths must be whole (from `/`).
+Errors: `io.github.ostropunk.Snaps.Error.Failed`, with a sentence for the user.
+
+| Member | Arguments | Does |
+|---|---|---|
+| `Open` | `as paths` | as `snaps PATH…` |
+| `ShowAlbum` | `s name` | as `snaps --album` |
+| `ShowFolder` | `s path` | as `snaps --folder` |
+| `AddToAlbum` | `s name, as files, s how, s to` → `u added` | as `snaps add-to-album`; `how`: `copy`, `move`, `add-folder`, or `""` (ask); `to`: `""` or a library folder. Answers once the user has (if asked) |
+| `Slideshow` | `as paths, s album, u interval` | as `snaps slideshow`; empty/0: not given |
+| `Current` | property `s` | the picture on screen, `""` when none |
+| `CurrentChanged` | signal `s path` | it changed (also `PropertiesChanged`) |
+
+`data/io.github.ostropunk.Snaps.service` (installed in `/usr/share/dbus-1/services/`) starts Snaps
+for a call when it isn't running. `gdbus introspect --session --dest io.github.ostropunk.Snaps
+--object-path /io/github/ostropunk/Snaps` lists it all.
 
 ## Icons
 

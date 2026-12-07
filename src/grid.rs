@@ -469,6 +469,7 @@ impl LibraryView {
         album_section.append(Some("Rename Album…"), Some("library.rename-album"));
         album_section.append(Some("Delete Album…"), Some("library.delete-album"));
         menu.append_section(None, &album_section);
+        menu.append_section(None, &crate::viewer::slideshow_menu());
         let other = gio::Menu::new();
         other.append(Some("Select All"), Some("library.select-all"));
         other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
@@ -640,6 +641,52 @@ impl LibraryView {
                 f(files, pos as usize);
             }
         });
+    }
+
+    /// The pictures the grid shows, in order, and where a slideshow of them starts: the first
+    /// chosen one, else the first.
+    pub fn shown_pictures(&self) -> (Vec<PathBuf>, usize) {
+        let files: Vec<PathBuf> = (0..self.pictures.n_items())
+            .filter_map(|i| self.pictures.item(i))
+            .filter_map(|o| picture_of(&o))
+            .map(|p| p.path)
+            .collect();
+        let sel = self.grid_sel.selection();
+        let start = if sel.is_empty() { 0 } else { sel.minimum() as usize };
+        let start = start.min(files.len().saturating_sub(1));
+        (files, start)
+    }
+
+    /// Shows an album by name. Err says why not.
+    pub fn show_album(&self, name: &str) -> Result<(), String> {
+        let a = library::album_named(&self.conn, name)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("No album is called “{}”", name.trim()))?;
+        *self.current.borrow_mut() = (View::Album(a.id), a.name);
+        self.refresh();
+        Ok(())
+    }
+
+    /// Shows a library folder. Err if the library doesn't hold it.
+    pub fn show_folder(&self, path: &Path) -> Result<(), String> {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let held =
+            library::folder_tree(&self.conn).unwrap_or_default().iter().any(|n| path.starts_with(&n.path));
+        if !held || !path.is_dir() {
+            return Err(format!("“{}” isn't a folder in the library", path.display()));
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
+        *self.current.borrow_mut() = (View::Folder(path), name);
+        self.refresh();
+        Ok(())
+    }
+
+    /// Folders added to the library elsewhere (bringing a picture into an album): the scanner
+    /// watches them from now on.
+    pub fn roots_added(&self, roots: &[PathBuf]) {
+        for r in roots {
+            self.scanner.send(Command::AddRoot(r.clone()));
+        }
     }
 
     fn add_actions(self: &Rc<Self>, pictures_dir: Option<PathBuf>) {
@@ -880,8 +927,11 @@ impl LibraryView {
             }
         });
         let weak = Rc::downgrade(self);
-        self.organiser.connect_changed(move |_change: &Change| {
+        self.organiser.connect_changed(move |change: &Change| {
             if let Some(v) = weak.upgrade() {
+                if let Change::Roots(roots) = change {
+                    v.roots_added(roots);
+                }
                 v.refresh();
             }
         });

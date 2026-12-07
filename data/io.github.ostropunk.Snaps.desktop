@@ -2,7 +2,7 @@
 Type=Application
 Name=Snaps
 Comment=View and organise pictures
-Exec=snaps %U
+Exec=snaps %F
 Icon=image-x-generic
 Terminal=false
 Categories=Graphics;Viewer;

@@ -16,6 +16,9 @@ notify = "9"
 md-5 = "0.11"
 png = "0.18"
 async-channel = "2"
+clap = { version = "4", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde", "std"] }
+gio = { version = "0.22", features = ["v2_80"] }
 
 [build-dependencies]
 glib-build-tools = "0.22"

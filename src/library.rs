@@ -82,6 +82,9 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if version < 2 {
         conn.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))?;
     }
+    if version < 3 {
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))?;
+    }
     Ok(conn)
 }
 
@@ -93,6 +96,9 @@ pub fn default_path() -> PathBuf {
 fn text(p: &Path) -> Option<&str> {
     p.to_str()
 }
+
+/// Version 3: the folder an album copies pictures from outside the library into.
+const SCHEMA_V3: &str = "ALTER TABLE albums ADD COLUMN folder TEXT;";
 
 // --- roots ---------------------------------------------------------------------------------
 
@@ -628,6 +634,45 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
     Ok(true)
 }
 
+/// The album with this name (case doesn't matter).
+pub fn album_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<Named>> {
+    conn.query_row(
+        "SELECT a.id, a.name, (SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+                               WHERE ap.album = a.id AND p.missing_since IS NULL)
+         FROM albums a WHERE a.name = ?1",
+        [name.trim()],
+        |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize }),
+    )
+    .optional()
+}
+
+/// The folder pictures from outside the library are copied or moved into, for this album.
+pub fn album_folder(conn: &Connection, id: i64) -> rusqlite::Result<Option<PathBuf>> {
+    let f: Option<String> =
+        conn.query_row("SELECT folder FROM albums WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
+    Ok(f.map(PathBuf::from))
+}
+
+pub fn set_album_folder(conn: &Connection, id: i64, folder: &Path) -> rusqlite::Result<()> {
+    conn.execute("UPDATE albums SET folder = ?2 WHERE id = ?1", params![id, text(folder)])?;
+    Ok(())
+}
+
+/// Whether a path is inside one of the library's folders.
+pub fn in_library(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
+    Ok(roots(conn)?.iter().any(|r| path.starts_with(r)))
+}
+
+/// Whether the library has a record of this picture (found by a scan, not missing).
+pub fn known(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pictures WHERE path = ?1 AND missing_since IS NULL",
+        [path.to_string_lossy()],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// The album goes; its pictures stay where they are.
 pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM albums WHERE id = ?1", [id])?;
@@ -985,7 +1030,10 @@ mod tests {
             c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((added, rating), (42, 0));
         let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, 3);
+        let folder: Option<String> =
+            c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
+        assert_eq!(folder, None); // the column is there
         drop(c);
         open(&db).unwrap(); // opening again changes nothing
     }
