@@ -4,13 +4,22 @@ A picture viewer for Linux that can also organise. Your folders are your albums;
 top adds tags, ratings and albums gathered from several folders. It never changes your files unless
 you ask.
 
-Early days: the viewer works (milestone 1); the library and organising come next. See
+Early days: the viewer and the library work (milestones 1–2); organising comes next. See
 [docs/design.md](docs/design.md) for what it will do and [docs/specs.md](docs/specs.md) for what
 it is built from.
 
 ## Use
 
-`snaps [FILE|FOLDER]…`: a file opens with its folder's other pictures around it; a folder opens at
+**The library.** Add the folders your pictures are in (the + above the folder list); Snaps finds
+the pictures in them and their sub-folders, and keeps watching them. The folder list on the left,
+with All Pictures on top, chooses what the grid shows, newest first (by the date the picture was
+taken, else the file's date). Return or a double click opens a picture; Escape goes back. Removing
+a folder from the library (−) leaves its pictures where they are.
+
+Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
+thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
+
+**The viewer.** `snaps [FILE|FOLDER]…`: a file opens with its folder's other pictures around it; a folder opens at
 its first picture. Pictures can also be dropped onto the window.
 
 | Key | Does |
@@ -27,6 +36,7 @@ its first picture. Pictures can also be dropped onto the window.
 | i | information about the picture |
 | Ctrl+o / Ctrl+Shift+o | open a picture / a folder |
 | ? | all keys |
+| Escape, Alt+Left | back to the library |
 | q, Ctrl+w | close |
 
 With the pointer: Ctrl+wheel or pinch zooms, the wheel steps through pictures (scrolls when zoomed
@@ -48,10 +58,13 @@ cargo test
 
 ## Testing
 
-- `cargo test`: decoding, EXIF, folder order, zoom arithmetic. It makes its own pictures.
+- `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
+  missing pictures, the folder tree) and the thumbnail cache. It makes its own pictures.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
-  screenshot of every screen; `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
+  screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
+  through the library in a home of its own (from the empty start to a restart) and prints `FAIL:`
+  lines for what didn't work; `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

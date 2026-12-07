@@ -19,12 +19,14 @@ What Snaps is built from. What it does is in [design.md](design.md).
 |---|---|---|---|
 | `image` | 0.25 | MIT OR Apache-2.0 | decoding JPEG, PNG, WebP, GIF, BMP, TIFF; thumbnails |
 | `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation, place |
-| `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library (milestone 2) |
-| `notify` | 9 | CC0-1.0 | watching folders (milestone 2) |
+| `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library |
+| `notify` | 9 | CC0-1.0 | watching folders (inotify) |
+| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints |
+| `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
+| `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
 | `zbus` | 6 | MIT | D-Bus interface (milestone 4) |
 | `clap` | 4 | MIT OR Apache-2.0 | command line (milestone 4) |
-| `serde`, `toml` | 1 | MIT OR Apache-2.0 | export/import, settings (milestone 2) |
-| `directories` | 6 | MIT OR Apache-2.0 | XDG paths (from milestone 2) |
+| `serde`, `toml` | 1 | MIT OR Apache-2.0 | export/import, settings (milestone 3) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 Later (milestone 6), each checked again before use: `libheif-rs` (HEIC/AVIF; libheif is
@@ -51,8 +53,14 @@ under any icon theme; the rest come from the user's theme.
   neighbours decode alongside; a spinner shows only after 150 ms.
 - At most the shown picture and its two neighbours are kept decoded; a 12 MP picture is ~48 MB as
   RGBA, so the viewer stays under ~200 MB.
-- The grid loads thumbnails only for rows on screen plus one screen ahead.
-- A library of 100 000 pictures: rescan of an unchanged library under 2 s.
+- The grid asks for thumbnails only for the pictures it shows; the latest asked are made first, on
+  half the processor's cores (2–8 threads). Up to 600 thumbnails stay in memory (≈150 MB at
+  256 px).
+- Thumbnails are 256 px (`large`), 512 px (`x-large`) on a screen scaled 2× or more.
+- A library of 100 000 pictures: rescan of an unchanged library under 2 s. Measured 2026-12-07 on
+  the build machine (`cargo test --release rescan_speed -- --ignored --nocapture`): 20 000 pictures
+  in 400 folders, first scan 0.5 s, rescan 10 ms.
+- The scanner waits 0.8 s after a change in the folders, so copying many files is one scan.
 
 ## License
 

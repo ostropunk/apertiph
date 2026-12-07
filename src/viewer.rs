@@ -1,9 +1,9 @@
-//! The window: one picture at a time, stepping through a folder.
+//! The viewer page: one picture at a time, stepping through a folder or the grid's list.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -13,30 +13,45 @@ use crate::canvas::Canvas;
 use crate::info::Info;
 use crate::{decode, folder, info, zoom};
 
-/// Keys for each window action. Arrow keys are handled apart: they pan a zoomed picture.
+/// Keys for each action. Arrow keys are handled apart: they pan a zoomed picture.
+/// `viewer.*` work while the viewer page has the focus; `win.*` everywhere.
 pub const ACCELS: &[(&str, &[&str])] = &[
     ("win.open", &["<Ctrl>o"]),
     ("win.open-folder", &["<Ctrl><Shift>o"]),
-    ("win.next", &["space", "Page_Down"]),
-    ("win.previous", &["BackSpace", "Page_Up"]),
-    ("win.first", &["Home"]),
-    ("win.last", &["End"]),
-    ("win.zoom-in", &["plus", "equal", "KP_Add", "<Ctrl>plus", "<Ctrl>equal"]),
-    ("win.zoom-out", &["minus", "KP_Subtract", "<Ctrl>minus"]),
-    ("win.zoom-fit", &["0", "KP_0", "<Ctrl>0"]),
-    ("win.zoom-original", &["1", "KP_1", "<Ctrl>1"]),
-    ("win.rotate-right", &["r"]),
-    ("win.rotate-left", &["<Shift>r"]),
-    ("win.fullscreen", &["F11", "f"]),
-    ("win.info", &["i", "<Alt>Return"]),
+    ("viewer.next", &["space", "Page_Down"]),
+    ("viewer.previous", &["BackSpace", "Page_Up"]),
+    ("viewer.first", &["Home"]),
+    ("viewer.last", &["End"]),
+    ("viewer.zoom-in", &["plus", "equal", "KP_Add", "<Ctrl>plus", "<Ctrl>equal"]),
+    ("viewer.zoom-out", &["minus", "KP_Subtract", "<Ctrl>minus"]),
+    ("viewer.zoom-fit", &["0", "KP_0", "<Ctrl>0"]),
+    ("viewer.zoom-original", &["1", "KP_1", "<Ctrl>1"]),
+    ("viewer.rotate-right", &["r"]),
+    ("viewer.rotate-left", &["<Shift>r"]),
+    ("viewer.fullscreen", &["F11", "f"]),
+    ("viewer.info", &["i", "<Alt>Return"]),
     ("win.shortcuts", &["question", "<Ctrl>question"]),
     ("win.close", &["<Ctrl>w", "q"]),
 ];
 
+/// The window's keys go to the application; GTK reaches only window actions that way.
 pub fn set_accels(app: &adw::Application) {
-    for (action, keys) in ACCELS {
+    for (action, keys) in ACCELS.iter().filter(|(a, _)| a.starts_with("win.")) {
         app.set_accels_for_action(action, keys);
     }
+}
+
+/// The viewer's keys, on the viewer page: they work while the focus is in it.
+fn page_shortcuts() -> gtk::ShortcutController {
+    let c = gtk::ShortcutController::new();
+    for (action, keys) in ACCELS.iter().filter(|(a, _)| a.starts_with("viewer.")) {
+        for key in *keys {
+            if let Some(trigger) = gtk::ShortcutTrigger::parse_string(key) {
+                c.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(gtk::NamedAction::new(action))));
+            }
+        }
+    }
+    c
 }
 
 struct Loaded {
@@ -50,7 +65,10 @@ enum Entry {
 }
 
 pub struct Viewer {
+    pub page: adw::NavigationPage,
     window: adw::ApplicationWindow,
+    nav: adw::NavigationView,
+    actions: gio::SimpleActionGroup,
     title: adw::WindowTitle,
     toolbar: adw::ToolbarView,
     stack: gtk::Stack,
@@ -87,15 +105,15 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Viewer {
-    pub fn new(app: &adw::Application) -> Rc<Self> {
+    pub fn new(window: &adw::ApplicationWindow, nav: &adw::NavigationView) -> Rc<Self> {
         let title = adw::WindowTitle::new("Snaps", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&icon_button("document-open-symbolic", "Open picture", "win.open"));
         header.pack_start(&icon_button("snaps-folder-open-symbolic", "Open folder", "win.open-folder"));
-        let nav = gtk::Box::builder().css_classes(["linked"]).build();
-        nav.append(&icon_button("go-previous-symbolic", "Previous picture", "win.previous"));
-        nav.append(&icon_button("go-next-symbolic", "Next picture", "win.next"));
-        header.pack_start(&nav);
+        let steps = gtk::Box::builder().css_classes(["linked"]).build();
+        steps.append(&icon_button("go-previous-symbolic", "Previous picture", "viewer.previous"));
+        steps.append(&icon_button("go-next-symbolic", "Next picture", "viewer.next"));
+        header.pack_start(&steps);
 
         let info_toggle = gtk::ToggleButton::builder()
             .icon_name("snaps-info-symbolic")
@@ -104,17 +122,17 @@ impl Viewer {
             .build();
         info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
         header.pack_end(&info_toggle);
-        header.pack_end(&icon_button("view-fullscreen-symbolic", "Full screen", "win.fullscreen"));
+        header.pack_end(&icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen"));
         let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
         let zoom_button = gtk::Button::builder()
             .label("100%")
-            .action_name("win.zoom-toggle")
+            .action_name("viewer.zoom-toggle")
             .focus_on_click(false)
             .width_request(64)
             .build();
-        zoom_box.append(&icon_button("zoom-out-symbolic", "Zoom out", "win.zoom-out"));
+        zoom_box.append(&icon_button("zoom-out-symbolic", "Zoom out", "viewer.zoom-out"));
         zoom_box.append(&zoom_button);
-        zoom_box.append(&icon_button("zoom-in-symbolic", "Zoom in", "win.zoom-in"));
+        zoom_box.append(&icon_button("zoom-in-symbolic", "Zoom in", "viewer.zoom-in"));
         header.pack_end(&zoom_box);
 
         let canvas = Canvas::default();
@@ -168,16 +186,16 @@ impl Viewer {
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(&split));
 
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title("Snaps")
-            .default_width(1100)
-            .default_height(750)
-            .content(&toolbar)
-            .build();
+        let page = adw::NavigationPage::builder().title("Picture").tag("viewer").child(&toolbar).build();
+        let actions = gio::SimpleActionGroup::new();
+        page.insert_action_group("viewer", Some(&actions));
+        page.add_controller(page_shortcuts());
 
         let viewer = Rc::new(Viewer {
-            window,
+            page,
+            window: window.clone(),
+            nav: nav.clone(),
+            actions,
             title,
             toolbar,
             stack,
@@ -203,13 +221,57 @@ impl Viewer {
         viewer
     }
 
-    pub fn present(&self) {
-        self.window.present();
+    /// Brings the viewer page up, unless it is already showing.
+    fn show_page(self: &Rc<Self>) {
+        if self.nav.visible_page().as_ref() != Some(&self.page) {
+            self.nav.push(&self.page);
+        }
+        // The viewer's keys work while the focus is in it: bring it here once the page is up.
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(v) = weak.upgrade() {
+                v.focus_page();
+            }
+        });
+    }
+
+    fn focus_in_page(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.page))
+    }
+
+    /// The picture takes the focus; without one, the first control of the page does.
+    fn focus_page(&self) {
+        if self.stack.visible_child_name().as_deref() == Some("picture") && self.canvas.grab_focus() {
+            return;
+        }
+        if !self.focus_in_page() {
+            self.page.child_focus(gtk::DirectionType::TabForward);
+        }
+    }
+
+    /// The page was left: stop animations, leave full screen and let go of the pictures.
+    pub fn leave(&self) {
+        self.shown.set(self.shown.get() + 1);
+        if self.window.is_fullscreen() {
+            self.window.unfullscreen();
+        }
+        self.cache.borrow_mut().clear();
+        self.canvas.set_texture(None);
+    }
+
+    /// Shows `files[index]`, stepping through `files` in that order (from the grid).
+    pub fn open_list(self: &Rc<Self>, files: Vec<PathBuf>, index: usize) {
+        self.cache.borrow_mut().clear();
+        *self.files.borrow_mut() = files;
+        self.index.set(index);
+        self.show_page();
+        self.show_current();
     }
 
     // --- opening -------------------------------------------------------------------------
 
     pub fn open(self: &Rc<Self>, paths: &[PathBuf]) {
+        self.show_page();
         match folder::open(paths) {
             Ok(o) => {
                 self.cache.borrow_mut().clear();
@@ -229,7 +291,7 @@ impl Viewer {
         }
     }
 
-    fn open_dialog(self: &Rc<Self>, want_folder: bool) {
+    pub fn open_dialog(self: &Rc<Self>, want_folder: bool) {
         let dialog = gtk::FileDialog::builder()
             .title(if want_folder { "Open Folder" } else { "Open Picture" })
             .modal(true)
@@ -276,7 +338,7 @@ impl Viewer {
         self.shown.set(self.shown.get() + 1);
         self.title.set_title("Snaps");
         self.title.set_subtitle("");
-        self.window.set_title(Some("Snaps"));
+        self.page.set_title("Picture");
         self.error_page.set_title(title);
         self.error_page.set_description(Some(&glib::markup_escape_text(detail)));
         self.stack.set_visible_child_name("error");
@@ -290,7 +352,7 @@ impl Viewer {
         let Some(path) = self.current() else {
             self.title.set_title("Snaps");
             self.title.set_subtitle("");
-            self.window.set_title(Some("Snaps"));
+            self.page.set_title("Picture");
             self.stack.set_visible_child_name("empty");
             self.set_picture_actions(false);
             self.set_info(None);
@@ -300,6 +362,7 @@ impl Viewer {
         let count = format!("{} of {}", self.index.get() + 1, self.files.borrow().len());
         self.title.set_title(&name);
         self.title.set_subtitle(&count);
+        self.page.set_title(&name);
         self.window.set_title(Some(&format!("{name} – Snaps")));
         self.announce(&format!("{name}, {count}"));
         self.canvas.set_turns(0);
@@ -336,8 +399,12 @@ impl Viewer {
                 if let Some(dims) = l.info.get("Dimensions") {
                     self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);
                 }
+                let had_focus = self.focus_in_page();
                 self.stack.set_visible_child_name("picture");
                 self.set_picture_actions(true);
+                if had_focus && !self.canvas.has_focus() {
+                    self.canvas.grab_focus();
+                }
                 self.set_info(Some(&l.info));
                 self.update_zoom_label();
                 if l.frames.len() > 1 {
@@ -373,7 +440,7 @@ impl Viewer {
             ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle", "rotate-right", "rotate-left"]
         {
             if let Some(a) =
-                self.window.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+                self.actions.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
             {
                 a.set_enabled(on);
             }
@@ -570,8 +637,6 @@ impl Viewer {
     fn add_actions(self: &Rc<Self>) {
         type Handler = fn(&Rc<Viewer>);
         let actions: &[(&str, Handler)] = &[
-            ("open", |v| v.open_dialog(false)),
-            ("open-folder", |v| v.open_dialog(true)),
             ("next", |v| v.step(1)),
             ("previous", |v| v.step(-1)),
             ("first", |v| v.go_to(0)),
@@ -591,8 +656,6 @@ impl Viewer {
             ("rotate-left", |v| v.turn(3)),
             ("fullscreen", |v| v.window.set_fullscreened(!v.window.is_fullscreen())),
             ("info", |v| v.split.set_show_sidebar(!v.split.shows_sidebar())),
-            ("shortcuts", |v| v.show_shortcuts()),
-            ("close", |v| v.window.close()),
         ];
         for (name, handler) in actions {
             let action = gio::SimpleAction::new(name, None);
@@ -602,7 +665,7 @@ impl Viewer {
                     handler(&v);
                 }
             });
-            self.window.add_action(&action);
+            self.actions.add_action(&action);
         }
     }
 
@@ -616,7 +679,7 @@ impl Viewer {
         self.announce(&format!("Turned {} degrees", self.canvas.turns() * 90));
     }
 
-    fn show_shortcuts(&self) {
+    pub fn show_shortcuts(&self) {
         let dialog = adw::ShortcutsDialog::new();
         let sections: &[(&str, &[(&str, &str)])] = &[
             (
@@ -638,6 +701,7 @@ impl Viewer {
                     ("Move a zoomed picture", "Left Right Up Down"),
                 ],
             ),
+            ("Library", &[("Open the picture", "Return"), ("Back to the library", "Escape <Alt>Left")]),
             (
                 "Window",
                 &[
@@ -688,7 +752,8 @@ impl Viewer {
                     v.canvas.grab_focus();
                     return glib::Propagation::Stop;
                 }
-                return glib::Propagation::Proceed;
+                v.nav.pop();
+                return glib::Propagation::Stop;
             }
             if in_sidebar || !plain || v.stack.visible_child_name().as_deref() != Some("picture") {
                 if !in_sidebar
@@ -717,7 +782,7 @@ impl Viewer {
             }
             glib::Propagation::Stop
         });
-        self.window.add_controller(keys);
+        self.page.add_controller(keys);
 
         // Remember the pointer, so keys zoom around it.
         let motion = gtk::EventControllerMotion::new();
@@ -833,17 +898,6 @@ impl Viewer {
                 v.update_zoom_label();
             });
         }
-
-        // Drop files or folders onto the window.
-        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-        let weak: Weak<Self> = Rc::downgrade(self);
-        drop.connect_drop(move |_, value, _, _| {
-            let (Some(v), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
-            let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
-            v.open(&paths);
-            true
-        });
-        self.window.add_controller(drop);
 
         let weak = Rc::downgrade(self);
         self.window.connect_fullscreened_notify(move |w| {
