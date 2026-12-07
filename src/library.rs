@@ -32,7 +32,28 @@ const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS pictures_folder ON pictures(folder);
     CREATE INDEX IF NOT EXISTS pictures_fingerprint ON pictures(fingerprint);
-    PRAGMA user_version = 1;
+";
+
+/// Version 2: what only the library knows (ratings, favourites, tags, gathered albums), and when
+/// each picture was first seen.
+const SCHEMA_V2: &str = "
+    ALTER TABLE pictures ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE pictures ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE pictures ADD COLUMN added INTEGER;
+    UPDATE pictures SET added = mtime;
+    CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+    CREATE TABLE picture_tags (
+        picture INTEGER NOT NULL REFERENCES pictures(id) ON DELETE CASCADE,
+        tag INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        PRIMARY KEY (picture, tag)
+    );
+    CREATE TABLE albums (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created INTEGER);
+    CREATE TABLE album_pictures (
+        album INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+        picture INTEGER NOT NULL REFERENCES pictures(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (album, picture)
+    );
 ";
 
 pub fn now() -> i64 {
@@ -55,7 +76,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.execute_batch(SCHEMA)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 2 {
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))?;
+    }
     Ok(conn)
 }
 
@@ -267,9 +293,9 @@ pub fn scan_with(
             }
             None => {
                 tx.execute(
-                    "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp],
+                    "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint, added)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, now()],
                 )?;
                 report.added += 1;
             }
@@ -337,18 +363,84 @@ pub struct Picture {
     pub path: PathBuf,
     /// Date taken, else file date (Unix seconds).
     pub date: i64,
+    pub rating: u8,
+    pub favourite: bool,
+}
+
+/// What the grid shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum View {
+    All,
+    /// The pictures directly in this folder.
+    Folder(PathBuf),
+    Album(i64),
+    Tag(i64),
+    Favourites,
+    /// Rated at least this.
+    Rated(u8),
+    /// First seen in the last 30 days.
+    Recent,
+    Year(i32),
+    Month(i32, u32),
+}
+
+pub const RECENT_SECS: i64 = 30 * 24 * 3600;
+
+const DATE: &str = "COALESCE(p.taken, p.mtime)";
+
+/// The pictures of a view: newest first, an album in its own order.
+pub fn pictures_in(conn: &Connection, view: &View) -> rusqlite::Result<Vec<Picture>> {
+    use rusqlite::types::Value as V;
+    let (join, filter, arg, order): (&str, String, V, &str) = match view {
+        View::All => ("", "1".into(), V::Null, ""),
+        View::Folder(f) => ("", "p.folder = ?1".into(), V::Text(f.to_string_lossy().into_owned()), ""),
+        View::Album(id) => (
+            "JOIN album_pictures ap ON ap.picture = p.id",
+            "ap.album = ?1".into(),
+            V::Integer(*id),
+            "ap.position,",
+        ),
+        View::Tag(id) => {
+            ("JOIN picture_tags pt ON pt.picture = p.id", "pt.tag = ?1".into(), V::Integer(*id), "")
+        }
+        View::Favourites => ("", "p.favourite = 1".into(), V::Null, ""),
+        View::Rated(min) => ("", "p.rating >= ?1".into(), V::Integer(*min as i64), "p.rating DESC,"),
+        View::Recent => ("", "p.added >= ?1".into(), V::Integer(now() - RECENT_SECS), ""),
+        View::Year(y) => (
+            "",
+            format!("strftime('%Y', {DATE}, 'unixepoch', 'localtime') = ?1"),
+            V::Text(format!("{y:04}")),
+            "",
+        ),
+        View::Month(y, m) => (
+            "",
+            format!("strftime('%Y-%m', {DATE}, 'unixepoch', 'localtime') = ?1"),
+            V::Text(format!("{y:04}-{m:02}")),
+            "",
+        ),
+    };
+    let uses_arg = filter.contains("?1");
+    let sql = format!(
+        "SELECT p.path, {DATE} AS d, p.rating, p.favourite FROM pictures p {join}
+         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order} d DESC, p.path"
+    );
+    let mut st = conn.prepare(&sql)?;
+    let map = |r: &rusqlite::Row| {
+        Ok(Picture {
+            path: PathBuf::from(r.get::<_, String>(0)?),
+            date: r.get(1)?,
+            rating: r.get::<_, i64>(2)? as u8,
+            favourite: r.get(3)?,
+        })
+    };
+    let rows = if uses_arg { st.query_map([arg], map)? } else { st.query_map([], map)? };
+    rows.collect()
 }
 
 /// Pictures in one folder (not its sub-folders), or in the whole library with None; newest first.
+#[cfg(test)]
 pub fn pictures(conn: &Connection, folder: Option<&Path>) -> rusqlite::Result<Vec<Picture>> {
-    let sql = "SELECT path, COALESCE(taken, mtime) AS d FROM pictures
-               WHERE missing_since IS NULL AND (?1 IS NULL OR folder = ?1)
-               ORDER BY d DESC, path";
-    let mut st = conn.prepare(sql)?;
-    let f = folder.and_then(text);
-    let rows =
-        st.query_map([f], |r| Ok(Picture { path: PathBuf::from(r.get::<_, String>(0)?), date: r.get(1)? }))?;
-    rows.collect()
+    pictures_in(conn, &folder.map_or(View::All, |f| View::Folder(f.to_path_buf())))
 }
 
 /// A folder in the sidebar's tree.
@@ -395,6 +487,273 @@ fn build(dir: &Path, counts: &HashMap<PathBuf, usize>) -> FolderNode {
         count: counts.get(dir).copied().unwrap_or(0),
         children: subs.iter().map(|s| build(s, counts)).collect(),
     }
+}
+
+// --- organising ----------------------------------------------------------------------------
+//
+// All of these take paths; pictures the library doesn't hold (outside its folders) are skipped.
+
+fn ids(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>> {
+    let mut st = conn.prepare_cached("SELECT id FROM pictures WHERE path = ?1")?;
+    let mut out = vec![];
+    for p in paths {
+        if let Some(id) = st.query_row([p.to_string_lossy()], |r| r.get(0)).optional()? {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+pub fn set_rating(conn: &Connection, paths: &[PathBuf], rating: u8) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("UPDATE pictures SET rating = ?2 WHERE id = ?1", params![id, rating.min(5)])?;
+    }
+    Ok(ids.len())
+}
+
+pub fn set_favourite(conn: &Connection, paths: &[PathBuf], on: bool) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("UPDATE pictures SET favourite = ?2 WHERE id = ?1", params![id, on])?;
+    }
+    Ok(ids.len())
+}
+
+/// Trims, folds runs of spaces; empty is no name.
+pub fn clean_name(name: &str) -> Option<String> {
+    let n = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!n.is_empty()).then_some(n)
+}
+
+pub fn add_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
+    let Some(name) = clean_name(name) else { return Ok(0) };
+    conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
+    let tag: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))?;
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute("INSERT OR IGNORE INTO picture_tags (picture, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    Ok(ids.len())
+}
+
+pub fn remove_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    for id in &ids {
+        conn.execute(
+            "DELETE FROM picture_tags WHERE picture = ?1 AND tag = (SELECT id FROM tags WHERE name = ?2)",
+            params![id, name],
+        )?;
+    }
+    // A tag no picture carries any more is gone.
+    conn.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag FROM picture_tags)", [])?;
+    Ok(ids.len())
+}
+
+/// A tag or album with how many shown pictures it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub id: i64,
+    pub name: String,
+    pub count: usize,
+}
+
+fn named(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<Named>> {
+    let mut st = conn.prepare(sql)?;
+    let rows = st.query_map([], |r| {
+        Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize })
+    })?;
+    rows.collect()
+}
+
+pub fn tags(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
+    named(
+        conn,
+        "SELECT t.id, t.name, COUNT(p.id) FROM tags t
+         LEFT JOIN picture_tags pt ON pt.tag = t.id
+         LEFT JOIN pictures p ON p.id = pt.picture AND p.missing_since IS NULL
+         GROUP BY t.id ORDER BY t.name COLLATE NOCASE",
+    )
+}
+
+pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
+    named(
+        conn,
+        "SELECT a.id, a.name, COUNT(p.id) FROM albums a
+         LEFT JOIN album_pictures ap ON ap.album = a.id
+         LEFT JOIN pictures p ON p.id = ap.picture AND p.missing_since IS NULL
+         GROUP BY a.id ORDER BY a.name COLLATE NOCASE",
+    )
+}
+
+/// Tags on any of `paths`, each with how many of them carry it.
+pub fn tags_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<(String, usize)>> {
+    let ids = ids(conn, paths)?;
+    let mut counts: Vec<(String, usize)> = vec![];
+    let mut st = conn.prepare_cached(
+        "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1",
+    )?;
+    for id in ids {
+        for name in st.query_map([id], |r| r.get::<_, String>(0))? {
+            let name = name?;
+            match counts.iter_mut().find(|(n, _)| *n == name) {
+                Some(c) => c.1 += 1,
+                None => counts.push((name, 1)),
+            }
+        }
+    }
+    counts.sort_by_key(|c| c.0.to_lowercase());
+    Ok(counts)
+}
+
+pub fn create_album(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
+    let Some(name) = clean_name(name) else { return Ok(None) };
+    let n =
+        conn.execute("INSERT OR IGNORE INTO albums (name, created) VALUES (?1, ?2)", params![name, now()])?;
+    if n == 0 {
+        return Ok(None); // the name is taken
+    }
+    Ok(Some(conn.last_insert_rowid()))
+}
+
+/// False if the name is empty or another album has it.
+pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<bool> {
+    let Some(name) = clean_name(name) else { return Ok(false) };
+    let taken: Option<i64> =
+        conn.query_row("SELECT id FROM albums WHERE name = ?1", [&name], |r| r.get(0)).optional()?;
+    if taken.is_some_and(|t| t != id) {
+        return Ok(false);
+    }
+    conn.execute("UPDATE albums SET name = ?2 WHERE id = ?1", params![id, name])?;
+    Ok(true)
+}
+
+/// The album goes; its pictures stay where they are.
+pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM albums WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Puts pictures at the end of an album (those already in it stay where they are).
+pub fn add_to_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    let mut added = 0;
+    for id in &ids {
+        added += conn.execute(
+            "INSERT OR IGNORE INTO album_pictures (album, picture, position)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM album_pictures WHERE album = ?1))",
+            params![album, id],
+        )?;
+    }
+    Ok(added)
+}
+
+pub fn remove_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+    let ids = ids(conn, paths)?;
+    let mut n = 0;
+    for id in &ids {
+        n +=
+            conn.execute("DELETE FROM album_pictures WHERE album = ?1 AND picture = ?2", params![album, id])?;
+    }
+    Ok(n)
+}
+
+/// What only the library knows about one picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub rating: u8,
+    pub favourite: bool,
+    pub tags: Vec<String>,
+    pub albums: Vec<String>,
+}
+
+pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> {
+    let Some((id, rating, favourite)) = conn
+        .query_row(
+            "SELECT id, rating, favourite FROM pictures WHERE path = ?1",
+            [path.to_string_lossy()],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let list = |sql: &str| -> rusqlite::Result<Vec<String>> {
+        let mut st = conn.prepare_cached(sql)?;
+        let rows = st.query_map([id], |r| r.get(0))?;
+        rows.collect()
+    };
+    Ok(Some(Marks {
+        rating: rating as u8,
+        favourite,
+        tags: list(
+            "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1 ORDER BY t.name COLLATE NOCASE",
+        )?,
+        albums: list(
+            "SELECT a.name FROM albums a JOIN album_pictures ap ON ap.album = a.id WHERE ap.picture = ?1 ORDER BY a.name COLLATE NOCASE",
+        )?,
+    }))
+}
+
+/// Snaps moved or renamed a picture: the record follows it (with its marks).
+pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
+    let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    conn.execute(
+        "UPDATE pictures SET path = ?2, folder = ?3 WHERE path = ?1",
+        params![from.to_string_lossy(), to.to_string_lossy(), folder],
+    )?;
+    Ok(())
+}
+
+/// Snaps put pictures in the trash: missing from now (their marks kept a while, in case they
+/// come back from the trash).
+pub fn mark_missing(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
+    for id in ids(conn, paths)? {
+        conn.execute("UPDATE pictures SET missing_since = ?2 WHERE id = ?1", params![id, now()])?;
+    }
+    Ok(())
+}
+
+/// Years, newest first, each with its months (1–12, newest first) and how many pictures each holds.
+/// A year and its months (1–12), each with how many pictures it holds.
+pub type Year = (i32, Vec<(u32, usize)>);
+
+pub fn dates(conn: &Connection) -> rusqlite::Result<Vec<Year>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT CAST(strftime('%Y', d, 'unixepoch', 'localtime') AS INTEGER) AS y,
+                CAST(strftime('%m', d, 'unixepoch', 'localtime') AS INTEGER) AS m, COUNT(*)
+         FROM (SELECT {DATE} AS d FROM pictures p WHERE p.missing_since IS NULL)
+         GROUP BY y, m ORDER BY y DESC, m DESC"
+    ))?;
+    let mut out: Vec<Year> = vec![];
+    for row in
+        st.query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)? as usize)))?
+    {
+        let (y, m, n) = row?;
+        match out.last_mut() {
+            Some((year, months)) if *year == y => months.push((m, n)),
+            _ => out.push((y, vec![(m, n)])),
+        }
+    }
+    Ok(out)
+}
+
+/// How many pictures each of the fixed views holds: favourites, recently added, and rated at
+/// least 1–5 (index 0 = at least 1).
+pub fn view_counts(conn: &Connection) -> rusqlite::Result<(usize, usize, [usize; 5])> {
+    let one = |sql: &str, arg: i64| -> rusqlite::Result<usize> {
+        conn.query_row(sql, [arg], |r| r.get::<_, i64>(0)).map(|n| n as usize)
+    };
+    let fav = one("SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND favourite = ?1", 1)?;
+    let recent = one(
+        "SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND added >= ?1",
+        now() - RECENT_SECS,
+    )?;
+    let mut rated = [0; 5];
+    for (i, r) in rated.iter_mut().enumerate() {
+        *r = one("SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND rating >= ?1", i as i64 + 1)?;
+    }
+    Ok((fav, recent, rated))
 }
 
 #[cfg(test)]
@@ -590,5 +949,147 @@ mod tests {
         let t = std::time::Instant::now();
         assert!(!scan(&mut conn, false).unwrap().changed());
         println!("rescan, nothing changed: {} ms", t.elapsed().as_millis());
+    }
+
+    fn three(name: &str) -> (TempDir, Connection, Vec<PathBuf>) {
+        let (d, mut conn, root) = setup(name);
+        let paths: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| root.join(format!("{n}.png"))).collect();
+        for (i, p) in paths.iter().enumerate() {
+            picture(p, i as u8);
+        }
+        scan(&mut conn, false).unwrap();
+        (d, conn, paths)
+    }
+
+    fn view_names(conn: &Connection, v: &View) -> Vec<String> {
+        pictures_in(conn, v)
+            .unwrap()
+            .iter()
+            .map(|p| p.path.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn an_old_library_is_brought_up_to_date() {
+        let d = TempDir::new("lib-migrate");
+        let db = d.path().join("old.db");
+        {
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(SCHEMA).unwrap();
+            c.execute_batch("PRAGMA user_version = 1;").unwrap();
+            c.execute("INSERT INTO pictures (path, folder, size, mtime, fingerprint) VALUES ('/x/a.png', '/x', 1, 42, 'f')", [])
+                .unwrap();
+        }
+        let c = open(&db).unwrap();
+        let (added, rating): (i64, i64) =
+            c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((added, rating), (42, 0));
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 2);
+        drop(c);
+        open(&db).unwrap(); // opening again changes nothing
+    }
+
+    #[test]
+    fn ratings_and_favourites() {
+        let (_d, conn, p) = three("lib-rate");
+        set_rating(&conn, &p[..2], 4).unwrap();
+        set_rating(&conn, &p[1..2], 9).unwrap(); // at most 5
+        set_favourite(&conn, &p[2..], true).unwrap();
+        assert_eq!(view_names(&conn, &View::Rated(4)), ["b", "a"]); // best first
+        assert_eq!(view_names(&conn, &View::Favourites), ["c"]);
+        let (fav, recent, rated) = view_counts(&conn).unwrap();
+        assert_eq!((fav, recent, rated), (1, 3, [2, 2, 2, 2, 1]));
+        let pics = pictures_in(&conn, &View::All).unwrap();
+        assert!(pics.iter().any(|x| x.rating == 5 && !x.favourite));
+        // Not in the library: skipped.
+        assert_eq!(set_rating(&conn, &[PathBuf::from("/nowhere.png")], 3).unwrap(), 0);
+    }
+
+    #[test]
+    fn tags_come_and_go() {
+        let (_d, conn, p) = three("lib-tags");
+        add_tag(&conn, &p, "  Summer   holiday ").unwrap();
+        add_tag(&conn, &p[..1], "summer HOLIDAY").unwrap(); // the same tag, case aside
+        add_tag(&conn, &p[..1], "Cat").unwrap();
+        let t = tags(&conn).unwrap();
+        assert_eq!(
+            t.iter().map(|t| (t.name.as_str(), t.count)).collect::<Vec<_>>(),
+            [("Cat", 1), ("Summer holiday", 3)]
+        );
+        assert_eq!(view_names(&conn, &View::Tag(t[0].id)), ["a"]);
+        assert_eq!(
+            tags_of(&conn, &p[..2]).unwrap(),
+            [("Cat".to_string(), 1), ("Summer holiday".to_string(), 2)]
+        );
+        remove_tag(&conn, &p[..1], "Cat").unwrap();
+        assert_eq!(tags(&conn).unwrap().len(), 1); // nobody carries "Cat": gone
+        assert!(add_tag(&conn, &p, "   ").unwrap() == 0);
+    }
+
+    #[test]
+    fn albums_keep_their_order() {
+        let (_d, conn, p) = three("lib-albums");
+        let id = create_album(&conn, "Best of").unwrap().unwrap();
+        assert_eq!(create_album(&conn, "best OF").unwrap(), None); // the name is taken
+        add_to_album(&conn, id, &[p[2].clone(), p[0].clone()]).unwrap();
+        assert_eq!(add_to_album(&conn, id, &[p[0].clone(), p[1].clone()]).unwrap(), 1);
+        assert_eq!(view_names(&conn, &View::Album(id)), ["c", "a", "b"]);
+        remove_from_album(&conn, id, &p[..1]).unwrap();
+        assert_eq!(view_names(&conn, &View::Album(id)), ["c", "b"]);
+        assert_eq!(albums(&conn).unwrap()[0].count, 2);
+        let other = create_album(&conn, "Other").unwrap().unwrap();
+        assert!(!rename_album(&conn, other, "best of").unwrap());
+        assert!(rename_album(&conn, other, "Later").unwrap());
+        assert_eq!(marks(&conn, &p[2]).unwrap().unwrap().albums, ["Best of"]);
+        delete_album(&conn, id).unwrap();
+        assert_eq!(albums(&conn).unwrap().len(), 1);
+        assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 3); // the pictures stay
+    }
+
+    #[test]
+    fn marks_follow_a_move_and_survive_the_trash() {
+        let (_d, mut conn, p) = three("lib-marks");
+        add_tag(&conn, &p[..1], "Cat").unwrap();
+        set_rating(&conn, &p[..1], 3).unwrap();
+        let to = p[0].with_file_name("renamed.png");
+        std::fs::rename(&p[0], &to).unwrap();
+        moved(&conn, &p[0], &to).unwrap();
+        let m = marks(&conn, &to).unwrap().unwrap();
+        assert_eq!((m.rating, m.tags), (3, vec!["Cat".to_string()]));
+        assert!(!scan(&mut conn, true).unwrap().changed()); // the scan agrees
+
+        // Into the trash and back.
+        let held = std::fs::read(&to).unwrap();
+        std::fs::remove_file(&to).unwrap();
+        mark_missing(&conn, std::slice::from_ref(&to)).unwrap();
+        assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 2);
+        std::fs::write(&to, held).unwrap();
+        scan(&mut conn, true).unwrap();
+        assert_eq!(marks(&conn, &to).unwrap().unwrap().tags, ["Cat"]);
+    }
+
+    #[test]
+    fn dates_by_year_and_month() {
+        let (_d, conn, p) = three("lib-dates");
+        let at = |y, m| gtk::glib::DateTime::from_local(y, m, 15, 12, 0, 0.0).unwrap().to_unix();
+        conn.execute(
+            "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+            params![p[0].to_string_lossy(), at(2023, 7)],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+            params![p[1].to_string_lossy(), at(2023, 2)],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE pictures SET taken = ?2 WHERE path = ?1",
+            params![p[2].to_string_lossy(), at(2021, 7)],
+        )
+        .unwrap();
+        assert_eq!(dates(&conn).unwrap(), [(2023, vec![(7, 1), (2, 1)]), (2021, vec![(7, 1)])]);
+        assert_eq!(view_names(&conn, &View::Year(2023)), ["a", "b"]);
+        assert_eq!(view_names(&conn, &View::Month(2021, 7)), ["c"]);
     }
 }

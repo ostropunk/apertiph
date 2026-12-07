@@ -4,7 +4,7 @@ A picture viewer for Linux that can also organise. Your folders are your albums;
 top adds tags, ratings and albums gathered from several folders. It never changes your files unless
 you ask.
 
-Early days: the viewer and the library work (milestones 1–2); organising comes next. See
+Early days: the viewer, the library and organising work (milestones 1–3). See
 [docs/design.md](docs/design.md) for what it will do and [docs/specs.md](docs/specs.md) for what
 it is built from.
 
@@ -15,6 +15,22 @@ the pictures in them and their sub-folders, and keeps watching them. The folder 
 with All Pictures on top, chooses what the grid shows, newest first (by the date the picture was
 taken, else the file's date). Return or a double click opens a picture; Escape goes back. Removing
 a folder from the library (−) leaves its pictures where they are.
+
+**Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
+use the picture menu (☰ or F10) or its keys. Ratings, favourites, tags and albums live in the
+library only; the files stay as they are. Copy, move, rename and trash do change files, and only
+when you ask. The sidebar gathers Favourites, Recently Added, Ratings, Albums, Tags and Dates;
++ makes a new album.
+
+| Key | Does |
+|---|---|
+| Ctrl+1 … Ctrl+5 / Ctrl+0 | rate 1–5 stars / no rating |
+| Ctrl+d | favourite (again: not a favourite) |
+| Ctrl+t | tags |
+| Ctrl+l | add to an album |
+| F2 | rename |
+| Ctrl+Shift+c / Ctrl+Shift+m | copy / move to a folder |
+| Delete | move to the trash (asks first) |
 
 Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
 thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
@@ -59,12 +75,14 @@ cargo test
 ## Testing
 
 - `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
-  missing pictures, the folder tree) and the thumbnail cache. It makes its own pictures.
+  missing pictures, the folder tree, marks, tags, albums, views) and the thumbnail cache. It makes its own pictures.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
   through the library in a home of its own (from the empty start to a restart) and prints `FAIL:`
-  lines for what didn't work; `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
+  lines for what didn't work; `tests/organise-shots.sh target/release/snaps DIR OUT` rates, tags,
+  makes an album, renames, copies, moves and trashes, checking the library file and the disk (it
+  also needs ydotool); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

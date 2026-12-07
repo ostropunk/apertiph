@@ -44,7 +44,8 @@ picture to view it; select several to act on them together.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
   A folder is an album: it holds what is in it, nothing more.
 - **Albums:** the gathered albums, made in Snaps.
-- **Views:** favourites, by rating, by tag, recently added, by date (year → month).
+- **Views:** favourites, by rating ("3 stars and up"), by tag, recently added (last 30 days), by
+  date (year → month). A heading shows only when it has something in it.
 
 Opening a single file or folder from outside (file manager, command line) works without adding it to
 the library: Snaps then is just a viewer.
@@ -53,7 +54,14 @@ the library: Snaps then is just a viewer.
 
 - **Tags, rating (0–5), favourite:** on one picture or a selection.
 - **Gathered albums:** a named list of pictures from anywhere in the library; one picture can be in
-  many. Removing it from an album never touches the file.
+  many. Removing it from an album never touches the file. An album keeps the order pictures were
+  added in.
+- **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
+  and in the viewer for the one shown. Each action says what it did in a short note at the bottom
+  (also read out by a screen reader).
+- **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
+  fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
+  comes back.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").
@@ -107,7 +115,8 @@ Each one is usable on its own and ends with its tests passing.
 1. **Viewer** (done 2026-12-07): open a file or folder; next/previous, zoom, pan, full screen, info panel; keys and
    screen reader names for all of it. JPEG, PNG, WebP, GIF (animated), BMP, TIFF.
 2. **Library and grid** (done 2026-12-07): add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
-3. **Organising:** tags, ratings, favourites, gathered albums, views; copy/move/rename/trash.
+3. **Organising** (done 2026-12-07): tags, ratings, favourites, gathered albums, views;
+   copy/move/rename/trash. Set as wallpaper waits for milestone 4/5.
 4. **Contract:** command line, D-Bus, single window, slideshow, user stylesheet.
 5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo).
 6. **More formats:** HEIC/AVIF, then RAW previews; export/import and XMP sidecars.

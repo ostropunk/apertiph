@@ -4,6 +4,7 @@ mod folder;
 mod grid;
 mod info;
 mod library;
+mod organise;
 mod scanner;
 #[cfg(test)]
 mod testutil;

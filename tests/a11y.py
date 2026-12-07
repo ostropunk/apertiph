@@ -28,4 +28,26 @@ for _ in range(20):
     time.sleep(0.5)
 if not app:
     print("FAIL: snaps not on the accessibility bus"); sys.exit(1)
+if "--selected" in sys.argv:
+    # How many grid cells are selected.
+    n = [0]
+    def count(o, depth=0):
+        if o is None or depth > 40: return
+        if o.get_role_name() == "table cell" and o.get_state_set().contains(Atspi.StateType.SELECTED):
+            n[0] += 1
+        for i in range(o.get_child_count()):
+            count(o.get_child_at_index(i), depth + 1)
+    count(app)
+    print(f"selected: {n[0]}")
+    sys.exit(0)
+if "--focus" in sys.argv:
+    # Only what has the keyboard focus.
+    def find(o, depth=0):
+        if o is None or depth > 40: return
+        if o.get_state_set().contains(Atspi.StateType.FOCUSED):
+            print(f"focus: {o.get_role_name()}: {o.get_name()!r}")
+        for i in range(o.get_child_count()):
+            find(o.get_child_at_index(i), depth + 1)
+    find(app)
+    sys.exit(0)
 out = []; walk(app, 0, out); print("\n".join(out))

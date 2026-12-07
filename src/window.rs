@@ -7,10 +7,12 @@ use adw::prelude::*;
 use gtk::{gdk, gio};
 
 use crate::grid::LibraryView;
+use crate::organise::Organiser;
 use crate::viewer::Viewer;
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
+    nav: adw::NavigationView,
     pub viewer: Rc<Viewer>,
     /// Held here: everything else only holds it weakly.
     pub library: Rc<LibraryView>,
@@ -19,15 +21,20 @@ pub struct Window {
 impl Window {
     pub fn new(app: &adw::Application) -> Rc<Self> {
         let nav = adw::NavigationView::new();
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&nav));
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Snaps")
             .default_width(1200)
             .default_height(800)
-            .content(&nav)
+            .content(&toasts)
             .build();
-        let library = LibraryView::new(&window, &crate::library::default_path());
-        let viewer = Viewer::new(&window, &nav);
+        let db = crate::library::default_path();
+        let conn = Rc::new(crate::library::open(&db).expect("the library file"));
+        let organiser = Organiser::new(conn.clone(), &window, &toasts);
+        let library = LibraryView::new(&window, conn.clone(), &db, organiser.clone());
+        let viewer = Viewer::new(&window, &nav, conn, organiser);
         nav.add(&library.page);
 
         let weak = Rc::downgrade(&viewer);
@@ -77,21 +84,13 @@ impl Window {
         });
         window.add_controller(drop);
 
-        Rc::new(Window { window, viewer, library })
+        Rc::new(Window { window, nav, viewer, library })
     }
 
     pub fn present(&self) {
         let first = !self.window.is_visible();
         self.window.present();
-        if first
-            && self
-                .window
-                .content()
-                .and_downcast::<adw::NavigationView>()
-                .and_then(|n| n.visible_page())
-                .as_ref()
-                == Some(&self.library.page)
-        {
+        if first && self.nav.visible_page().as_ref() == Some(&self.library.page) {
             let weak = std::rc::Rc::downgrade(&self.library);
             gtk::glib::idle_add_local_once(move || {
                 if let Some(l) = weak.upgrade() {

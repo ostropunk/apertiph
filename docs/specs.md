@@ -26,11 +26,22 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
 | `zbus` | 6 | MIT | D-Bus interface (milestone 4) |
 | `clap` | 4 | MIT OR Apache-2.0 | command line (milestone 4) |
-| `serde`, `toml` | 1 | MIT OR Apache-2.0 | export/import, settings (milestone 3) |
+| `serde`, `toml` | 1 | MIT OR Apache-2.0 | export/import, settings (later) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 Later (milestone 6), each checked again before use: `libheif-rs` (HEIC/AVIF; libheif is
 LGPL-3.0), a RAW preview reader such as `rawler` (LGPL-2.1).
+
+## The library file
+
+SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to date on opening):
+
+| Table | Holds |
+|---|---|
+| `roots` | the folders added to the library |
+| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` |
+| `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
+| `albums`, `album_pictures` | gathered albums and their pictures, in order |
 
 ## Paths
 

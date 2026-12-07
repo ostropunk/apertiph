@@ -11,7 +11,9 @@ use gtk::{gdk, gio, glib};
 
 use crate::canvas::Canvas;
 use crate::info::Info;
-use crate::{decode, folder, info, zoom};
+use crate::organise::{self, Change, Organiser};
+use crate::{decode, folder, info, library, zoom};
+use rusqlite::Connection;
 
 /// Keys for each action. Arrow keys are handled apart: they pan a zoomed picture.
 /// `viewer.*` work while the viewer page has the focus; `win.*` everywhere.
@@ -24,8 +26,8 @@ pub const ACCELS: &[(&str, &[&str])] = &[
     ("viewer.last", &["End"]),
     ("viewer.zoom-in", &["plus", "equal", "KP_Add", "<Ctrl>plus", "<Ctrl>equal"]),
     ("viewer.zoom-out", &["minus", "KP_Subtract", "<Ctrl>minus"]),
-    ("viewer.zoom-fit", &["0", "KP_0", "<Ctrl>0"]),
-    ("viewer.zoom-original", &["1", "KP_1", "<Ctrl>1"]),
+    ("viewer.zoom-fit", &["0", "KP_0"]),
+    ("viewer.zoom-original", &["1", "KP_1"]),
     ("viewer.rotate-right", &["r"]),
     ("viewer.rotate-left", &["<Shift>r"]),
     ("viewer.fullscreen", &["F11", "f"]),
@@ -69,6 +71,10 @@ pub struct Viewer {
     window: adw::ApplicationWindow,
     nav: adw::NavigationView,
     actions: gio::SimpleActionGroup,
+    conn: Rc<Connection>,
+    organiser: Rc<Organiser>,
+    /// Just opened: the picture takes the focus as soon as it is shown, wherever GTK put it meanwhile.
+    wants_focus: Rc<Cell<bool>>,
     title: adw::WindowTitle,
     toolbar: adw::ToolbarView,
     stack: gtk::Stack,
@@ -105,7 +111,12 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Viewer {
-    pub fn new(window: &adw::ApplicationWindow, nav: &adw::NavigationView) -> Rc<Self> {
+    pub fn new(
+        window: &adw::ApplicationWindow,
+        nav: &adw::NavigationView,
+        conn: Rc<Connection>,
+        organiser: Rc<Organiser>,
+    ) -> Rc<Self> {
         let title = adw::WindowTitle::new("Snaps", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&icon_button("document-open-symbolic", "Open picture", "win.open"));
@@ -121,6 +132,18 @@ impl Viewer {
             .focus_on_click(false)
             .build();
         info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
+        let menu = organise::picture_menu(false);
+        let other = gio::Menu::new();
+        other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+        menu.append_section(None, &other);
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text("Picture Menu")
+            .menu_model(&menu)
+            .primary(true)
+            .build();
+        menu_button.update_property(&[gtk::accessible::Property::Label("Picture menu")]);
+        header.pack_end(&menu_button);
         header.pack_end(&info_toggle);
         header.pack_end(&icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen"));
         let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
@@ -196,6 +219,9 @@ impl Viewer {
             window: window.clone(),
             nav: nav.clone(),
             actions,
+            conn,
+            organiser,
+            wants_focus: Rc::default(),
             title,
             toolbar,
             stack,
@@ -215,6 +241,15 @@ impl Viewer {
             wheel: Cell::new(0.0),
         });
         viewer.add_actions();
+        viewer.add_picture_actions();
+        // When the page has slid in, the focus may have gone elsewhere (the grid that had it
+        // was hidden, and GTK moved it on, to a toast for one): into the page, where its keys work.
+        let weak = Rc::downgrade(&viewer);
+        nav.connect_pushed(move |nav| {
+            if let Some(v) = weak.upgrade().filter(|v| nav.visible_page().as_ref() == Some(&v.page)) {
+                v.focus_page();
+            }
+        });
         viewer.connect_input();
         viewer.update_zoom_label();
         viewer.show_current();
@@ -227,6 +262,7 @@ impl Viewer {
             self.nav.push(&self.page);
         }
         // The viewer's keys work while the focus is in it: bring it here once the page is up.
+        self.wants_focus.set(true);
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
             if let Some(v) = weak.upgrade() {
@@ -251,6 +287,7 @@ impl Viewer {
 
     /// The page was left: stop animations, leave full screen and let go of the pictures.
     pub fn leave(&self) {
+        self.wants_focus.set(false);
         self.shown.set(self.shown.get() + 1);
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
@@ -377,8 +414,15 @@ impl Viewer {
                 let still_loading =
                     |v: &Rc<Viewer>| v.shown.get() == shown && !v.cache.borrow().contains_key(&p);
                 if let Some(v) = weak.upgrade().filter(still_loading) {
+                    // The picture hides: keep the focus in the page (else GTK drops it anywhere,
+                    // and the page's keys stop working), and give it back to the picture later.
+                    let had_focus = v.focus_in_page();
                     v.stack.set_visible_child_name("loading");
                     v.set_picture_actions(false);
+                    if had_focus && !v.focus_in_page() {
+                        v.wants_focus.set(true);
+                        v.page.child_focus(gtk::DirectionType::TabForward);
+                    }
                 }
             });
             self.load(path);
@@ -402,8 +446,15 @@ impl Viewer {
                 let had_focus = self.focus_in_page();
                 self.stack.set_visible_child_name("picture");
                 self.set_picture_actions(true);
-                if had_focus && !self.canvas.has_focus() {
-                    self.canvas.grab_focus();
+                if (had_focus || self.wants_focus.get()) && !self.canvas.has_focus() {
+                    // Once the picture is on screen (a widget that isn't shown can't take it).
+                    let canvas = self.canvas.clone();
+                    let wants = self.wants_focus.clone();
+                    glib::idle_add_local_once(move || {
+                        if canvas.grab_focus() {
+                            wants.set(false);
+                        }
+                    });
                 }
                 self.set_info(Some(&l.info));
                 self.update_zoom_label();
@@ -450,6 +501,38 @@ impl Viewer {
     fn set_info(&self, info: Option<&Info>) {
         while let Some(c) = self.info_box.first_child() {
             self.info_box.remove(&c);
+        }
+        if let (Some(path), Some(_)) = (self.current(), info) {
+            let marks_group = adw::PreferencesGroup::builder().title("In the Library").build();
+            match library::marks(&self.conn, &path).ok().flatten() {
+                Some(m) => {
+                    let row = |k: &str, v: String| {
+                        adw::ActionRow::builder()
+                            .title(k)
+                            .subtitle(glib::markup_escape_text(&v))
+                            .subtitle_selectable(true)
+                            .css_classes(["property"])
+                            .build()
+                    };
+                    let rating = match m.rating {
+                        0 => "None".to_string(),
+                        1 => "1 star".to_string(),
+                        r => format!("{r} stars"),
+                    };
+                    marks_group.add(&row("Rating", rating));
+                    marks_group.add(&row("Favourite", if m.favourite { "Yes" } else { "No" }.into()));
+                    marks_group
+                        .add(&row("Tags", if m.tags.is_empty() { "None".into() } else { m.tags.join(", ") }));
+                    marks_group.add(&row(
+                        "Albums",
+                        if m.albums.is_empty() { "None".into() } else { m.albums.join(", ") },
+                    ));
+                }
+                None => marks_group.set_description(Some(
+                    "Not in the library: add its folder to rate it, tag it or put it in an album.",
+                )),
+            }
+            self.info_box.append(&marks_group);
         }
         let group = adw::PreferencesGroup::builder().title("Information").build();
         match info {
@@ -669,6 +752,73 @@ impl Viewer {
         }
     }
 
+    fn add_picture_actions(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let pic = self
+            .organiser
+            .actions(move || weak.upgrade().and_then(|v| v.current()).into_iter().collect(), || None);
+        self.page.insert_action_group("pic", Some(&pic));
+        self.page.add_controller(organise::shortcuts(organise::KEYS.iter().copied()));
+        let weak = Rc::downgrade(self);
+        self.organiser.connect_changed(move |change| {
+            let Some(v) = weak.upgrade() else { return };
+            match change {
+                Change::Marks => v.refresh_info(),
+                Change::Files { moved, removed } => v.files_changed(moved, removed),
+            }
+        });
+    }
+
+    /// The info panel again (marks may have changed).
+    fn refresh_info(&self) {
+        let Some(path) = self.current() else { return };
+        let info = match self.cache.borrow().get(&path) {
+            Some(Entry::Ready(l)) => l.info.clone(),
+            Some(Entry::Failed(_, info)) => info.clone(),
+            None => return,
+        };
+        self.set_info(Some(&info));
+    }
+
+    /// Snaps moved, renamed or trashed files: the list follows.
+    fn files_changed(self: &Rc<Self>, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf]) {
+        let current = self.current();
+        let mut files = self.files.borrow_mut();
+        for (from, to) in moved {
+            for f in files.iter_mut().filter(|f| *f == from) {
+                *f = to.clone();
+            }
+        }
+        let before = files.len();
+        files.retain(|f| !removed.contains(f));
+        let gone_current = current.as_ref().is_some_and(|c| removed.contains(c));
+        // Keep the place: the picture after a trashed one takes its index.
+        let index = files
+            .iter()
+            .position(|f| {
+                current.as_ref().is_some_and(|c| c == f || moved.iter().any(|(a, b)| a == c && b == f))
+            })
+            .unwrap_or(self.index.get().min(files.len().saturating_sub(1)));
+        let changed = before != files.len() || !moved.is_empty();
+        drop(files);
+        if !changed {
+            return;
+        }
+        self.index.set(index);
+        self.cache.borrow_mut().retain(|k, _| !removed.contains(k) && !moved.iter().any(|(a, _)| a == k));
+        if gone_current || moved.iter().any(|(a, _)| Some(a) == current.as_ref()) {
+            if self.files.borrow().is_empty() {
+                self.nav.pop();
+            } else if self.nav.visible_page().as_ref() == Some(&self.page) {
+                self.show_current();
+            }
+        } else {
+            // Only "3 of 9" changes.
+            let n = self.files.borrow().len();
+            self.title.set_subtitle(&format!("{} of {n}", self.index.get() + 1));
+        }
+    }
+
     fn turn(&self, by: u32) {
         if self.canvas.image_size().is_none() {
             return;
@@ -701,7 +851,30 @@ impl Viewer {
                     ("Move a zoomed picture", "Left Right Up Down"),
                 ],
             ),
-            ("Library", &[("Open the picture", "Return"), ("Back to the library", "Escape <Alt>Left")]),
+            (
+                "Library",
+                &[
+                    ("Open the picture", "Return"),
+                    ("Back to the library", "Escape <Alt>Left"),
+                    ("Choose more pictures", "<Ctrl>space <Shift>Right"),
+                    ("Choose all", "<Ctrl>a"),
+                ],
+            ),
+            (
+                "Organising",
+                &[
+                    ("Rate 1 to 5 stars", "<Ctrl>1 <Ctrl>5"),
+                    ("No rating", "<Ctrl>0"),
+                    ("Favourite", "<Ctrl>d"),
+                    ("Tags", "<Ctrl>t"),
+                    ("Add to album", "<Ctrl>l"),
+                    ("Rename", "F2"),
+                    ("Copy to folder", "<Ctrl><Shift>c"),
+                    ("Move to folder", "<Ctrl><Shift>m"),
+                    ("Move to trash", "Delete"),
+                    ("Picture menu", "F10"),
+                ],
+            ),
             (
                 "Window",
                 &[
