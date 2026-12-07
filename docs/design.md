@@ -1,0 +1,121 @@
+# Snaps: design
+
+Snaps is a picture viewer for Linux that can also organise. Your folders are your albums; a small
+library on top adds what folders can't: tags, ratings, favourites and albums that gather pictures
+from several folders. It stands on its own on any Wayland desktop, and offers a few plain entry
+points (D-Bus, command line, `.desktop` file) that other programs, such as the ostrobar bar, can use.
+
+Crates, versions, memory and licenses are in [specs.md](specs.md); this page says what Snaps does
+and how.
+
+## Principles
+
+- **Your files stay yours.** Snaps never moves, renames, edits or deletes a picture unless you
+  ask it to, and never writes into your picture folders on its own. Everything it learns lives in its
+  own library file, which can be thrown away and rebuilt from the folders at any time (except what
+  only it knows: tags, ratings and gathered albums; see "Library").
+- **Fast first.** A picture opens before the library has looked at anything. The library fills in
+  the background.
+- **Keyboard and screen reader from the start.** Every action has a key; every control has a name
+  that Orca reads. Nothing is reachable only by pointer.
+- **Free-standing.** No part of Snaps needs ostrobar or Hyprland. Integration is a contract Snaps
+  offers to anyone; the bar adapts on its side.
+
+## What it shows
+
+### The viewer
+
+One picture, filling the window.
+
+- Next/previous within the folder or album it was opened from (arrows, space, backspace).
+- Zoom: fit, 1:1, in/out with keys, pinch and wheel; pan by dragging or arrow keys while zoomed.
+- Rotate the view (not the file) and full screen.
+- An info panel (key `i`): file name, size, dimensions, date taken, camera, place if the file has
+  one, tags and rating.
+- Slideshow with a chosen interval.
+
+### The grid
+
+Thumbnails of a folder or album, newest first by default (date taken, else file date). Choose a
+picture to view it; select several to act on them together.
+
+### The sidebar
+
+- **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
+  A folder is an album: it holds what is in it, nothing more.
+- **Albums:** the gathered albums, made in Snaps.
+- **Views:** favourites, by rating, by tag, recently added, by date (year → month).
+
+Opening a single file or folder from outside (file manager, command line) works without adding it to
+the library: Snaps then is just a viewer.
+
+## Organising
+
+- **Tags, rating (0–5), favourite:** on one picture or a selection.
+- **Gathered albums:** a named list of pictures from anywhere in the library; one picture can be in
+  many. Removing it from an album never touches the file.
+- **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
+  desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
+  "Integration").
+- **Not now:** editing pixels, faces, maps, search by content. Cropping and editing belong to other
+  programs, which "Open with…" reaches.
+
+## Library
+
+- One SQLite file in `~/.local/share/snaps/library.db`.
+- **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a
+  fingerprint (size + a hash of the first and last bytes) so a moved or renamed file is found again
+  and keeps its tags.
+- **What only the library knows:** tags, ratings, favourites, gathered albums. These are worth
+  keeping, so Snaps can export them (one TOML file) and import them again; and, when asked, write
+  tags and rating into XMP sidecars next to the pictures so other programs see them (off by default,
+  because it writes into your folders).
+- **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
+  folder date), and a watch on the folders while it runs. A file that is gone stays in the library
+  for 30 days as missing (its tags kept, in case it comes back from a move), then is dropped.
+- **Thumbnails:** the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file managers
+  and other viewers: what they made, Snaps reuses, and the other way round.
+
+## Integration
+
+Snaps offers; it never calls ostrobar.
+
+- **`.desktop` file** with the image types it opens, so "Open with" and `xdg-open` find it.
+- **Command line:**
+  - `snaps [FILE|FOLDER]…`: open in the running window (or start one).
+  - `snaps --album NAME` / `--folder PATH`: open the grid there.
+  - `snaps add-to-album NAME FILE…`: put pictures into a gathered album without opening a window.
+  - `snaps slideshow [FOLDER|--album NAME]`.
+- **D-Bus** (`io.github.ostropunk.Snaps`, session bus): the same actions, plus `Current` (the picture on screen)
+  and a `CurrentChanged` signal, for anything that wants to show or share what you're looking at.
+- **Theme:** Snaps follows the desktop's light/dark and accent through libadwaita, and loads an
+  optional user stylesheet (`~/.config/snaps/style.css`), so a bar or theme switcher can recolour it
+  without knowing anything else about it.
+
+### On the ostrobar side (lives in ostrobar, not here)
+
+- A themeApps entry that writes `~/.config/snaps/style.css` from the bar's theme.
+- A Share receiver for `image/*`: capture's "Send to…" can put a screenshot into a Snaps album
+  (`snaps add-to-album`).
+- A Share sender from Snaps' `Current`: "Set as wallpaper" through the bar's hyprpaper setup.
+- Perhaps later a pill: slideshow controls, or the latest album.
+
+## Milestones
+
+Each one is usable on its own and ends with its tests passing.
+
+1. **Viewer:** open a file or folder; next/previous, zoom, pan, full screen, info panel; keys and
+   screen reader names for all of it. JPEG, PNG, WebP, GIF (animated), BMP, TIFF.
+2. **Library and grid:** add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
+3. **Organising:** tags, ratings, favourites, gathered albums, views; copy/move/rename/trash.
+4. **Contract:** command line, D-Bus, single window, slideshow, user stylesheet.
+5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo).
+6. **More formats:** HEIC/AVIF, then RAW previews; export/import and XMP sidecars.
+
+## Testing
+
+- **Unit tests** for the library: scan, fingerprints and moves, missing files, albums, export/import.
+  They run on a folder of generated pictures; no real photos in the repo.
+- **Interface tests** in a headless Wayland session (the same kind of VM as ostrobar's), driving
+  Snaps through its D-Bus interface and checking what it reports, including the accessibility tree.
+- **CI** runs both on every push.
