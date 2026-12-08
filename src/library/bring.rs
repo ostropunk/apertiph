@@ -52,7 +52,7 @@ impl How {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub album: String,
     pub files: Vec<PathBuf>,

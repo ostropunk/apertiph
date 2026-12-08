@@ -40,3 +40,48 @@ pub fn set_slideshow_interval(secs: u32) {
     t.insert("slideshow-interval".into(), toml::Value::Integer(secs.into()));
     write(&t);
 }
+
+/// What "Send To…" runs: a share hub's command, which asks where the pictures go. Each word on its
+/// own (no shell); `{uris}` becomes the pictures as file: URIs one a line, `{label}` a name for
+/// them. Not set: the ostrobar bar's Share, when it's installed. `[]` turns Send To off.
+pub fn share_command() -> Option<Vec<String>> {
+    share_command_in(&read(), |p| gtk::glib::find_program_in_path(p).is_some())
+}
+
+fn share_command_in(t: &toml::Table, installed: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    match t.get("share-command") {
+        Some(v) => {
+            let words =
+                v.as_array()?.iter().map(|w| w.as_str().map(String::from)).collect::<Option<Vec<_>>>()?;
+            (!words.is_empty()).then_some(words)
+        }
+        None => installed("ostrobar").then(|| {
+            ["ostrobar", "share", "sendFrom", "snaps", "picture", "{uris}", "{label}"]
+                .map(String::from)
+                .to_vec()
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(s: &str) -> toml::Table {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn share_command() {
+        let bar = share_command_in(&table(""), |_| true).unwrap();
+        assert_eq!(bar[..3], ["ostrobar", "share", "sendFrom"]);
+        assert_eq!(share_command_in(&table(""), |_| false), None);
+        assert_eq!(
+            share_command_in(&table(r#"share-command = ["myshare", "{uris}"]"#), |_| false),
+            Some(vec!["myshare".into(), "{uris}".into()])
+        );
+        assert_eq!(share_command_in(&table("share-command = []"), |_| true), None);
+        assert_eq!(share_command_in(&table(r#"share-command = "ostrobar share""#), |_| true), None);
+        assert_eq!(share_command_in(&table(r#"share-command = ["a", 1]"#), |_| true), None);
+    }
+}

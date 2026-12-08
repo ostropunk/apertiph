@@ -163,6 +163,19 @@ impl Window {
                 }
                 self.present();
             }
+            // No album named: asked, in the window.
+            Request::AddToAlbum(args) if args.album.is_empty() => {
+                self.present();
+                // Picked in the window: what came of it is told there too.
+                let o = self.organiser.clone();
+                let told: Reply = Box::new(move |r| {
+                    if let Ok((text, _)) = &r {
+                        o.tell(text);
+                    }
+                    reply(r)
+                });
+                self.organiser.album_dialog(args.plan(), Some(told));
+            }
             Request::AddToAlbum(args) => self.organiser.bring_in(args.plan(), Some(reply)),
             Request::Slideshow(show, interval) => {
                 let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);

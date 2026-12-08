@@ -45,9 +45,10 @@ impl App {
     /// Carries out a request. Putting pictures into an album needs no window, unless Snaps has
     /// to ask what to do with pictures from outside the library.
     fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
-        let Request::AddToAlbum(args) = &request else {
-            self.window().handle(request, reply);
-            return;
+        // No album named: it's asked in the window.
+        let args = match &request {
+            Request::AddToAlbum(args) if !args.album.is_empty() => args.clone(),
+            _ => return self.window().handle(request, reply),
         };
         if let Some(w) = self.window.borrow().clone() {
             w.handle(request, reply);

@@ -101,7 +101,8 @@ Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, 
 
 ## Integration
 
-Snaps offers; it never calls ostrobar.
+Snaps offers; it calls no bar on its own. The one thing it hands on is pictures you send (Send
+To…), to a share hub named by a setting: by default the ostrobar bar's Share, when it's installed.
 
 - **`.desktop` file** with the image types it opens, so "Open with" and `xdg-open` find it.
 - **Command line** (one Snaps per session: a second `snaps` hands its command line to the running
@@ -117,13 +118,22 @@ Snaps offers; it never calls ostrobar.
   and a `CurrentChanged` signal, for anything that wants to show or share what you're looking at.
 - **Theme:** Snaps follows the desktop's light/dark and accent through libadwaita, and loads an
   optional user stylesheet (`~/.config/snaps/style.css`), so a bar or theme switcher can recolour it
-  without knowing anything else about it.
+  without knowing anything else about it. It may be a link: the file it points to is watched too.
+- **Send To…** (Ctrl+Shift+S, the picture menu): the chosen pictures go to a share hub, which asks
+  where (the phone, the clipboard …). `share-command` in `settings.toml`, each word on its own,
+  `{uris}` the pictures as file: URIs one a line, `{label}` a name; not set: `ostrobar share
+  sendFrom snaps picture {uris} {label}` when `ostrobar` is installed; `[]`: off.
+- **`snaps add-to-album --choose FILE…`**: Snaps asks which album, in its window (a bar's "Send
+  to → Snaps album" uses it).
 
 ### On the ostrobar side (lives in ostrobar, not here)
 
-- A themeApps entry that writes `~/.config/snaps/style.css` from the bar's theme.
-- A Share receiver for `image/*`: capture's "Send to…" can put a screenshot into a Snaps album
-  (`snaps add-to-album`).
+- A themeApps entry `snaps`: `~/.config/snaps/style.css` a link to the bar's file, so open windows
+  follow a theme switch.
+- Share's `picture` type (file: URIs): its receiver `bar.snaps` ("Snaps album":
+  `snaps add-to-album --choose --move`), capture's "Send to…" under the last screenshot, the
+  phone and Copy taking pictures, and `share sendFrom` (an app's own receiver left out) for
+  Snaps' Send To….
 - A Share sender from Snaps' `Current`: "Set as wallpaper" through the bar's hyprpaper setup.
 - Perhaps later a pill: slideshow controls, or the latest album.
 
@@ -138,7 +148,8 @@ Each one is usable on its own and ends with its tests passing.
    copy/move/rename/trash. Set as wallpaper waits for milestone 4/5.
 4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
    stylesheet; pictures from outside the library are copied, moved or their folder added.
-5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo).
+5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Snaps' Send To…
+   and `add-to-album --choose`. Set as wallpaper later.
 6. **More formats:** HEIC/AVIF, then RAW previews; export/import and XMP sidecars.
 
 ## Testing

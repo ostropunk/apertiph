@@ -4,9 +4,13 @@
 use super::*;
 
 impl Organiser {
-    pub(super) fn album_dialog(self: &Rc<Self>, targets: Vec<PathBuf>) {
+    /// Asks which album `plan.files` go into (its `album` is left out); the rest of the plan
+    /// (copy or move, into where) as it is. `done` gets what came of it, a cancel too.
+    pub fn album_dialog(self: &Rc<Self>, plan: Plan, done: Option<BringDone>) {
+        // `done` is used once: by the album picked, or by closing the dialog.
+        let done = Rc::new(RefCell::new(done));
         let dialog = adw::Dialog::builder()
-            .title(format!("Add {} to an Album", count(targets.len())))
+            .title(format!("Add {} to an Album", count(plan.files.len())))
             .content_width(420)
             .build();
         let entry = adw::EntryRow::builder().title("New album").show_apply_button(true).build();
@@ -25,11 +29,12 @@ impl Organiser {
                 .subtitle(count(a.count))
                 .activatable(true)
                 .build();
-            let (weak, d, t) = (Rc::downgrade(self), dialog.clone(), targets.clone());
+            let (weak, d, plan, done) = (Rc::downgrade(self), dialog.clone(), plan.clone(), done.clone());
             row.connect_activated(move |_| {
                 let Some(o) = weak.upgrade() else { return };
+                let done = done.borrow_mut().take();
                 d.close();
-                o.bring_in(Plan { album: a.name.clone(), files: t.clone(), how: None, to: None }, None);
+                o.bring_in(Plan { album: a.name.clone(), ..plan.clone() }, done);
             });
             list.add(&row);
         }
@@ -38,6 +43,14 @@ impl Organiser {
         toolbar.add_top_bar(&adw::HeaderBar::new());
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
+        {
+            let done = done.clone();
+            dialog.connect_closed(move |_| {
+                if let Some(d) = done.borrow_mut().take() {
+                    d(Err("Cancelled: nothing was added".into()));
+                }
+            });
+        }
         let (weak, d) = (Rc::downgrade(self), dialog.clone());
         entry.connect_apply(move |e| {
             let Some(o) = weak.upgrade() else { return };
@@ -46,8 +59,9 @@ impl Organiser {
                 _ if library::clean_name(&name).is_none() => o.tell("An album needs a name"),
                 Ok(Some(_)) => o.tell("An album has that name already: pick it from the list"),
                 Ok(None) => {
+                    let done = done.borrow_mut().take();
                     d.close();
-                    o.bring_in(Plan { album: name, files: targets.clone(), how: None, to: None }, None);
+                    o.bring_in(Plan { album: name, ..plan.clone() }, done);
                 }
                 Err(e) => o.tell(&format!("Couldn't make the album: {e}")),
             }
@@ -100,12 +114,13 @@ impl Organiser {
             ("move", "Move"),
             ("copy", "Copy"),
         ]);
-        dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
         let default = match plan.how {
             Some(How::Move) => "move",
             Some(How::AddFolder) => "add-folder",
             _ => "copy",
         };
+        // the button Return takes is the one that looks it
+        dialog.set_response_appearance(default, adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some(default));
         dialog.set_close_response("cancel");
         let enable = {

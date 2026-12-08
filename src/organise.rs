@@ -3,6 +3,7 @@
 
 mod albums;
 mod files;
+mod send;
 mod tags;
 
 use std::cell::RefCell;
@@ -61,6 +62,9 @@ pub fn picture_menu(in_album: bool) -> gio::Menu {
     }
     menu.append_section(None, &marks);
     let files = gio::Menu::new();
+    if crate::settings::share_command().is_some() {
+        files.append(Some("Send To…"), Some("pic.send-to"));
+    }
     files.append(Some("Copy to Folder…"), Some("pic.copy-to"));
     files.append(Some("Move to Folder…"), Some("pic.move-to"));
     files.append(Some("Rename…"), Some("pic.rename"));
@@ -184,7 +188,7 @@ impl Organiser {
             }),
         );
         add("tags", Box::new(|o, t| o.tags_dialog(t)));
-        add("add-to-album", Box::new(|o, t| o.album_dialog(t)));
+        add("add-to-album", Box::new(|o, t| o.album_dialog(Plan { files: t, ..Plan::default() }, None)));
         let alb = album.clone();
         add(
             "remove-from-album",
@@ -198,6 +202,12 @@ impl Organiser {
         add("copy-to", Box::new(|o, t| o.copy_or_move(t, false)));
         add("move-to", Box::new(|o, t| o.copy_or_move(t, true)));
         add("trash", Box::new(|o, t| o.confirm_trash(t)));
+        add("send-to", Box::new(|o, t| o.send_to(t)));
+        if crate::settings::share_command().is_none() {
+            if let Some(a) = group.lookup_action("send-to").and_downcast::<gio::SimpleAction>() {
+                a.set_enabled(false);
+            }
+        }
         group
     }
 

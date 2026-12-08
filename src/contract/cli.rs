@@ -33,13 +33,17 @@ pub enum Command {
     ///
     /// An album holds only pictures from the library. One from outside it is copied or moved
     /// into a library folder (the album remembers which), or its folder is added to the library;
-    /// without --copy, --move or --add-folder Snaps asks.
+    /// without --copy, --move or --add-folder Snaps asks. With --choose and no name, Snaps asks
+    /// which album, in its window.
     AddToAlbum {
-        /// The album's name.
-        name: String,
+        /// The album's name (with --choose: none, only pictures).
+        name: PathBuf,
         /// The pictures.
-        #[arg(required = true)]
+        #[arg(required_unless_present = "choose")]
         files: Vec<PathBuf>,
+        /// Ask which album, in Snaps' window.
+        #[arg(long)]
+        choose: bool,
         #[command(flatten)]
         how: HowArgs,
         /// The library folder to copy or move into (remembered for the album).
@@ -109,6 +113,7 @@ pub enum Request {
 /// [`Plan`] as asked (PartialEq for the tests).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanArgs {
+    /// "": ask which album.
     pub album: String,
     pub files: Vec<PathBuf>,
     pub how: Option<How>,
@@ -147,9 +152,10 @@ impl Cli {
     pub fn request(self, cwd: &Path) -> Request {
         let abs = |v: Vec<PathBuf>| v.iter().map(|p| absolute(cwd, p)).collect::<Vec<_>>();
         match self.command {
-            Some(Command::AddToAlbum { name, files, how, to }) => Request::AddToAlbum(PlanArgs {
-                album: name,
-                files: abs(files),
+            Some(Command::AddToAlbum { name, files, choose, how, to }) => Request::AddToAlbum(PlanArgs {
+                // With --choose the first is a picture too, and the album "" (asked for).
+                album: if choose { String::new() } else { name.to_string_lossy().into_owned() },
+                files: abs(if choose { std::iter::once(name).chain(files).collect() } else { files }),
                 how: how.how(),
                 to: to.map(|t| absolute(cwd, &t)),
             }),
@@ -223,7 +229,27 @@ mod tests {
             req("add-to-album A s.png --add-folder"),
             Request::AddToAlbum(PlanArgs { how: Some(How::AddFolder), .. })
         ));
+        assert_eq!(
+            req("add-to-album --choose s.png t.png --move"),
+            Request::AddToAlbum(PlanArgs {
+                album: String::new(),
+                files: vec![p("/home/u/s.png"), p("/home/u/t.png")],
+                how: Some(How::Move),
+                to: None,
+            })
+        );
+        assert!(matches!(
+            req("add-to-album --choose s.png"),
+            Request::AddToAlbum(PlanArgs { ref album, ref files, .. }) if album.is_empty() && files.len() == 1
+        ));
         assert!(fails("add-to-album A"));
+        // As a bar sends it: the path after "--" (a name starting with "-" stays a path).
+        assert!(matches!(
+            req("add-to-album --choose --move -- -odd.png"),
+            Request::AddToAlbum(PlanArgs { ref album, ref files, how: Some(How::Move), .. })
+                if album.is_empty() && files == &[p("/home/u/-odd.png")]
+        ));
+        assert!(fails("add-to-album --choose"));
         assert!(fails("add-to-album A s.png --copy --move"));
     }
 

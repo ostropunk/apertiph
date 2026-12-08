@@ -30,6 +30,7 @@ when you ask. The sidebar gathers Favourites, Recently Added, Ratings, Albums, T
 | Ctrl+l | add to an album |
 | F2 | rename |
 | Ctrl+Shift+c / Ctrl+Shift+m | copy / move to a folder |
+| Ctrl+Shift+s | send to (the phone, the clipboard …): see Send To below |
 | Delete | move to the trash (asks first) |
 
 Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
@@ -77,7 +78,13 @@ to the library; `--copy`, `--move` or `--add-folder` (and `--to FOLDER`) decide 
 
 Other programs can do the same over D-Bus (`io.github.ostropunk.Snaps`, see
 [docs/specs.md](docs/specs.md#d-bus)), and read the picture on screen. A stylesheet in
-`~/.config/snaps/style.css` goes over the theme, and is read again whenever it changes.
+`~/.config/snaps/style.css` goes over the theme, and is read again whenever it changes (a link
+too: the file it points to). `snaps add-to-album --choose FILE…` asks which album, in the window.
+
+**Send To…** (Ctrl+Shift+s, in the picture menu) hands the chosen pictures to a share hub, which
+asks where they go: with the ostrobar bar installed its Share (the phone, the clipboard …). Another
+hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/settings.toml`
+(`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
 
 Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
 TGA, QOI, PNM.

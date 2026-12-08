@@ -76,6 +76,7 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "Copy to folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
     key(ORGANISING, "Move to folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
     key(ORGANISING, "Move to trash", "pic.trash", &["Delete"], "Delete"),
+    key(ORGANISING, "Send to (the phone, the clipboard …)", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
     listed(ORGANISING, "Picture menu", "F10"),
 
     key(WINDOW, "Open picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
