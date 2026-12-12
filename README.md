@@ -102,6 +102,13 @@ cargo test
 "Open with"; `data/io.github.ostropunk.Snaps.service` (to `/usr/share/dbus-1/services/`) starts it
 for a D-Bus call.
 
+On Arch, `packaging/arch/PKGBUILD` builds a package from the committed `main` of `~/src/snaps`
+(another checkout: `SNAPS_REPO=/path`) and installs all of the above to `/usr`:
+
+```sh
+cd packaging/arch && makepkg -si
+```
+
 ## Testing
 
 - `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
