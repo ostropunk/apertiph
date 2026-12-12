@@ -38,8 +38,10 @@ One picture, filling the window.
 
 ### The grid
 
-Thumbnails of a folder or album, newest first by default (date taken, else file date). Choose a
-picture to view it; select several to act on them together.
+Thumbnails of a folder or album, newest first by default (date taken, else file date). The menu's
+Sort By chooses date taken, file name (natural: 2 before 10), rating (newest first within one) or
+date added, and Reverse Order turns the whole list round; the same for every folder, album and
+view, remembered. Choose a picture to view it; select several to act on them together.
 
 ### The sidebar
 
@@ -56,8 +58,8 @@ the library: Snaps then is just a viewer.
 
 - **Tags, rating (0–5), favourite:** on one picture or a selection.
 - **Gathered albums:** a named list of pictures from anywhere in the library; one picture can be in
-  many. Removing it from an album never touches the file. An album keeps the order pictures were
-  added in.
+  many. Removing it from an album never touches the file. It shows in the grid's sort,
+  like everything else.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
   and in the viewer for the one shown. Each action says what it did in a short note at the bottom
   (also read out by a screen reader).

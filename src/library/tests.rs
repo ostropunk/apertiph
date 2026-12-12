@@ -205,7 +205,11 @@ fn three(name: &str) -> (TempDir, Connection, Vec<PathBuf>) {
 }
 
 fn view_names(conn: &Connection, v: &View) -> Vec<String> {
-    pictures_in(conn, v)
+    sorted_names(conn, v, Sort::default())
+}
+
+fn sorted_names(conn: &Connection, v: &View, sort: Sort) -> Vec<String> {
+    pictures_in(conn, v, sort)
         .unwrap()
         .iter()
         .map(|p| p.path.file_stem().unwrap().to_string_lossy().into_owned())
@@ -242,11 +246,12 @@ fn ratings_and_favourites() {
     set_rating(&conn, &p[..2], 4).unwrap();
     set_rating(&conn, &p[1..2], 9).unwrap(); // at most 5
     set_favourite(&conn, &p[2..], true).unwrap();
-    assert_eq!(view_names(&conn, &View::Rated(4)), ["b", "a"]); // best first
+    let best_first = Sort { by: SortBy::Rating, reverse: false };
+    assert_eq!(sorted_names(&conn, &View::Rated(4), best_first), ["b", "a"]);
     assert_eq!(view_names(&conn, &View::Favourites), ["c"]);
     let (fav, recent, rated) = view_counts(&conn).unwrap();
     assert_eq!((fav, recent, rated), (1, 3, [2, 2, 2, 2, 1]));
-    let pics = pictures_in(&conn, &View::All).unwrap();
+    let pics = pictures_in(&conn, &View::All, Sort::default()).unwrap();
     assert!(pics.iter().any(|x| x.rating == 5 && !x.favourite));
     // Not in the library: skipped.
     assert_eq!(set_rating(&conn, &[PathBuf::from("/nowhere.png")], 3).unwrap(), 0);
@@ -271,15 +276,16 @@ fn tags_come_and_go() {
 }
 
 #[test]
-fn albums_keep_their_order() {
+fn album_contents() {
     let (_d, conn, p) = three("lib-albums");
     let id = create_album(&conn, "Best of").unwrap().unwrap();
     assert_eq!(create_album(&conn, "best OF").unwrap(), None); // the name is taken
     add_to_album(&conn, id, &[p[2].clone(), p[0].clone()]).unwrap();
     assert_eq!(add_to_album(&conn, id, &[p[0].clone(), p[1].clone()]).unwrap(), 1);
-    assert_eq!(view_names(&conn, &View::Album(id)), ["c", "a", "b"]);
+    let by_name = Sort { by: SortBy::Name, reverse: false };
+    assert_eq!(sorted_names(&conn, &View::Album(id), by_name), ["a", "b", "c"]);
     remove_from_album(&conn, id, &p[..1]).unwrap();
-    assert_eq!(view_names(&conn, &View::Album(id)), ["c", "b"]);
+    assert_eq!(sorted_names(&conn, &View::Album(id), by_name), ["b", "c"]);
     assert_eq!(albums(&conn).unwrap()[0].count, 2);
     let other = create_album(&conn, "Other").unwrap().unwrap();
     assert!(!rename_album(&conn, other, "best of").unwrap());
@@ -287,7 +293,7 @@ fn albums_keep_their_order() {
     assert_eq!(marks(&conn, &p[2]).unwrap().unwrap().albums, ["Best of"]);
     delete_album(&conn, id).unwrap();
     assert_eq!(albums(&conn).unwrap().len(), 1);
-    assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 3); // the pictures stay
+    assert_eq!(pictures_in(&conn, &View::All, Sort::default()).unwrap().len(), 3); // the pictures stay
 }
 
 #[test]
@@ -306,7 +312,7 @@ fn marks_follow_a_move_and_survive_the_trash() {
     let held = std::fs::read(&to).unwrap();
     std::fs::remove_file(&to).unwrap();
     mark_missing(&conn, std::slice::from_ref(&to)).unwrap();
-    assert_eq!(pictures_in(&conn, &View::All).unwrap().len(), 2);
+    assert_eq!(pictures_in(&conn, &View::All, Sort::default()).unwrap().len(), 2);
     std::fs::write(&to, held).unwrap();
     scan(&mut conn, true).unwrap();
     assert_eq!(marks(&conn, &to).unwrap().unwrap().tags, ["Cat"]);
@@ -334,4 +340,39 @@ fn dates_by_year_and_month() {
     assert_eq!(dates(&conn).unwrap(), [(2023, vec![(7, 1), (2, 1)]), (2021, vec![(7, 1)])]);
     assert_eq!(view_names(&conn, &View::Year(2023)), ["a", "b"]);
     assert_eq!(view_names(&conn, &View::Month(2021, 7)), ["c"]);
+}
+
+#[test]
+fn sorting() {
+    let (_d, mut conn, root) = setup("lib-sort");
+    let at = |y, m| gtk::glib::DateTime::from_local(y, m, 15, 12, 0, 0.0).unwrap().to_unix();
+    // name, taken, rating, added
+    let pics = [("IMG_10", at(2023, 7), 3, 3), ("img_2", at(2021, 7), 5, 1), ("b", at(2023, 2), 3, 2)];
+    for (i, (name, ..)) in pics.iter().enumerate() {
+        picture(&root.join(format!("{name}.png")), i as u8);
+    }
+    scan(&mut conn, false).unwrap();
+    for (name, taken, rating, added) in pics {
+        conn.execute(
+            "UPDATE pictures SET taken = ?2, rating = ?3, added = ?4 WHERE path = ?1",
+            params![root.join(format!("{name}.png")).to_string_lossy(), taken, rating, added],
+        )
+        .unwrap();
+    }
+    let names = |by, reverse| sorted_names(&conn, &View::All, Sort { by, reverse });
+    assert_eq!(names(SortBy::Taken, false), ["IMG_10", "b", "img_2"]);
+    assert_eq!(names(SortBy::Taken, true), ["img_2", "b", "IMG_10"]);
+    assert_eq!(names(SortBy::Name, false), ["b", "img_2", "IMG_10"]); // 2 before 10, any case
+    assert_eq!(names(SortBy::Name, true), ["IMG_10", "img_2", "b"]);
+    assert_eq!(names(SortBy::Rating, false), ["img_2", "IMG_10", "b"]); // newest first in a rating
+    assert_eq!(names(SortBy::Rating, true), ["b", "IMG_10", "img_2"]);
+    assert_eq!(names(SortBy::Added, false), ["IMG_10", "b", "img_2"]);
+    assert_eq!(names(SortBy::Added, true), ["img_2", "b", "IMG_10"]);
+    // Equal dates: by path, and turned round with the rest.
+    conn.execute("UPDATE pictures SET taken = 0", []).unwrap();
+    assert_eq!(names(SortBy::Taken, false), ["IMG_10", "b", "img_2"]);
+    assert_eq!(names(SortBy::Taken, true), ["img_2", "b", "IMG_10"]);
+    for by in SortBy::ALL {
+        assert_eq!(SortBy::from_key(by.key()), Some(by));
+    }
 }

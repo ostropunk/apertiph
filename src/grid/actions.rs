@@ -105,6 +105,31 @@ impl LibraryView {
             dialog.present(Some(&v.window));
         });
         group.add_action(&delete);
+        // Sorting: by what (library.sort, "taken", "name" …) and turned round
+        // (library.sort-reverse); remembered.
+        let sort = self.sort.get();
+        let by = gio::SimpleAction::new_stateful(
+            "sort",
+            Some(glib::VariantTy::STRING),
+            &sort.by.key().to_variant(),
+        );
+        let weak = Rc::downgrade(self);
+        by.connect_change_state(move |a, value| {
+            let Some(v) = weak.upgrade() else { return };
+            let Some(by) = value.and_then(|x| x.str()).and_then(library::SortBy::from_key) else { return };
+            a.set_state(&by.key().to_variant());
+            v.set_sort(library::Sort { by, ..v.sort.get() });
+        });
+        group.add_action(&by);
+        let reverse = gio::SimpleAction::new_stateful("sort-reverse", None, &sort.reverse.to_variant());
+        let weak = Rc::downgrade(self);
+        reverse.connect_change_state(move |a, value| {
+            let Some(v) = weak.upgrade() else { return };
+            let Some(on) = value.and_then(|x| x.get::<bool>()) else { return };
+            a.set_state(&on.to_variant());
+            v.set_sort(library::Sort { reverse: on, ..v.sort.get() });
+        });
+        group.add_action(&reverse);
         self.page.insert_action_group("library", Some(&group));
 
         // The picture actions act on the grid's selection.
@@ -120,6 +145,14 @@ impl LibraryView {
         self.page.insert_action_group("pic", Some(&pic));
         *self.pic_actions.borrow_mut() = Some(pic);
         self.page.add_controller(crate::keys::page_keys("pic."));
+    }
+
+    fn set_sort(&self, sort: library::Sort) {
+        if sort != self.sort.get() {
+            self.sort.set(sort);
+            crate::settings::set_sort(sort);
+            self.show_pictures();
+        }
     }
 
     pub(super) fn selected_paths(&self) -> Vec<PathBuf> {

@@ -270,11 +270,15 @@ mod tests {
 
     fn names(conn: &Connection, album: &str) -> Vec<String> {
         let id = library::album_named(conn, album).unwrap().unwrap().id;
-        library::pictures_in(conn, &library::View::Album(id))
-            .unwrap()
-            .into_iter()
-            .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
-            .collect()
+        library::pictures_in(
+            conn,
+            &library::View::Album(id),
+            library::Sort { by: library::SortBy::Name, reverse: false },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
     }
 
     #[test]

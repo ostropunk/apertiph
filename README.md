@@ -13,7 +13,8 @@ it is built from.
 **The library.** Add the folders your pictures are in (the + above the folder list); Snaps finds
 the pictures in them and their sub-folders, and keeps watching them. The folder list on the left,
 with All Pictures on top, chooses what the grid shows, newest first (by the date the picture was
-taken, else the file's date). Return or a double click opens a picture; Escape goes back. Removing
+taken, else the file's date); ☰ → Sort By sorts by date taken, file name, rating or date added,
+with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. Removing
 a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then

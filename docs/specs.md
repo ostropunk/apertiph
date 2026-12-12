@@ -95,7 +95,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | What | Where |
 |---|---|
 | Library | `~/.local/share/snaps/library.db` |
-| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words) |
+| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false) |
 | User stylesheet | `~/.config/snaps/style.css` |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
 

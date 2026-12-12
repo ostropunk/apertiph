@@ -54,6 +54,7 @@ pub struct LibraryView {
     grid_focused: Cell<bool>,
     /// What the grid shows, and its name.
     current: RefCell<(View, String)>,
+    sort: Cell<library::Sort>,
     album_actions: [gio::SimpleAction; 2],
     pic_actions: RefCell<Option<gio::SimpleActionGroup>>,
     rebuilding: Cell<bool>,
@@ -114,6 +115,7 @@ impl LibraryView {
             welcome_button,
             grid_focused: Cell::new(false),
             current: RefCell::new((View::All, "All Pictures".into())),
+            sort: Cell::new(crate::settings::sort()),
             album_actions: [
                 gio::SimpleAction::new("rename-album", None),
                 gio::SimpleAction::new("delete-album", None),
@@ -257,9 +259,9 @@ impl LibraryView {
         self.show_pictures();
     }
 
-    fn show_pictures(&self) {
+    pub(super) fn show_pictures(&self) {
         let (view, name) = self.current.borrow().clone();
-        let list = library::pictures_in(&self.conn, &view).unwrap_or_default();
+        let list = library::pictures_in(&self.conn, &view, self.sort.get()).unwrap_or_default();
         let n = list.len();
         self.title.set_title(&name);
         self.title.set_subtitle(&pictures_text(n));

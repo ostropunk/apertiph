@@ -40,41 +40,94 @@ pub const RECENT_SECS: i64 = 30 * 24 * 3600;
 
 const DATE: &str = "COALESCE(p.taken, p.mtime)";
 
-/// The pictures of a view: newest first, an album in its own order.
-pub fn pictures_in(conn: &Connection, view: &View) -> rusqlite::Result<Vec<Picture>> {
-    use rusqlite::types::Value as V;
-    let (join, filter, arg, order): (&str, String, V, &str) = match view {
-        View::All => ("", "1".into(), V::Null, ""),
-        View::Folder(f) => ("", "p.folder = ?1".into(), V::Text(f.to_string_lossy().into_owned()), ""),
-        View::Album(id) => (
-            "JOIN album_pictures ap ON ap.picture = p.id",
-            "ap.album = ?1".into(),
-            V::Integer(*id),
-            "ap.position,",
-        ),
-        View::Tag(id) => {
-            ("JOIN picture_tags pt ON pt.picture = p.id", "pt.tag = ?1".into(), V::Integer(*id), "")
+/// What the grid's pictures are sorted by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortBy {
+    /// Date taken, else file date: newest first.
+    Taken,
+    /// File name, A to Z (natural: 2 before 10).
+    Name,
+    /// Highest rating first, newest first within a rating.
+    Rating,
+    /// When the library first saw it: newest first.
+    Added,
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 4] = [SortBy::Taken, SortBy::Name, SortBy::Rating, SortBy::Added];
+
+    /// Its name in the settings file and in the menu's action.
+    pub fn key(self) -> &'static str {
+        match self {
+            SortBy::Taken => "taken",
+            SortBy::Name => "name",
+            SortBy::Rating => "rating",
+            SortBy::Added => "added",
         }
-        View::Favourites => ("", "p.favourite = 1".into(), V::Null, ""),
-        View::Rated(min) => ("", "p.rating >= ?1".into(), V::Integer(*min as i64), "p.rating DESC,"),
-        View::Recent => ("", "p.added >= ?1".into(), V::Integer(now() - RECENT_SECS), ""),
-        View::Year(y) => (
-            "",
-            format!("strftime('%Y', {DATE}, 'unixepoch', 'localtime') = ?1"),
-            V::Text(format!("{y:04}")),
-            "",
-        ),
+    }
+
+    pub fn from_key(key: &str) -> Option<SortBy> {
+        SortBy::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// Its name in the menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Taken => "Date Taken",
+            SortBy::Name => "File Name",
+            SortBy::Rating => "Rating",
+            SortBy::Added => "Date Added",
+        }
+    }
+}
+
+/// How the grid is sorted: by what, and whether the whole order is turned round (oldest first,
+/// Z to A, lowest rating first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sort {
+    pub by: SortBy,
+    pub reverse: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Sort { by: SortBy::Taken, reverse: false }
+    }
+}
+
+/// The pictures of a view, sorted.
+pub fn pictures_in(conn: &Connection, view: &View, sort: Sort) -> rusqlite::Result<Vec<Picture>> {
+    use rusqlite::types::Value as V;
+    let (join, filter, arg): (&str, String, V) = match view {
+        View::All => ("", "1".into(), V::Null),
+        View::Folder(f) => ("", "p.folder = ?1".into(), V::Text(f.to_string_lossy().into_owned())),
+        View::Album(id) => {
+            ("JOIN album_pictures ap ON ap.picture = p.id", "ap.album = ?1".into(), V::Integer(*id))
+        }
+        View::Tag(id) => ("JOIN picture_tags pt ON pt.picture = p.id", "pt.tag = ?1".into(), V::Integer(*id)),
+        View::Favourites => ("", "p.favourite = 1".into(), V::Null),
+        View::Rated(min) => ("", "p.rating >= ?1".into(), V::Integer(*min as i64)),
+        View::Recent => ("", "p.added >= ?1".into(), V::Integer(now() - RECENT_SECS)),
+        View::Year(y) => {
+            ("", format!("strftime('%Y', {DATE}, 'unixepoch', 'localtime') = ?1"), V::Text(format!("{y:04}")))
+        }
         View::Month(y, m) => (
             "",
             format!("strftime('%Y-%m', {DATE}, 'unixepoch', 'localtime') = ?1"),
             V::Text(format!("{y:04}-{m:02}")),
-            "",
         ),
     };
     let uses_arg = filter.contains("?1");
+    let order = match sort.by {
+        SortBy::Taken => "d DESC, p.path",
+        // Sorted by name below; the path keeps equal names in one order.
+        SortBy::Name => "p.path",
+        SortBy::Rating => "p.rating DESC, d DESC, p.path",
+        SortBy::Added => "COALESCE(p.added, p.mtime) DESC, d DESC, p.path",
+    };
     let sql = format!(
         "SELECT p.path, {DATE} AS d, p.rating, p.favourite FROM pictures p {join}
-         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order} d DESC, p.path"
+         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order}"
     );
     let mut st = conn.prepare(&sql)?;
     let map = |r: &rusqlite::Row| {
@@ -86,13 +139,23 @@ pub fn pictures_in(conn: &Connection, view: &View) -> rusqlite::Result<Vec<Pictu
         })
     };
     let rows = if uses_arg { st.query_map([arg], map)? } else { st.query_map([], map)? };
-    rows.collect()
+    let mut list: Vec<Picture> = rows.collect::<rusqlite::Result<_>>()?;
+    if sort.by == SortBy::Name {
+        let name =
+            |p: &Picture| p.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        list.sort_by(|a, b| folder::natural_cmp(&name(a), &name(b)));
+    }
+    // Turned round: the whole list, so pictures that sort the same turn round too.
+    if sort.reverse {
+        list.reverse();
+    }
+    Ok(list)
 }
 
 /// Pictures in one folder (not its sub-folders), or in the whole library with None; newest first.
 #[cfg(test)]
 pub fn pictures(conn: &Connection, folder: Option<&Path>) -> rusqlite::Result<Vec<Picture>> {
-    pictures_in(conn, &folder.map_or(View::All, |f| View::Folder(f.to_path_buf())))
+    pictures_in(conn, &folder.map_or(View::All, |f| View::Folder(f.to_path_buf())), Sort::default())
 }
 
 /// A folder in the sidebar's tree.

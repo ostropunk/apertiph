@@ -63,7 +63,11 @@ python3 "$T/a11y.py" | grep -q "All Pictures, 10 pictures" || fail "a new pictur
 rm "$H/Pictures/2024/arrived-while-open.jpg"; sleep 2
 python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "a removed picture wasn't noticed"
 
+# Sorted by file name (settings.toml, as the ☰ menu's Sort By saves it) after a restart.
+mkdir -p "$H/config/snaps"; printf 'sort = "name"\nsort-reverse = false\n' >"$H/config/snaps/settings.toml"
 pkill -x snaps; sleep 0.5; start; shot 15-restart 1.2
+first=$(python3 "$T/a11y.py" | grep "table cell:" | head -1); echo "sorted by name, first: $first"
+echo "$first" | grep -q "01-plasma" || fail "Sort By File Name didn't put 01-… first"
 grep "scan in" "$O/snaps.log" | sed 's/.*snaps-DEBUG: [0-9:.]* //'
 grep -i -e critical -e warning "$O/snaps.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
 pkill -x snaps

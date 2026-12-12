@@ -238,6 +238,18 @@ fn content_menu() -> gio::Menu {
     album_section.append(Some("Rename Album…"), Some("library.rename-album"));
     album_section.append(Some("Delete Album…"), Some("library.delete-album"));
     menu.append_section(None, &album_section);
+    let sort = gio::Menu::new();
+    for by in library::SortBy::ALL {
+        let item = gio::MenuItem::new(Some(by.label()), None);
+        item.set_action_and_target_value(Some("library.sort"), Some(&by.key().to_variant()));
+        sort.append_item(&item);
+    }
+    let turned = gio::Menu::new();
+    turned.append(Some("Reverse Order"), Some("library.sort-reverse"));
+    sort.append_section(None, &turned);
+    let sort_section = gio::Menu::new();
+    sort_section.append_submenu(Some("Sort By"), &sort);
+    menu.append_section(None, &sort_section);
     menu.append_section(None, &crate::viewer::slideshow_menu());
     let other = gio::Menu::new();
     other.append(Some("Select All"), Some("library.select-all"));

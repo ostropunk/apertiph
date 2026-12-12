@@ -41,6 +41,25 @@ pub fn set_slideshow_interval(secs: u32) {
     write(&t);
 }
 
+/// How the grid is sorted.
+pub fn sort() -> crate::library::Sort {
+    sort_in(&read())
+}
+
+fn sort_in(t: &toml::Table) -> crate::library::Sort {
+    use crate::library::{Sort, SortBy};
+    let by = t.get("sort").and_then(|v| v.as_str()).and_then(SortBy::from_key);
+    let reverse = t.get("sort-reverse").and_then(|v| v.as_bool()).unwrap_or(false);
+    by.map_or(Sort::default(), |by| Sort { by, reverse })
+}
+
+pub fn set_sort(sort: crate::library::Sort) {
+    let mut t = read();
+    t.insert("sort".into(), toml::Value::String(sort.by.key().into()));
+    t.insert("sort-reverse".into(), toml::Value::Boolean(sort.reverse));
+    write(&t);
+}
+
 /// What "Send To…" runs: a share hub's command, which asks where the pictures go. Each word on its
 /// own (no shell); `{uris}` becomes the pictures as file: URIs one a line, `{label}` a name for
 /// them. Not set: the ostrobar bar's Share, when it's installed. `[]` turns Send To off.
@@ -69,6 +88,17 @@ mod tests {
 
     fn table(s: &str) -> toml::Table {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn sort() {
+        use crate::library::{Sort, SortBy};
+        assert_eq!(sort_in(&table("")), Sort::default());
+        assert_eq!(
+            sort_in(&table("sort = \"name\"\nsort-reverse = true")),
+            Sort { by: SortBy::Name, reverse: true }
+        );
+        assert_eq!(sort_in(&table("sort = \"colour\"\nsort-reverse = true")), Sort::default());
     }
 
     #[test]
