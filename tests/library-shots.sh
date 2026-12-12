@@ -1,7 +1,7 @@
 #!/bin/sh
 # The library in a running Wayland session, with its own empty home (data, cache, config):
 #   library-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
-# PICTURE-FOLDER as made by make-pictures.sh. Needs grim, wtype and python-gobject; it types into
+# PICTURE-FOLDER as made by make-pictures.sh. Needs grim, wtype, ydotool and python-gobject; it types into
 # the session, so run it in a test machine. Screenshots, the accessibility tree and a log go to
 # OUT-FOLDER; lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
@@ -36,6 +36,26 @@ wtype -k Return; shot 12-viewer 2   # the grid has the focus: opens its first pi
 python3 "$T/a11y.py" | grep -q "frame: '.* – Snaps'" || fail "Return in the grid didn't open the viewer"
 wtype -k Escape; shot 13-back 1
 python3 "$T/a11y.py" | grep -q "frame: 'Snaps'" || fail "Escape didn't go back to the library"
+
+# Tab leaves the grid (arrows move in it): out to the sidebar, back in, out to the header bar.
+# (Shift through ydotool: wtype loses it.)
+focus() { sleep 0.5; python3 "$T/a11y.py" --focus | tail -1; }
+pgrep -x ydotoold >/dev/null || { sudo setsid -f ydotoold --socket-path=/tmp/ydotool.sock --socket-perm=0666 >/dev/null 2>&1; sleep 1; }
+export YDOTOOL_SOCKET=/tmp/ydotool.sock
+shift_tab() { ydotool key 42:1 15:1 15:0 42:0; }
+wtype -k Right -k Left
+f=$(focus); echo "a picture: $f"
+echo "$f" | grep -q "table cell" || fail "the arrows didn't move to a picture"
+wtype -k Tab
+f=$(focus); echo "Tab from a picture: $f"
+echo "$f" | grep -q "table cell" && fail "Tab stayed in the grid"
+shift_tab
+f=$(focus); echo "Shift+Tab back: $f"
+echo "$f" | grep -q "table cell" || fail "Shift+Tab didn't go back into the grid"
+shift_tab
+f=$(focus); echo "Shift+Tab from a picture: $f"
+echo "$f" | grep -q "Picture menu" || fail "Shift+Tab from the grid didn't reach the picture menu"
+wtype -k Tab; focus >/dev/null
 
 cp "$P"/03-* "$H/Pictures/2024/arrived-while-open.jpg"; shot 14-watched 3
 python3 "$T/a11y.py" | grep -q "All Pictures, 10 pictures" || fail "a new picture wasn't noticed"

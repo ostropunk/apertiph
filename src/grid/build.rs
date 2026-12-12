@@ -43,6 +43,8 @@ pub(super) fn widgets() -> Widgets {
     let sidebar_list = gtk::ListView::builder()
         .model(&sidebar_sel)
         .factory(&factory)
+        // Tab leaves the list (arrows move in it), else it walks every row first.
+        .tab_behavior(gtk::ListTabBehavior::Item)
         .css_classes(["navigation-sidebar"])
         .build();
     sidebar_list.update_property(&[gtk::accessible::Property::Label("Library")]);
@@ -85,6 +87,9 @@ pub(super) fn widgets() -> Widgets {
         .max_columns(30)
         .min_columns(1)
         .enable_rubberband(true)
+        // Tab leaves the grid for the header bar and the sidebar (arrows move in it), else it
+        // walks every picture first.
+        .tab_behavior(gtk::ListTabBehavior::Item)
         .css_classes(["snaps-grid"])
         .build();
     grid.update_property(&[gtk::accessible::Property::Label("Pictures")]);
