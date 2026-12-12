@@ -1,3 +1,4 @@
 *
 !PKGBUILD
+!local-repo.sh
 !.gitignore
