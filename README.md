@@ -105,11 +105,24 @@ cargo test
 for a D-Bus call.
 
 On Arch, `packaging/arch/PKGBUILD` builds a package from the committed `main` of `~/src/snaps`
-(another checkout: `SNAPS_REPO=/path`) and installs all of the above to `/usr`:
+(another checkout: `SNAPS_REPO=/path`) that installs all of the above to `/usr`.
+`packaging/arch/local-repo.sh` builds it into a local pacman repository, so pacman (and yay)
+install and update Snaps like any other package. Once, set up the repository (outside the home
+folder: pacman downloads as the `alpm` user):
 
 ```sh
-cd packaging/arch && makepkg -si
+sudo install -d -o "$USER" -g "$USER" /srv/pacman/snaps
+printf '\n[snaps]\nSigLevel = Optional TrustAll\nServer = file:///srv/pacman/snaps\n' | sudo tee -a /etc/pacman.conf
 ```
+
+Then, after each change on `main`:
+
+```sh
+packaging/arch/local-repo.sh   # build, into the repository
+sudo pacman -Syu               # or yay: installs or updates Snaps with the rest
+```
+
+Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`.
 
 ## Testing
 
