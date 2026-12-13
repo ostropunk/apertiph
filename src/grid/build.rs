@@ -259,6 +259,11 @@ fn content_menu() -> gio::Menu {
     menu.append_section(None, &sort_section);
     menu.append_section(None, &crate::viewer::slideshow_menu());
     menu.append_section(None, &organise::open_menu());
+    let transfer = gio::Menu::new();
+    transfer.append(Some("Export Library…"), Some("library.export"));
+    transfer.append(Some("Import Library…"), Some("library.import"));
+    transfer.append(Some("Write XMP Sidecars"), Some("library.sidecars"));
+    menu.append_section(None, &transfer);
     let other = gio::Menu::new();
     other.append(Some("Select All"), Some("library.select-all"));
     other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));

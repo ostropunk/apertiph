@@ -58,7 +58,7 @@ impl Organiser {
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
                     let r = library::remove_tag(&o.conn, &t, &tag);
-                    o.report(r, |_| format!("Tag “{tag}” removed"));
+                    o.report(r, &t, |_| format!("Tag “{tag}” removed"));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -93,7 +93,7 @@ impl Organiser {
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
                     let r = library::add_tag(&o.conn, &tg, &name);
-                    o.report(r, |k| format!("Tagged “{name}”: {}", count(k)));
+                    o.report(r, &tg, |k| format!("Tagged “{name}”: {}", count(k)));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -113,7 +113,7 @@ impl Organiser {
                 return;
             }
             let r = library::add_tag(&o.conn, &targets, &text);
-            o.report(r, |k| {
+            o.report(r, &targets, |k| {
                 format!("Tagged “{}”: {}", library::clean_name(&text).unwrap_or_default(), count(k))
             });
             e.set_text("");

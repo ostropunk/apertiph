@@ -41,6 +41,18 @@ pub fn set_slideshow_interval(secs: u32) {
     write(&t);
 }
 
+/// Whether ratings and tags are also written to XMP sidecars next to the pictures (off unless
+/// chosen: it writes into the user's folders).
+pub fn sidecars() -> bool {
+    read().get("xmp-sidecars").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+pub fn set_sidecars(on: bool) {
+    let mut t = read();
+    t.insert("xmp-sidecars".into(), toml::Value::Boolean(on));
+    write(&t);
+}
+
 /// The library tab shown last (its key).
 pub fn tab() -> Option<String> {
     read().get("tab").and_then(|v| v.as_str()).map(str::to_string)

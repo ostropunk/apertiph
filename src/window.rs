@@ -177,6 +177,8 @@ impl Window {
                 self.organiser.album_dialog(args.plan(), Some(told));
             }
             Request::AddToAlbum(args) => self.organiser.bring_in(args.plan(), Some(reply)),
+            // The app does these, without a window.
+            Request::Export(_) | Request::Import(_) => reply(Err("not here".into())),
             Request::Slideshow(show, interval) => {
                 let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);
                 match show {

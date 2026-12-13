@@ -17,7 +17,8 @@ pub struct Frame {
 pub struct Decoded {
     /// One frame for a still picture, several for an animation.
     pub frames: Vec<Frame>,
-    pub format: Option<ImageFormat>,
+    /// The format's name ("JPEG", "HEIC", "RAW (NEF)"…).
+    pub format: Option<&'static str>,
 }
 
 impl Decoded {
@@ -37,9 +38,18 @@ fn open(path: &Path) -> Result<BufReader<File>, String> {
 /// Reads the whole picture: every frame of an animation, a still picture turned the way its
 /// camera says (EXIF orientation).
 pub fn decode(path: &Path) -> Result<Decoded, String> {
+    // Those the image crate doesn't read: HEIC/AVIF (libheif), camera RAW (its preview, LibRaw).
+    let still = |image, format| Decoded { frames: vec![Frame { image, delay_ms: 0 }], format: Some(format) };
+    if let Some(kind) = crate::heif::kind(path) {
+        return crate::heif::decode(path).map(|img| still(img, kind));
+    }
+    if crate::raw::is_raw(path) {
+        return crate::raw::decode(path).map(|img| still(img, raw_name(path)));
+    }
     let reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
-    let format = reader.format();
-    let frames = match format {
+    let image_format = reader.format();
+    let format = image_format.map(format_name);
+    let frames = match image_format {
         Some(ImageFormat::Gif) => Some(GifDecoder::new(open(path)?).map_err(err)?.into_frames()),
         Some(ImageFormat::Png) => {
             let d = PngDecoder::new(open(path)?).map_err(err)?;
@@ -78,6 +88,51 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     img.apply_orientation(orientation);
     Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format })
 }
+
+/// The format's name by the file's name alone ("HEIC", "RAW (NEF)", "GIF"…), or None.
+pub fn name_by_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "heic" | "heif" | "hif" => Some("HEIC"),
+        "avif" => Some("AVIF"),
+        _ if crate::raw::is_raw(path) => Some(raw_name(path)),
+        _ => ImageFormat::from_path(path).ok().map(format_name),
+    }
+}
+
+/// "RAW (NEF)" and so on, by the file's ending.
+fn raw_name(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    crate::raw::EXTENSIONS.iter().position(|x| *x == ext).map(|i| RAW_NAMES[i]).unwrap_or("RAW")
+}
+
+/// In the order of `raw::EXTENSIONS`.
+const RAW_NAMES: &[&str] = &[
+    "RAW (3FR)",
+    "RAW (ARW)",
+    "RAW (CR2)",
+    "RAW (CR3)",
+    "RAW (CRW)",
+    "RAW (DCR)",
+    "RAW (DNG)",
+    "RAW (ERF)",
+    "RAW (IIQ)",
+    "RAW (KDC)",
+    "RAW (MEF)",
+    "RAW (MOS)",
+    "RAW (MRW)",
+    "RAW (NEF)",
+    "RAW (NRW)",
+    "RAW (ORF)",
+    "RAW (PEF)",
+    "RAW (RAF)",
+    "RAW (RW2)",
+    "RAW (RWL)",
+    "RAW (SR2)",
+    "RAW (SRF)",
+    "RAW (SRW)",
+    "RAW (X3F)",
+];
 
 pub fn format_name(format: ImageFormat) -> &'static str {
     match format {
@@ -137,7 +192,7 @@ pub(crate) mod tests {
             assert_eq!(out.size(), (16, 8), "{ext}");
             assert_eq!(out.frames.len(), 1, "{ext}");
             assert_eq!(out.frames[0].delay_ms, 0, "{ext}");
-            assert_eq!(out.format, Some(fmt), "{ext}");
+            assert_eq!(out.format, Some(format_name(fmt)), "{ext}");
             assert!(reddish(out.frames[0].image.get_pixel(1, 1)), "{ext}");
             assert!(blueish(out.frames[0].image.get_pixel(14, 6)), "{ext}");
         }
@@ -148,7 +203,7 @@ pub(crate) mod tests {
         let d = TempDir::new("misnamed");
         let p = d.path().join("really-a-png.jpg");
         halves().save_with_format(&p, ImageFormat::Png).unwrap();
-        assert_eq!(decode(&p).unwrap().format, Some(ImageFormat::Png));
+        assert_eq!(decode(&p).unwrap().format, Some("PNG"));
     }
 
     #[test]

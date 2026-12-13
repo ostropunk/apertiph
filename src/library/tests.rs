@@ -376,3 +376,58 @@ fn sorting() {
         assert_eq!(SortBy::from_key(by.key()), Some(by));
     }
 }
+
+#[test]
+fn export_and_import_into_another_library() {
+    let (d, mut conn, root) = setup("lib-transfer");
+    picture(&root.join("a.png"), 1);
+    picture(&root.join("b.png"), 2);
+    picture(&root.join("c.png"), 3);
+    scan(&mut conn, false).unwrap();
+    let p = |n: &str| root.join(n);
+    set_rating(&conn, &[p("a.png")], 4).unwrap();
+    set_favourite(&conn, &[p("b.png")], true).unwrap();
+    add_tag(&conn, &[p("a.png"), p("b.png")], "Cat").unwrap();
+    let album = create_album(&conn, "Best of").unwrap().unwrap();
+    add_to_album(&conn, album, &[p("c.png"), p("a.png")]).unwrap();
+    create_album(&conn, "Empty").unwrap();
+    let file = d.path().join("marks.toml");
+    let out = transfer::export(&conn, &file).unwrap();
+    assert_eq!(out, transfer::Exported { pictures: 3, albums: 2 });
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("tags = [\"Cat\"]") && text.contains("name = \"Best of\""), "{text}");
+
+    // Another library over the same folder, where b.png was renamed meanwhile.
+    std::fs::rename(p("b.png"), p("b2.png")).unwrap();
+    let mut other = open(&d.path().join("other/library.db")).unwrap();
+    add_root(&other, &root).unwrap();
+    scan(&mut other, false).unwrap();
+    let got = transfer::import(&mut other, &file).unwrap();
+    assert_eq!(got, transfer::Imported { found: 3, moved: 1, missing: 0, albums_made: 2 });
+    let m = |c: &Connection, n: &str| marks(c, &p(n)).unwrap().unwrap();
+    assert_eq!(
+        m(&other, "a.png"),
+        Marks { rating: 4, favourite: false, tags: vec!["Cat".into()], albums: vec!["Best of".into()] }
+    );
+    assert_eq!(
+        m(&other, "b2.png"),
+        Marks { rating: 0, favourite: true, tags: vec!["Cat".into()], albums: vec![] }
+    );
+    // The album's order came along: c, then a.
+    let order: Vec<String> = other
+        .prepare("SELECT p.path FROM album_pictures ap JOIN pictures p ON p.id = ap.picture JOIN albums al ON al.id = ap.album WHERE al.name = 'Best of' ORDER BY ap.position")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(order, [p("c.png").to_string_lossy(), p("a.png").to_string_lossy()]);
+    // Importing again changes nothing more.
+    let again = transfer::import(&mut other, &file).unwrap();
+    assert_eq!(again.albums_made, 0);
+    assert_eq!(m(&other, "a.png").tags, vec!["Cat".to_string()]);
+
+    // Not an export.
+    std::fs::write(d.path().join("x.toml"), "hello = 1").unwrap();
+    assert!(transfer::import(&mut other, &d.path().join("x.toml")).is_err());
+}

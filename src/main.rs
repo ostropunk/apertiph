@@ -7,10 +7,12 @@ mod contract;
 mod decode;
 mod folder;
 mod grid;
+mod heif;
 mod info;
 mod keys;
 mod library;
 mod organise;
+mod raw;
 mod scanner;
 mod settings;
 #[cfg(test)]
@@ -19,6 +21,7 @@ mod thumbs;
 mod turn;
 mod viewer;
 mod window;
+mod xmp;
 mod zoom;
 
 use std::path::PathBuf;

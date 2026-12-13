@@ -9,6 +9,8 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | Rust | 1.100 (edition 2024) | MIT OR Apache-2.0 | |
 | GTK | 4.24 | LGPL-2.1-or-later | Wayland, AT-SPI (Orca), fast list views for the grid |
 | libadwaita | 1.10 | LGPL-2.1-or-later | light/dark, accent, adaptive layout |
+| libheif (system, shared) | 1.23 | LGPL-3.0-or-later | HEIC and AVIF (its decoders: libde265, aom/dav1d) |
+| LibRaw (system, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | camera RAW previews, through Snaps' own few lines of FFI (`raw.rs`): the Rust LibRaw crates bundle their own LibRaw, and `rawler` (LGPL-2.1, compiled in) would put LGPL terms on Snaps' binary |
 | crate `gtk4` | 0.11 | MIT | Rust bindings |
 | crate `libadwaita` | 0.9 | MIT | Rust bindings |
 | crate `glib` | 0.22 | MIT | main loop, async tasks |
@@ -26,13 +28,14 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
 | `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Snaps, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
-| `toml` | 0.9 | MIT OR Apache-2.0 | settings; later export/import |
+| `toml` | 0.9 | MIT OR Apache-2.0 | settings; export/import |
+| `serde` (feature `derive`) | 1 | MIT OR Apache-2.0 | the export file's shape |
+| `quick-xml` | 0.41 | MIT | XMP sidecars: reading one that is there, writing it back with only rating and tags changed |
+| `libheif-rs` (feature `v1_17`) | 3 | MIT | libheif from Rust |
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
-Later (milestone 6), each checked again before use: `libheif-rs` (HEIC/AVIF; libheif is
-LGPL-3.0), a RAW preview reader such as `rawler` (LGPL-2.1).
 
 ## The code
 
@@ -42,8 +45,10 @@ Three layers. The lower ones never use the higher ones.
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library); `tests.rs` |
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
+| `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
+| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding, EXIF, the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `settings.rs` | `settings.toml` |
@@ -97,7 +102,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | What | Where |
 |---|---|
 | Library | `~/.local/share/snaps/library.db` |
-| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false) |
+| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen) |
 | User stylesheet | `~/.config/snaps/style.css` |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
 

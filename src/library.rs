@@ -18,6 +18,7 @@ mod scan;
 mod schema;
 #[cfg(test)]
 mod tests;
+pub mod transfer;
 mod views;
 
 pub use marks::*;

@@ -1,6 +1,7 @@
 //! The library page's own actions (`library.…`): add and remove folders, albums, select all.
 
 use super::*;
+use crate::library::transfer;
 
 impl LibraryView {
     pub(super) fn add_actions(self: &Rc<Self>, pictures_dir: Option<PathBuf>) {
@@ -129,6 +130,17 @@ impl LibraryView {
             v.set_sort(library::Sort { reverse: on, ..v.sort.get() });
         });
         group.add_action(&reverse);
+        group.add_action(&simple("export", |v| v.export_dialog()));
+        group.add_action(&simple("import", |v| v.import_dialog()));
+        // Ratings and tags also next to the pictures, for other programs (off by default).
+        let sidecars =
+            gio::SimpleAction::new_stateful("sidecars", None, &crate::settings::sidecars().to_variant());
+        sidecars.connect_activate(|a, _| {
+            let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+            a.set_state(&on.to_variant());
+            crate::settings::set_sidecars(on);
+        });
+        group.add_action(&sidecars);
         for tab in Tab::ALL {
             let a = gio::SimpleAction::new(&format!("tab-{}", tab.key()), None);
             let weak = Rc::downgrade(self);
@@ -179,6 +191,71 @@ impl LibraryView {
         // Afterwards, all pictures: the new ones among them.
         *self.current.borrow_mut() = (View::All, "All Pictures".into());
         self.scanner.send(Command::AddRoot(path));
+    }
+
+    fn toml_filter() -> gio::ListStore {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Snaps exports (TOML)"));
+        filter.add_suffix("toml");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        filters
+    }
+
+    /// Ratings, favourites, tags and albums into one file.
+    fn export_dialog(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Export Library")
+            .accept_label("Export")
+            .initial_name("snaps-library.toml")
+            .filters(&Self::toml_filter())
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(v) = weak.upgrade() else { return };
+            let Some(to) = dialog.save_future(Some(&v.window)).await.ok().and_then(|f| f.path()) else {
+                return;
+            };
+            let r = gio::spawn_blocking(move || {
+                transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
+            })
+            .await
+            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            match r {
+                Ok(text) => v.organiser.tell(&text),
+                Err(e) => v.organiser.tell(&format!("Couldn't export: {e}")),
+            }
+        });
+    }
+
+    /// A file's marks into the library (added; nothing taken away).
+    fn import_dialog(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Import Library")
+            .accept_label("Import")
+            .filters(&Self::toml_filter())
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(v) = weak.upgrade() else { return };
+            let Some(from) = dialog.open_future(Some(&v.window)).await.ok().and_then(|f| f.path()) else {
+                return;
+            };
+            let r = gio::spawn_blocking(move || {
+                transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
+            })
+            .await
+            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            match r {
+                Ok(text) => {
+                    v.organiser.tell(&text);
+                    v.organiser.marks_changed();
+                }
+                Err(e) => v.organiser.tell(&format!("Couldn't import: {e}")),
+            }
+        });
     }
 
     pub(super) fn selected_place(&self) -> Option<Place> {

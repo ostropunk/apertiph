@@ -47,6 +47,7 @@ impl App {
     fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
         // No album named: it's asked in the window.
         let args = match &request {
+            Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
             Request::AddToAlbum(args) if !args.album.is_empty() => args.clone(),
             _ => return self.window().handle(request, reply),
         };
@@ -68,6 +69,34 @@ impl App {
                 }
                 _ => reply(organise::answer(&plan, outcome)),
             }
+            drop(guard);
+        });
+    }
+
+    /// Export or import, without a window; an open window catches up after an import.
+    fn transfer(self: &Rc<Self>, request: Request, reply: Reply) {
+        use crate::library::transfer;
+        let guard = self.app.hold();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let importing = matches!(request, Request::Import(_));
+            let r = gio::spawn_blocking(move || match request {
+                Request::Export(to) => {
+                    transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
+                }
+                Request::Import(from) => {
+                    transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
+                }
+                _ => unreachable!(),
+            })
+            .await
+            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            if importing && r.is_ok() {
+                if let Some(w) = weak.upgrade().and_then(|a| a.window.borrow().clone()) {
+                    w.organiser.marks_changed();
+                }
+            }
+            reply(r.map(|t| (t, 0)).map_err(|e| e.to_string()));
             drop(guard);
         });
     }

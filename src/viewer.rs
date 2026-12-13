@@ -232,7 +232,7 @@ impl Viewer {
         if !want_folder {
             let filter = gtk::FileFilter::new();
             filter.set_name(Some("Pictures"));
-            for ext in folder::EXTENSIONS {
+            for ext in folder::EXTENSIONS.iter().chain(crate::raw::EXTENSIONS) {
                 filter.add_suffix(ext);
             }
             let filters = gio::ListStore::new::<gtk::FileFilter>();

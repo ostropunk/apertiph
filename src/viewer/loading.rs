@@ -49,7 +49,7 @@ impl Viewer {
                     let (w, h) = d.size();
                     info.insert_after("Size", "Dimensions", format!("{w} × {h}"));
                     if let Some(f) = d.format {
-                        info.insert_after("Dimensions", "Format", decode::format_name(f));
+                        info.insert_after("Dimensions", "Format", f);
                     }
                     if d.frames.len() > 1 {
                         info.insert_after("Format", "Frames", d.frames.len().to_string());

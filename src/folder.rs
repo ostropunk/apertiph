@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 /// File name endings Snaps lists in a folder. A file opened by name is shown whatever its name.
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "gif", "bmp", "tif", "tiff", "ico", "tga", "qoi",
-    "ppm", "pgm", "pbm", "pam", "pnm",
+    "ppm", "pgm", "pbm", "pam", "pnm", "heic", "heif", "hif", "avif",
 ];
 
 pub fn is_picture(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        || crate::raw::is_raw(path)
 }
 
 fn is_hidden(path: &Path) -> bool {

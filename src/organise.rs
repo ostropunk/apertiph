@@ -136,6 +136,11 @@ impl Organiser {
         }
     }
 
+    /// The library's marks changed elsewhere (an import): the pages catch up.
+    pub fn marks_changed(&self) {
+        self.changed(Change::Marks);
+    }
+
     /// Says something to a screen reader only.
     pub fn announce(&self, text: &str) {
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
@@ -147,15 +152,44 @@ impl Organiser {
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
-    fn report(&self, what: rusqlite::Result<usize>, done: impl FnOnce(usize) -> String) {
+    fn report(&self, what: rusqlite::Result<usize>, paths: &[PathBuf], done: impl FnOnce(usize) -> String) {
         match what {
             Ok(0) => self.tell("These pictures aren't in the library: add their folder first"),
             Ok(n) => {
                 self.tell(&done(n));
                 self.changed(Change::Marks);
+                self.write_sidecars(paths);
             }
             Err(e) => self.tell(&format!("Couldn't save that: {e}")),
         }
+    }
+
+    /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
+    /// thread; only a failure is told).
+    fn write_sidecars(&self, paths: &[PathBuf]) {
+        if !crate::settings::sidecars() {
+            return;
+        }
+        let marks: Vec<(PathBuf, u8, Vec<String>)> = paths
+            .iter()
+            .filter_map(|p| {
+                library::marks(&self.conn, p).ok().flatten().map(|m| (p.clone(), m.rating, m.tags))
+            })
+            .collect();
+        let toasts = self.toasts.clone();
+        glib::spawn_future_local(async move {
+            let failed = gio::spawn_blocking(move || {
+                marks.iter().filter_map(|(p, r, t)| crate::xmp::write(p, *r, t).err()).collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if let Some(e) = failed.first() {
+                let text = format!("Couldn't write the XMP sidecar: {e}");
+                toasts.add_toast(
+                    adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build(),
+                );
+            }
+        });
     }
 
     /// The `pic` actions, acting on what `targets` gives at the time (and on the album
@@ -187,7 +221,7 @@ impl Organiser {
                 &format!("rate-{n}"),
                 Box::new(move |o, t| {
                     let r = library::set_rating(&o.conn, &t, n);
-                    o.report(r, |k| match n {
+                    o.report(r, &t, |k| match n {
                         0 => format!("Rating removed from {}", count(k)),
                         1 => format!("Rated 1 star: {}", count(k)),
                         _ => format!("Rated {n} stars: {}", count(k)),
@@ -202,7 +236,7 @@ impl Organiser {
                 let all =
                     t.iter().all(|p| library::marks(&o.conn, p).ok().flatten().is_some_and(|m| m.favourite));
                 let r = library::set_favourite(&o.conn, &t, !all);
-                o.report(r, |k| {
+                o.report(r, &t, |k| {
                     if all {
                         format!("No longer favourites: {}", count(k))
                     } else {
@@ -219,7 +253,7 @@ impl Organiser {
             Box::new(move |o, t| {
                 let Some(id) = alb() else { return };
                 let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, |k| format!("Taken out of the album: {}", count(k)));
+                o.report(r, &t, |k| format!("Taken out of the album: {}", count(k)));
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(&t[0])));

@@ -50,6 +50,16 @@ pub enum Command {
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
     },
+    /// Write what only the library knows (ratings, favourites, tags, albums) to a TOML file.
+    Export {
+        /// The file to write.
+        file: PathBuf,
+    },
+    /// Add the marks in a file made by `snaps export` to the library (nothing is taken away).
+    Import {
+        /// The file to read.
+        file: PathBuf,
+    },
     /// Show pictures one after another, in full screen.
     Slideshow {
         /// A folder or pictures (default: what the window shows, else all pictures).
@@ -108,6 +118,9 @@ pub enum Request {
     ShowFolder(PathBuf),
     AddToAlbum(PlanArgs),
     Slideshow(Show, Option<u32>),
+    /// Write the library's marks to a file / add a file's marks to the library.
+    Export(PathBuf),
+    Import(PathBuf),
 }
 
 /// [`Plan`] as asked (PartialEq for the tests).
@@ -167,6 +180,8 @@ impl Cli {
                 };
                 Request::Slideshow(show, interval)
             }
+            Some(Command::Export { file }) => Request::Export(absolute(cwd, &file)),
+            Some(Command::Import { file }) => Request::Import(absolute(cwd, &file)),
             None => match (self.album, self.folder) {
                 (Some(a), _) => Request::ShowAlbum(a),
                 (None, Some(f)) => Request::ShowFolder(absolute(cwd, &f)),

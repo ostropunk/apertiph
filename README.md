@@ -85,6 +85,8 @@ in), dragging moves a zoomed picture, a double click switches between fit and 10
 | `snaps --album NAME` / `--folder PATH` | show an album / a library folder in the grid |
 | `snaps add-to-album NAME FILE…` | put pictures into an album (made if needed), no window |
 | `snaps slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
+| `snaps export FILE` | write ratings, favourites, tags and albums to a TOML file |
+| `snaps import FILE` | add the marks in such a file to the library (nothing is taken away) |
 
 An album holds only library pictures. For one from outside the library, `add-to-album` asks
 whether to copy or move it into a library folder (the album remembers which) or to add its folder
@@ -101,7 +103,19 @@ hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/set
 (`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
 
 Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
-TGA, QOI, PNM.
+TGA, QOI, PNM, HEIC and AVIF (through libheif), and camera RAW (CR2, CR3, NEF, ARW, DNG, RAF, ORF,
+RW2, PEF and more), shown by the preview the camera put in the file (through LibRaw); developing
+the raw data is left to a raw developer such as darktable. The info panel and the Dates tab read
+a RAW's date and camera through LibRaw too, so RAF and CR3 files (which the EXIF reader doesn't
+know) get them as well.
+
+**Keeping your marks.** Ratings, favourites, tags and albums live only in the library. ☰ →
+**Export Library…** (or `snaps export FILE`) writes them to one TOML file; **Import Library…** (or
+`snaps import FILE`) adds them to a library again, on this computer or another. Pictures are found
+by their path, else by their fingerprint, so files moved or renamed since are still found. **Write
+XMP Sidecars** (☰, off by default) also writes each picture's rating and tags to `NAME.xmp` next
+to it when you change them, where darktable, digiKam and others read them; a sidecar that is
+already there (darktable's, say) keeps everything else in it.
 
 ## Build
 
@@ -139,8 +153,10 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
 ## Testing
 
 - `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
-  missing pictures, the folder tree, marks, tags, albums, views), bringing pictures into albums,
-  the command line, the D-Bus calls and the thumbnail cache. It makes its own pictures.
+  missing pictures, the folder tree, marks, tags, albums, views, export and import), bringing
+  pictures into albums, turning files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
+  and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
+  `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes

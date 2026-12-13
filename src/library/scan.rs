@@ -91,6 +91,10 @@ pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
 
 /// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
 pub fn taken(path: &Path) -> Option<i64> {
+    exif_taken(path).or_else(|| crate::raw::is_raw(path).then(|| crate::raw::facts(path)?.taken).flatten())
+}
+
+fn exif_taken(path: &Path) -> Option<i64> {
     let file = File::open(path).ok()?;
     let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
     let f = ex

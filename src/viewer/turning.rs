@@ -62,8 +62,7 @@ impl Viewer {
         self.show_turns();
         let degrees = (t.file.get() + t.pending.get()) % 4 * 90;
         if !turn::can_turn(&path) {
-            let format =
-                image::ImageFormat::from_path(&path).map(decode::format_name).unwrap_or("this kind of");
+            let format = decode::name_by_path(&path).unwrap_or("this kind of");
             if self.turns.said_unsupported.replace(true) {
                 self.announce(&format!("Turned {degrees} degrees, on screen only"));
             } else {

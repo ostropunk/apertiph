@@ -64,6 +64,9 @@ pub fn can_turn(path: &Path) -> bool {
 pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
     let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = fs::canonicalize(path)?; // a link: turn the picture it points to, keep the link
+    if crate::heif::kind(&path).is_some() || crate::raw::is_raw(&path) {
+        return Err(Error::Unsupported(crate::decode::name_by_path(&path).unwrap_or("these")));
+    }
     let data = fs::read(&path)?;
     let format = image::guess_format(&data).map_err(picture_err)?;
     let (out, how) = match format {

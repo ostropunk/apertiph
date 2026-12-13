@@ -163,7 +163,11 @@ Each one is usable on its own and ends with its tests passing.
    stylesheet; pictures from outside the library are copied, moved or their folder added.
 5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Snaps' Send To…
    and `add-to-album --choose`. Set as wallpaper later.
-6. **More formats:** HEIC/AVIF, then RAW previews; export/import and XMP sidecars.
+6. **More formats:** HEIC/AVIF (done 2026-12-13, libheif), then RAW previews (done 2026-12-13,
+   LibRaw: the camera's embedded preview; date and camera through LibRaw for RAF/CR3), export/import
+   (one TOML file; pictures found by path, else fingerprint; import adds, never takes away) and XMP
+   sidecars (`NAME.ext.xmp`, rating and `dc:subject` only, the rest of an existing sidecar kept):
+   all done 2026-12-13.
 
 ## Testing
 

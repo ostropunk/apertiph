@@ -20,7 +20,10 @@ clap = { version = "4", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde", "std"] }
 gio = { version = "0.22", features = ["v2_80"] }
 thiserror = "2"
+serde = { version = "1.0.225", features = ["derive"] }
+quick-xml = "0.41"
 turbojpeg = { version = "1.5", default-features = false, features = ["pkg-config"] }
+libheif-rs = { version = "3", default-features = false, features = ["v1_17"] }
 
 [build-dependencies]
 glib-build-tools = "0.22"

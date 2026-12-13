@@ -50,7 +50,13 @@ pub fn read(path: &Path) -> Info {
         }
     }
     let Ok(file) = File::open(path) else { return info };
-    let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else { return info };
+    let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
+        // RAWs the EXIF reader doesn't know (RAF, CR3…): what LibRaw reads.
+        if let Some(f) = crate::raw::is_raw(path).then(|| crate::raw::facts(path)).flatten() {
+            raw_facts(&mut info, &f);
+        }
+        return info;
+    };
     let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| &f.value);
 
     if let Some(v) = field(Tag::DateTimeOriginal).or_else(|| field(Tag::DateTime)) {
@@ -86,6 +92,33 @@ pub fn read(path: &Path) -> Info {
         info.push("Place", place(lat, &lat_ref, lon, &lon_ref));
     }
     info
+}
+
+fn raw_facts(info: &mut Info, f: &crate::raw::Facts) {
+    if let Some(t) = f
+        .taken
+        .and_then(|s| glib::DateTime::from_unix_local(s).ok())
+        .and_then(|t| t.format("%Y-%m-%d %H:%M").ok())
+    {
+        info.push("Taken", t.as_str());
+    }
+    info.push("Camera", camera(&f.make, &f.model));
+    if let Some(s) = f.shutter {
+        let s = s as f64;
+        info.push(
+            "Exposure",
+            if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) },
+        );
+    }
+    if let Some(a) = f.aperture {
+        info.push("Aperture", format!("f/{}", trim(a as f64, 1)));
+    }
+    if let Some(iso) = f.iso {
+        info.push("ISO", format!("{}", iso.round()));
+    }
+    if let Some(mm) = f.focal {
+        info.push("Focal length", format!("{} mm", trim(mm as f64, 1)));
+    }
 }
 
 pub fn human_size(bytes: u64) -> String {
