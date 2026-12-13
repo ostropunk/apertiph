@@ -43,13 +43,18 @@ Sort By chooses date taken, file name (natural: 2 before 10), rating (newest fir
 date added, and Reverse Order turns the whole list round; the same for every folder, album and
 view, remembered. Choose a picture to view it; select several to act on them together.
 
-### The sidebar
+### The sidebar and its tabs
 
+Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 over tabs above the
+sidebar) choose what the sidebar lists; the chosen place's name and count sit above the sidebar.
+Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
+
+- **Library:** All Pictures, favourites, recently added (last 30 days), by rating ("3 stars and
+  up"), by tag. A heading shows only when it has something in it.
+- **Albums:** the gathered albums, made in Snaps.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
   A folder is an album: it holds what is in it, nothing more.
-- **Albums:** the gathered albums, made in Snaps.
-- **Views:** favourites, by rating ("3 stars and up"), by tag, recently added (last 30 days), by
-  date (year → month). A heading shows only when it has something in it.
+- **Dates:** year → month, by the date taken (else the file's date).
 
 Opening a single file or folder from outside (file manager, command line) works without adding it to
 the library: Snaps then is just a viewer.

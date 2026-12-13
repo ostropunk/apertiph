@@ -10,9 +10,11 @@ it is built from.
 
 ## Use
 
-**The library.** Add the folders your pictures are in (the + above the folder list); Snaps finds
-the pictures in them and their sub-folders, and keeps watching them. The folder list on the left,
-with All Pictures on top, chooses what the grid shows, newest first (by the date the picture was
+**The library.** Add the folders your pictures are in (the +); Snaps finds the pictures in them
+and their sub-folders, and keeps watching them. Tabs at the top (Alt+1 to Alt+4) choose what the
+list on the left holds: **Library** (All Pictures, Favourites, Recently Added, Ratings, Tags),
+**Albums**, **Folders** (the folder tree) or **Dates** (years and months); each tab remembers what
+it showed, and Snaps opens on the tab used last. The list chooses what the grid shows, newest first (by the date the picture was
 taken, else the file's date); ☰ → Sort By sorts by date taken, file name, rating or date added,
 with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. Removing
 a folder from the library (−) leaves its pictures where they are.
@@ -20,8 +22,7 @@ a folder from the library (−) leaves its pictures where they are.
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
 use the picture menu (☰ or F10) or its keys. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Turn, copy, move, rename and trash do change files, and only
-when you ask. The sidebar gathers Favourites, Recently Added, Ratings, Albums, Tags and Dates;
-+ makes a new album.
+when you ask. + makes a new album.
 
 **Turning** (r, Shift+r) turns the file itself, so every app shows it turned: in the viewer the
 picture turns at once and its file once you stop pressing; in the grid, the chosen pictures. A
@@ -65,6 +66,7 @@ its first picture. Pictures can also be dropped onto the window.
 | Ctrl+o / Ctrl+Shift+o | open a picture / a folder (also in ☰) |
 | ? | all keys |
 | Escape, Alt+Left | back to the library |
+| Alt+1 … Alt+4 (library) | tabs: Library, Albums, Folders, Dates |
 | Tab / Shift+Tab (library) | out of the grid or the sidebar, to the other parts (arrows move in them) |
 | q, Ctrl+w | close |
 

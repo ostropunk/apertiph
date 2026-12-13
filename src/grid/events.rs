@@ -69,6 +69,13 @@ impl LibraryView {
             v.update_remove_button();
             v.show_chosen_place();
         });
+        let weak = Rc::downgrade(self);
+        self.tabs.connect_visible_child_name_notify(move |s| {
+            let Some(v) = weak.upgrade() else { return };
+            if let Some(tab) = s.visible_child_name().and_then(|k| Tab::from_key(&k)) {
+                v.tab_chosen(tab);
+            }
+        });
         // As many columns as fit, and no more: GTK keeps about 32 rows of `max-columns` cells
         // alive, and with room for 30 columns a folder's every picture got a cell at once.
         if let Some(adj) = self.grid.hadjustment() {

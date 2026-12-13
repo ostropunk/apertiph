@@ -136,6 +136,11 @@ impl Organiser {
         }
     }
 
+    /// Says something to a screen reader only.
+    pub fn announce(&self, text: &str) {
+        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+
     /// Says something: a toast on screen, and the same words to a screen reader.
     pub fn tell(&self, text: &str) {
         self.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());

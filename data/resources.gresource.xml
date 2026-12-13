@@ -7,5 +7,9 @@
     <file preprocess="xml-stripblanks" alias="snaps-info-symbolic.svg">icons/snaps-info-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-star-symbolic.svg">icons/snaps-star-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-heart-symbolic.svg">icons/snaps-heart-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-library-symbolic.svg">icons/snaps-library-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-album-symbolic.svg">icons/snaps-album-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-folder-symbolic.svg">icons/snaps-folder-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-calendar-symbolic.svg">icons/snaps-calendar-symbolic.svg</file>
   </gresource>
 </gresources>

@@ -41,6 +41,17 @@ pub fn set_slideshow_interval(secs: u32) {
     write(&t);
 }
 
+/// The library tab shown last (its key).
+pub fn tab() -> Option<String> {
+    read().get("tab").and_then(|v| v.as_str()).map(str::to_string)
+}
+
+pub fn set_tab(key: &str) {
+    let mut t = read();
+    t.insert("tab".into(), toml::Value::String(key.into()));
+    write(&t);
+}
+
 /// How the grid is sorted.
 pub fn sort() -> crate::library::Sort {
     sort_in(&read())

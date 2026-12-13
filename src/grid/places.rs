@@ -1,5 +1,5 @@
-//! The sidebar's rows ("places"): All Pictures, Favourites, ratings, albums, tags, dates and the
-//! folder tree, read from the library.
+//! The library's tabs and the sidebar's rows ("places") in each: Library (All Pictures,
+//! Favourites, Recently Added, ratings, tags), Albums, Folders (the folder tree), Dates.
 
 use super::*;
 
@@ -84,8 +84,75 @@ pub(super) fn month_name(m: u32) -> String {
         .unwrap_or_else(|_| m.to_string())
 }
 
-/// The sidebar's rows, from the library as it is now.
-pub(super) fn places(conn: &Connection) -> (Vec<Place>, bool) {
+/// The library's tabs: each lists its own places in the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tab {
+    Library,
+    Albums,
+    Folders,
+    Dates,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Library, Tab::Albums, Tab::Folders, Tab::Dates];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::Library => "library",
+            Tab::Albums => "albums",
+            Tab::Folders => "folders",
+            Tab::Dates => "dates",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|t| t.key() == k)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Library => "Library",
+            Tab::Albums => "Albums",
+            Tab::Folders => "Folders",
+            Tab::Dates => "Dates",
+        }
+    }
+
+    /// Snaps' own (data/icons).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Tab::Library => "snaps-library-symbolic",
+            Tab::Albums => "snaps-album-symbolic",
+            Tab::Folders => "snaps-folder-symbolic",
+            Tab::Dates => "snaps-calendar-symbolic",
+        }
+    }
+
+    /// The tab a view is listed in.
+    pub fn of(view: &View) -> Tab {
+        match view {
+            View::Album(_) => Tab::Albums,
+            View::Folder(_) => Tab::Folders,
+            View::Year(_) | View::Month(..) => Tab::Dates,
+            _ => Tab::Library,
+        }
+    }
+
+    /// What the sidebar says while the tab has nothing to list.
+    pub fn empty_text(self) -> (&'static str, &'static str) {
+        match self {
+            Tab::Albums => {
+                ("No albums yet", "Choose pictures, then Add to Album in the picture menu (Ctrl+L).")
+            }
+            Tab::Dates => ("No dates yet", "Pictures show here by the date they were taken."),
+            _ => ("Nothing here yet", ""),
+        }
+    }
+}
+
+/// The sidebar's rows for `tab`, from the library as it is now; and whether the library has no
+/// folders at all.
+pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
     let tree = library::folder_tree(conn).unwrap_or_default();
     let total: usize = tree.iter().map(FolderNode::total).sum();
     let (fav, recent, rated) = library::view_counts(conn).unwrap_or_default();
@@ -95,6 +162,36 @@ pub(super) fn places(conn: &Connection) -> (Vec<Place>, bool) {
         count,
         children: vec![],
     };
+    let roots: Vec<Place> = tree.into_iter().map(|node| Place::Folder { node, root: true }).collect();
+    let empty = roots.is_empty();
+    match tab {
+        Tab::Folders => return (roots, empty),
+        Tab::Albums => {
+            let albums = library::albums(conn)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| view(View::Album(a.id), &a.name, a.count))
+                .collect();
+            return (albums, empty);
+        }
+        Tab::Dates => {
+            let years = library::dates(conn)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(y, months)| Place::View {
+                    view: View::Year(y),
+                    label: y.to_string(),
+                    count: months.iter().map(|m| m.1).sum(),
+                    children: months
+                        .into_iter()
+                        .map(|(m, n)| view(View::Month(y, m), &month_name(m), n))
+                        .collect(),
+                })
+                .collect();
+            return (years, empty);
+        }
+        Tab::Library => {}
+    }
     let mut out = vec![view(View::All, "All Pictures", total)];
     if fav > 0 {
         out.push(view(View::Favourites, "Favourites", fav));
@@ -117,14 +214,6 @@ pub(super) fn places(conn: &Connection) -> (Vec<Place>, bool) {
     if !ratings.is_empty() {
         out.push(Place::Group { label: "Ratings".into(), children: ratings });
     }
-    let albums: Vec<Place> = library::albums(conn)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|a| view(View::Album(a.id), &a.name, a.count))
-        .collect();
-    if !albums.is_empty() {
-        out.push(Place::Group { label: "Albums".into(), children: albums });
-    }
     let tags: Vec<Place> = library::tags(conn)
         .unwrap_or_default()
         .into_iter()
@@ -132,24 +221,6 @@ pub(super) fn places(conn: &Connection) -> (Vec<Place>, bool) {
         .collect();
     if !tags.is_empty() {
         out.push(Place::Group { label: "Tags".into(), children: tags });
-    }
-    let years: Vec<Place> = library::dates(conn)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(y, months)| Place::View {
-            view: View::Year(y),
-            label: y.to_string(),
-            count: months.iter().map(|m| m.1).sum(),
-            children: months.into_iter().map(|(m, n)| view(View::Month(y, m), &month_name(m), n)).collect(),
-        })
-        .collect();
-    if !years.is_empty() {
-        out.push(Place::Group { label: "Dates".into(), children: years });
-    }
-    let roots: Vec<Place> = tree.into_iter().map(|node| Place::Folder { node, root: true }).collect();
-    let empty = roots.is_empty();
-    if !empty {
-        out.push(Place::Group { label: "Folders".into(), children: roots });
     }
     (out, empty)
 }

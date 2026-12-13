@@ -49,9 +49,8 @@ impl LibraryView {
                 let Some(v) = weak.upgrade() else { return };
                 match library::create_album(&v.conn, &name) {
                     Ok(Some(id)) => {
-                        *v.current.borrow_mut() = (View::Album(id), name.clone());
                         v.organiser.tell(&format!("New album “{name}”: add pictures with Add to Album"));
-                        v.refresh();
+                        v.show_view(View::Album(id), name.clone());
                     }
                     Ok(None) => v.organiser.tell("An album has that name already"),
                     Err(e) => v.organiser.tell(&format!("Couldn't make the album: {e}")),
@@ -130,7 +129,19 @@ impl LibraryView {
             v.set_sort(library::Sort { reverse: on, ..v.sort.get() });
         });
         group.add_action(&reverse);
+        for tab in Tab::ALL {
+            let a = gio::SimpleAction::new(&format!("tab-{}", tab.key()), None);
+            let weak = Rc::downgrade(self);
+            a.connect_activate(move |_, _| {
+                if let Some(v) = weak.upgrade() {
+                    v.tabs.set_visible_child_name(tab.key());
+                    v.organiser.announce(&format!("{} tab", tab.title()));
+                }
+            });
+            group.add_action(&a);
+        }
         self.page.insert_action_group("library", Some(&group));
+        self.page.add_controller(crate::keys::page_keys("library."));
 
         // The picture actions act on the grid's selection.
         let weak = Rc::downgrade(self);

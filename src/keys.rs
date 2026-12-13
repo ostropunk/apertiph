@@ -57,6 +57,11 @@ pub const KEYS: &[Key] = &[
     key(ZOOM, "Show at 100%", "viewer.zoom-original", &["1", "KP_1"], "1"),
     listed(ZOOM, "Move a zoomed picture", "Left Right Up Down"),
 
+    listed(LIBRARY, "Tabs: Library, Albums, Folders, Dates", "<Alt>1 <Alt>4"),
+    bound("library.tab-library", &["<Alt>1"]),
+    bound("library.tab-albums", &["<Alt>2"]),
+    bound("library.tab-folders", &["<Alt>3"]),
+    bound("library.tab-dates", &["<Alt>4"]),
     listed(LIBRARY, "Open the picture", "Return"),
     listed(LIBRARY, "Back to the library", "Escape <Alt>Left"),
     listed(LIBRARY, "Choose more pictures", "<Ctrl>space <Shift>Right"),

@@ -9,7 +9,7 @@ mod places;
 mod thumb_loader;
 
 pub use places::date_text;
-use places::{Place, picture_of, pictures_text, place_of, places};
+use places::{Place, Tab, picture_of, pictures_text, place_of, places};
 use thumb_loader::{KEEP_THUMBS, ThumbLoader, ThumbResult};
 
 use std::cell::{Cell, RefCell};
@@ -66,6 +66,12 @@ pub struct LibraryView {
     /// Moving through the sidebar: when the grid last changed, and the change waiting.
     shown_at: Cell<Option<Instant>>,
     show_timer: RefCell<Option<glib::SourceId>>,
+    /// The tab shown, its switcher's pages, the sidebar's page (titled as the tab), and what
+    /// each tab showed last.
+    tab: Cell<Tab>,
+    tabs: adw::ViewStack,
+    side_page: adw::NavigationPage,
+    last_view: RefCell<HashMap<Tab, (View, String)>>,
 }
 
 impl LibraryView {
@@ -95,7 +101,12 @@ impl LibraryView {
             empty_folder,
             welcome_button,
             pictures_dir,
+            tabs,
+            side_page,
         } = build::widgets();
+        let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
+        tabs.set_visible_child_name(tab.key());
+        side_page.set_title(tab.title());
 
         let view = Rc::new(LibraryView {
             page,
@@ -132,6 +143,10 @@ impl LibraryView {
             on_open: RefCell::new(None),
             shown_at: Cell::new(None),
             show_timer: RefCell::default(),
+            tab: Cell::new(tab),
+            tabs,
+            side_page,
+            last_view: RefCell::default(),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
@@ -164,8 +179,7 @@ impl LibraryView {
         let a = library::album_named(&self.conn, name)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("No album is called “{}”", name.trim()))?;
-        *self.current.borrow_mut() = (View::Album(a.id), a.name);
-        self.refresh();
+        self.show_view(View::Album(a.id), a.name);
         Ok(())
     }
 
@@ -178,8 +192,7 @@ impl LibraryView {
             return Err(format!("“{}” isn't a folder in the library", path.display()));
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
-        *self.current.borrow_mut() = (View::Folder(path), name);
-        self.refresh();
+        self.show_view(View::Folder(path), name);
         Ok(())
     }
 
@@ -208,7 +221,8 @@ impl LibraryView {
 
     /// Reads the library again: the sidebar and the grid.
     pub fn refresh(&self) {
-        let (places, empty) = places(&self.conn);
+        let tab = self.tab.get();
+        let (places, empty) = places(&self.conn, tab);
         let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>().unwrap();
         // Open what was open. A heading or top folder that could open but was closed, the user
         // closed; the others (new, or empty until now) open by themselves.
@@ -262,13 +276,30 @@ impl LibraryView {
             }
             i += 1;
         }
-        self.sidebar_sel.set_selected(select.unwrap_or(0));
-        self.rebuilding.set(false);
+        // What was shown isn't in this tab (gone, or another tab's): its first place.
         if select.is_none() {
-            // What was shown is gone (an emptied tag, a removed folder): back to all pictures.
-            *self.current.borrow_mut() = (View::All, "All Pictures".into());
+            select = (0..model.n_items()).find(|&i| {
+                model.row(i).and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some())
+            });
+            if let Some(p) = select.and_then(|i| model.row(i)).and_then(|r| place_of(r.upcast_ref())) {
+                *self.current.borrow_mut() = (p.view().unwrap(), p.label());
+            }
         }
+        self.sidebar_sel.set_selected(select.unwrap_or(gtk::INVALID_LIST_POSITION));
+        self.rebuilding.set(false);
         self.update_remove_button();
+        if select.is_none() && !empty {
+            // The tab lists nothing (no albums yet).
+            let (title, text) = tab.empty_text();
+            self.pictures.remove_all();
+            self.empty_folder.set_title(title);
+            self.empty_folder.set_description(Some(text));
+            self.stack.set_visible_child_name("empty");
+            self.title.set_title(tab.title());
+            self.title.set_subtitle("");
+            self.content_page.set_title(tab.title());
+            return;
+        }
         if empty {
             self.stack.set_visible_child_name("welcome");
             self.welcome_button.grab_focus();
@@ -278,6 +309,37 @@ impl LibraryView {
             return;
         }
         self.show_pictures();
+    }
+
+    /// A tab chosen in the switcher: the sidebar lists its places, the grid shows what it
+    /// showed last (else its first place).
+    pub(super) fn tab_chosen(&self, tab: Tab) {
+        if self.tab.get() == tab {
+            return;
+        }
+        let old = self.tab.replace(tab);
+        self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
+        if let Some(last) = self.last_view.borrow().get(&tab).cloned() {
+            *self.current.borrow_mut() = last;
+        }
+        self.side_page.set_title(tab.title());
+        crate::settings::set_tab(tab.key());
+        self.grid_sel.unselect_all();
+        self.refresh();
+    }
+
+    /// Shows `view` (named `label`), in its own tab.
+    pub(super) fn show_view(&self, view: View, label: String) {
+        let tab = Tab::of(&view);
+        if tab != self.tab.get() {
+            let old = self.tab.replace(tab);
+            self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
+            self.tabs.set_visible_child_name(tab.key());
+            self.side_page.set_title(tab.title());
+            crate::settings::set_tab(tab.key());
+        }
+        *self.current.borrow_mut() = (view, label);
+        self.refresh();
     }
 
     /// The sidebar's choice into the grid: at once, unless it changed a moment ago (the keys

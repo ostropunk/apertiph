@@ -27,7 +27,13 @@ wtype -k Return            # the welcome page's "Add “Pictures”" has the foc
 shot 11-library 4
 python3 "$T/a11y.py" >"$O/a11y-library.txt"
 grep -q "All Pictures, 9 pictures" "$O/a11y-library.txt" || fail "sidebar: no 'All Pictures, 9 pictures'"
-grep -q "2024, 2 pictures" "$O/a11y-library.txt" || fail "sidebar: no '2024, 2 pictures'"
+wtype -M alt 3 -m alt; sleep 1               # the Folders tab
+python3 "$T/a11y.py" >"$O/a11y-library-folders.txt"
+grep -q "2024, 2 pictures" "$O/a11y-library-folders.txt" || fail "Folders tab: no '2024, 2 pictures'"
+grep -q "All Pictures" "$O/a11y-library-folders.txt" && fail "Folders tab still lists All Pictures"
+shot 11b-folders-tab 0.3
+wtype -M alt 1 -m alt; sleep 1               # back to Library: All Pictures again
+python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "Alt+1: not back on the Library tab"
 n=$(ls "$H/cache/thumbnails/large" 2>/dev/null | wc -l)
 [ "$n" -ge 6 ] || fail "only $n thumbnails made (want the 6 or more on screen)"
 [ -n "$(ls "$H/cache/thumbnails/fail/snaps-1" 2>/dev/null)" ] || fail "the broken picture isn't remembered as failed"

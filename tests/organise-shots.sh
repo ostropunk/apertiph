@@ -48,6 +48,7 @@ k -M ctrl a -m ctrl; k -M ctrl t -m ctrl; sleep 0.5; k Trip; k -k Return; k -k E
 want "SELECT COUNT(*) FROM picture_tags pt JOIN tags t ON t.id=pt.tag WHERE t.name='Trip'" 5 "tag on all (Ctrl+A)"
 shot 21-marked 1
 python3 "$T/a11y.py" >"$O/a11y-organise.txt"
+k -M alt 2 -m alt; sleep 0.5; python3 "$T/a11y.py" >>"$O/a11y-organise.txt"; k -M alt 1 -m alt; sleep 0.5
 for w in "Favourites, 1 picture" "Best of, 1 picture" "Cat, 1 picture" "Trip, 5 pictures" "Ratings" "favourite, 3 stars"; do
     grep -q "$w" "$O/a11y-organise.txt" || fail "screen reader doesn't hear '$w'"
 done

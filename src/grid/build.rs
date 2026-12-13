@@ -21,6 +21,8 @@ pub(super) struct Widgets {
     pub empty_folder: adw::StatusPage,
     pub welcome_button: gtk::Button,
     pub pictures_dir: Option<PathBuf>,
+    pub tabs: adw::ViewStack,
+    pub side_page: adw::NavigationPage,
 }
 
 pub(super) fn widgets() -> Widgets {
@@ -73,6 +75,13 @@ pub(super) fn widgets() -> Widgets {
     side_header.pack_end(&busy);
     let side_toolbar = adw::ToolbarView::new();
     side_toolbar.add_top_bar(&side_header);
+
+    // The tabs. Their pages stay empty: a tab only chooses what the sidebar lists.
+    let tabs = adw::ViewStack::new();
+    for t in Tab::ALL {
+        tabs.add_titled_with_icon(&adw::Bin::new(), Some(t.key()), t.title(), t.icon());
+    }
+
     side_toolbar
         .set_content(Some(&gtk::ScrolledWindow::builder().child(&sidebar_list).vexpand(true).build()));
     let side_page = adw::NavigationPage::builder().title("Folders").child(&side_toolbar).build();
@@ -109,7 +118,10 @@ pub(super) fn widgets() -> Widgets {
     stack.add_named(&empty_folder, Some("empty"));
 
     let title = adw::WindowTitle::new("All Pictures", "");
-    let content_header = adw::HeaderBar::builder().title_widget(&title).build();
+    // The tabs in the middle of the header bar; what is shown, with its count, above the sidebar.
+    let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
+    let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
+    side_header.set_title_widget(Some(&title));
     let menu = content_menu();
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
@@ -150,6 +162,8 @@ pub(super) fn widgets() -> Widgets {
         empty_folder,
         welcome_button,
         pictures_dir,
+        tabs,
+        side_page,
     }
 }
 
