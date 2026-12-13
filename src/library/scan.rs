@@ -61,6 +61,8 @@ pub struct ScanReport {
     pub updated: usize,
     pub moved: usize,
     pub missing: usize,
+    /// New pictures whose names lack the ending their contents call for (`folder::repaired_name`).
+    pub misnamed: Vec<PathBuf>,
 }
 
 impl ScanReport {
@@ -219,6 +221,9 @@ pub fn scan_with(
                     params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, nf.arrived],
                 )?;
                 report.added += 1;
+                if crate::folder::repaired_name(Path::new(&nf.path)).is_some() {
+                    report.misnamed.push(PathBuf::from(&nf.path));
+                }
             }
         }
     }

@@ -76,7 +76,7 @@ pub struct LibraryView {
     menu_button: gtk::MenuButton,
     rotate: gtk::Revealer,
     /// What the ☰ menu was made for: (chosen, in an album, pictures shown).
-    menu_state: RefCell<(bool, bool, bool, Option<PathBuf>)>,
+    menu_state: RefCell<(bool, bool, bool, Option<PathBuf>, bool)>,
 }
 
 impl LibraryView {
@@ -156,7 +156,7 @@ impl LibraryView {
             last_view: RefCell::default(),
             menu_button,
             rotate,
-            menu_state: RefCell::new((false, false, false, None)),
+            menu_state: RefCell::new((false, false, false, None, false)),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);

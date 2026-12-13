@@ -113,7 +113,8 @@ hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/set
 (`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
 
 Pictures are known by their ending, else by their first bytes (a download that lost its `.jpg`
-is still found). Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
+is still found); a toast then offers **Repair**, which gives it the right ending (also **Repair File
+Name** in the picture menu; Undo puts the old name back). Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
 TGA, QOI, PNM, HEIC and AVIF (through libheif), and camera RAW (CR2, CR3, NEF, ARW, DNG, RAF, ORF,
 RW2, PEF and more), shown by the preview the camera put in the file (through LibRaw); developing
 the raw data is left to a raw developer such as darktable. The info panel and the Dates tab read

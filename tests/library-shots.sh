@@ -120,6 +120,20 @@ cp "$P"/03-* "$H/Pictures/2024/arrived-while-open.jpg"; shot 14-watched 3
 python3 "$T/a11y.py" | grep -q "All Pictures, 10 pictures" || fail "a new picture wasn't noticed"
 
 rm "$H/Pictures/2024/arrived-while-open.jpg"; sleep 2
+
+# A picture whose name lost its ending: found, and the toast's Repair gives it one; Undo takes
+# it back.
+odd="$H/Pictures/2023/tree.org&utm_content=original"
+cp "$P"/05-* "$odd"; sleep 3
+python3 "$T/a11y.py" | grep -q "1 picture lacks its file ending" || fail "misnamed: no toast"
+shot 14b-misnamed 0.2
+python3 "$T/a11y.py" --press "Repair" || fail "misnamed: no Repair"
+sleep 1
+[ -f "$H/Pictures/2023/tree.jpg" ] && [ ! -e "$odd" ] || fail "misnamed: not repaired ($(ls "$H/Pictures/2023"))"
+python3 "$T/a11y.py" --press "Undo" || fail "misnamed: no Undo"
+sleep 1
+[ -f "$odd" ] && [ ! -e "$H/Pictures/2023/tree.jpg" ] || fail "misnamed: Undo didn't put the name back"
+rm -f "$odd"; sleep 5
 python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "a removed picture wasn't noticed"
 
 # Sorted by file name (settings.toml, as the ☰ menu's Sort By saves it) after a restart.

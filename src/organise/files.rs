@@ -150,4 +150,54 @@ impl Organiser {
         });
         dialog.present(Some(&self.window));
     }
+
+    /// Pictures whose names lack their ending were found: a toast offers to repair them.
+    pub fn offer_repair(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let text = tn!("files.misnamed", paths.len());
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&text))
+            .button_label(t!("files.repair"))
+            .timeout(10)
+            .build();
+        let weak = Rc::downgrade(self);
+        toast.connect_button_clicked(move |_| {
+            if let Some(o) = weak.upgrade() {
+                o.repair_names(paths.clone());
+            }
+        });
+        self.toast(toast);
+        self.announce(&text);
+    }
+
+    /// Gives pictures the ending their contents call for (`folder::repaired_name`); Undo puts the
+    /// old names back.
+    pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let mut moved = vec![];
+        let mut error = None;
+        for from in paths {
+            let Some(to) = crate::folder::repaired_name(&from) else { continue };
+            if to.exists() {
+                error = Some(t!("files.there_already", name = name_of(&to)));
+                continue;
+            }
+            match std::fs::rename(&from, &to) {
+                Ok(()) => {
+                    let _ = library::moved(&self.conn, &from, &to);
+                    moved.push((from, to));
+                }
+                Err(e) => error = Some(e.to_string()),
+            }
+        }
+        let text = match (&error, moved.len()) {
+            (Some(e), 0) => t!("files.couldnt_repair", error = e),
+            (Some(e), n) => t!("files.partly_done", done = n, of = n + 1, error = e),
+            (None, n) => tn!("files.repaired", n),
+        };
+        if moved.is_empty() {
+            self.tell(&text);
+        } else {
+            self.tell_done(&text, Step::Moved(moved.clone()));
+            self.changed(Change::Files { moved, removed: vec![] });
+        }
+    }
 }

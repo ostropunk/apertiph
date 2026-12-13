@@ -80,7 +80,7 @@ pub struct Viewer {
     controls: controls::Controls,
     header: build::Header,
     /// What the ☰ menu was made for: (a file, shown, more than one).
-    menu_state: Cell<(bool, bool, bool)>,
+    menu_state: Cell<(bool, bool, bool, bool)>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -143,7 +143,7 @@ impl Viewer {
             overlay,
             controls,
             header,
-            menu_state: Cell::new((true, true, true)),
+            menu_state: Cell::new((true, true, true, true)),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
@@ -388,8 +388,10 @@ impl Viewer {
         if !file {
             self.split.set_show_sidebar(false);
         }
-        if self.menu_state.replace((file, shown, many)) != (file, shown, many) {
-            h.menu.set_menu_model(Some(&build::menu(file, shown, many)));
+        let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
+        let state = (file, shown, many, misnamed);
+        if self.menu_state.replace(state) != state {
+            h.menu.set_menu_model(Some(&build::menu(file, shown, many, misnamed)));
         }
         self.update_bar(shown, many, file);
     }

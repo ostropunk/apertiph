@@ -31,8 +31,8 @@ pub(super) struct Header {
 
 /// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
 /// slideshow with more than one, and the rest.
-pub(super) fn menu(file: bool, shown: bool, many: bool) -> gio::Menu {
-    let menu = if file { organise::picture_menu(false, shown) } else { gio::Menu::new() };
+pub(super) fn menu(file: bool, shown: bool, many: bool, misnamed: bool) -> gio::Menu {
+    let menu = if file { organise::picture_menu(false, shown, misnamed) } else { gio::Menu::new() };
     if many {
         menu.append_section(None, &slideshow_menu());
     }
@@ -57,7 +57,7 @@ pub(super) fn widgets() -> Widgets {
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text(t!("common.menu"))
-        .menu_model(&menu(false, false, false))
+        .menu_model(&menu(false, false, false, false))
         .primary(true)
         .build();
     menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);

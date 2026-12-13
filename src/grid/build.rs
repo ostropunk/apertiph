@@ -128,7 +128,7 @@ pub(super) fn widgets() -> Widgets {
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text(t!("common.menu"))
-        .menu_model(&content_menu(false, false, false, None))
+        .menu_model(&content_menu(false, false, false, None, false))
         .primary(true)
         .build();
     menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
@@ -299,8 +299,14 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 /// The grid's ☰ menu, holding only what can be done now: the picture menu with pictures chosen,
 /// the album's in an album, an album from a folder with pictures, sorting, the slideshow and
 /// Select All with pictures shown; and the rest.
-pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool, folder: Option<&Path>) -> gio::Menu {
-    let menu = if chosen { organise::picture_menu(in_album, true) } else { gio::Menu::new() };
+pub(super) fn content_menu(
+    chosen: bool,
+    in_album: bool,
+    pictures: bool,
+    folder: Option<&Path>,
+    misnamed: bool,
+) -> gio::Menu {
+    let menu = if chosen { organise::picture_menu(in_album, true, misnamed) } else { gio::Menu::new() };
     if let Some(f) = folder.filter(|_| pictures) {
         menu.append_section(None, &folder_menu(f));
     }

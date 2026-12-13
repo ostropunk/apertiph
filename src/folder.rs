@@ -21,6 +21,38 @@ pub fn is_picture(path: &Path) -> bool {
         || crate::heif::kind(path).is_some()
 }
 
+/// The name a picture should have when its own lacks the ending its contents call for (a
+/// download's `tree.org&utm_content=original`, or no ending at all): `tree.jpg`. None: its
+/// ending is a picture's already, or it isn't a picture. An ending that is no ending (too long,
+/// or holding signs: `org&utm_…`) is replaced; a short one (`photo.v2`) is kept before the new.
+pub fn repaired_name(path: &Path) -> Option<PathBuf> {
+    use image::ImageFormat as F;
+    let ext = path.extension().and_then(|e| e.to_str());
+    if ext.is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e))) || crate::raw::is_raw(path) {
+        return None;
+    }
+    let ending = match format_by_content(path) {
+        Some(F::Jpeg) => "jpg",
+        Some(F::Png) => "png",
+        Some(F::WebP) => "webp",
+        Some(F::Gif) => "gif",
+        Some(F::Bmp) => "bmp",
+        Some(F::Tiff) => "tif",
+        Some(F::Ico) => "ico",
+        Some(F::Qoi) => "qoi",
+        Some(F::Pnm) => "pnm",
+        Some(_) => return None,
+        None => match crate::heif::kind(path)? {
+            "AVIF" => "avif",
+            _ => "heic",
+        },
+    };
+    let name = path.file_name()?.to_str()?;
+    let junk = ext.is_some_and(|e| e.len() > 5 || !e.chars().all(|c| c.is_ascii_alphanumeric()));
+    let stem = if junk { path.file_stem()?.to_str()? } else { name };
+    Some(path.with_file_name(format!("{stem}.{ending}")))
+}
+
 /// The format a file's first bytes say, if it is one Snaps reads (by the image crate: HEIC and
 /// AVIF are `heif::kind`).
 pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
@@ -174,6 +206,14 @@ mod tests {
         let p = d.path().join("tree.org&utm_content=original");
         assert_eq!(crate::decode::name_by_path(&p), Some("JPEG"));
         assert!(crate::turn::can_turn(&p));
+        assert_eq!(repaired_name(&p), Some(d.path().join("tree.jpg")));
+        for (name, want) in [("photo", "photo.jpg"), ("photo.v2", "photo.v2.jpg")] {
+            std::fs::write(d.path().join(name), &jpeg).unwrap();
+            assert_eq!(repaired_name(&d.path().join(name)), Some(d.path().join(want)));
+        }
+        std::fs::write(d.path().join("fine.JPG"), &jpeg).unwrap();
+        assert_eq!(repaired_name(&d.path().join("fine.JPG")), None);
+        assert_eq!(repaired_name(&d.path().join("README")), None);
     }
 
     #[test]

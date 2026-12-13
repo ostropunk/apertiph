@@ -324,9 +324,10 @@ impl LibraryView {
             View::Folder(f) => Some(f.clone()),
             _ => None,
         };
-        let state = (chosen, self.in_album(), pictures, folder);
+        let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
+        let state = (chosen, self.in_album(), pictures, folder, misnamed);
         if *self.menu_state.borrow() != state {
-            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_deref());
+            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_deref(), misnamed);
             self.menu_button.set_menu_model(Some(&menu));
             *self.menu_state.borrow_mut() = state;
         }

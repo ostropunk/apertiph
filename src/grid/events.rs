@@ -15,6 +15,7 @@ impl LibraryView {
                 match ev {
                     Event::Busy(b) => v.busy.set_visible(b),
                     Event::Changed => v.refresh(),
+                    Event::Misnamed(paths) => v.organiser.offer_repair(paths),
                     Event::Error(e) => glib::g_warning!("snaps", "library: {e}"),
                 }
             }

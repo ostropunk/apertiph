@@ -18,6 +18,8 @@ pub enum Command {
 pub enum Event {
     Busy(bool),
     Changed,
+    /// New pictures without the ending their contents call for: Repair is offered.
+    Misnamed(Vec<std::path::PathBuf>),
     Error(String),
 }
 
@@ -131,6 +133,9 @@ impl Scanner {
                                     );
                                     if r.changed() {
                                         let _ = etx.send_blocking(Event::Changed);
+                                    }
+                                    if !r.misnamed.is_empty() {
+                                        let _ = etx.send_blocking(Event::Misnamed(r.misnamed));
                                     }
                                 }
                                 Err(e) => {

@@ -52,7 +52,8 @@ pub enum Change {
 
 /// The picture menu's items (`pic.*`), for a page's menu: only what can be done (Remove from
 /// This Album only in an album, Rotate only with a picture that can be shown).
-pub fn picture_menu(in_album: bool, rotate: bool) -> gio::Menu {
+/// `misnamed`: a picture lacks its file ending (Repair File Name shows).
+pub fn picture_menu(in_album: bool, rotate: bool, misnamed: bool) -> gio::Menu {
     let menu = gio::Menu::new();
     if rotate {
         let turn = gio::Menu::new();
@@ -81,6 +82,9 @@ pub fn picture_menu(in_album: bool, rotate: bool) -> gio::Menu {
     files.append(Some(&t!("menu.copy_to")), Some("pic.copy-to"));
     files.append(Some(&t!("menu.move_to")), Some("pic.move-to"));
     files.append(Some(&t!("menu.rename")), Some("pic.rename"));
+    if misnamed {
+        files.append(Some(&t!("menu.repair_name")), Some("pic.repair-names"));
+    }
     files.append(Some(&t!("menu.trash")), Some("pic.trash"));
     menu.append_section(None, &files);
     menu
@@ -108,6 +112,11 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
     });
     popover.popup();
     popover
+}
+
+/// Whether any of these pictures lacks its file ending (the first 200 looked at).
+pub fn any_misnamed(paths: &[PathBuf]) -> bool {
+    paths.iter().take(200).any(|p| crate::folder::repaired_name(p).is_some())
 }
 
 /// The menu's Open items, for both pages' menus.
@@ -337,6 +346,7 @@ impl Organiser {
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(&t[0])));
+        add("repair-names", Box::new(|o, t| o.repair_names(t)));
         add("copy-to", Box::new(|o, t| o.copy_or_move(t, false)));
         add("move-to", Box::new(|o, t| o.copy_or_move(t, true)));
         add("trash", Box::new(|o, t| o.confirm_trash(t)));
