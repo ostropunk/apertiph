@@ -67,9 +67,34 @@ impl LibraryView {
             let Some(view) = place.view() else { return };
             *v.current.borrow_mut() = (view, place.label());
             v.update_remove_button();
-            v.grid_sel.unselect_all();
-            v.show_pictures();
+            v.show_chosen_place();
         });
+        // As many columns as fit, and no more: GTK keeps about 32 rows of `max-columns` cells
+        // alive, and with room for 30 columns a folder's every picture got a cell at once.
+        if let Some(adj) = self.grid.hadjustment() {
+            let grid = self.grid.clone();
+            adj.connect_page_size_notify(move |adj| {
+                let cell = grid
+                    .first_child()
+                    .map(|c| c.measure(gtk::Orientation::Horizontal, -1).0)
+                    .filter(|&w| w > 0)
+                    .unwrap_or(192);
+                let fit = ((adj.page_size() as i32) / cell).clamp(1, 30) as u32;
+                if grid.max_columns() != fit {
+                    grid.set_max_columns(fit);
+                }
+            });
+        }
+        // Thumbnails are made from where the grid is scrolled to.
+        if let Some(adj) = self.grid.vadjustment() {
+            let weak = Rc::downgrade(self);
+            adj.connect_value_changed(move |adj| {
+                let Some(v) = weak.upgrade() else { return };
+                let n = v.pictures.n_items() as f64;
+                let at = if adj.upper() > 0.0 { adj.value() / adj.upper() * n } else { 0.0 };
+                v.loader.scrolled_to(at as u32);
+            });
+        }
         // Expanding a heading with Return (it can't be chosen itself).
         self.sidebar_list.connect_activate(move |list, pos| {
             let row = list.model().and_then(|m| m.item(pos)).and_downcast::<gtk::TreeListRow>();

@@ -67,7 +67,7 @@ impl LibraryView {
                 Some(t) => picture.set_paintable(Some(&t)),
                 None => {
                     picture.set_paintable(None::<&gdk::Paintable>);
-                    v.loader.request(&pic.path);
+                    v.loader.request(&pic.path, item.position());
                 }
             }
         });

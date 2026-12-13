@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -62,6 +63,9 @@ pub struct LibraryView {
     textures: RefCell<(HashMap<PathBuf, gdk::Paintable>, VecDeque<PathBuf>)>,
     bound: RefCell<HashMap<PathBuf, Vec<glib::WeakRef<gtk::Picture>>>>,
     on_open: RefCell<Option<OpenFn>>,
+    /// Moving through the sidebar: when the grid last changed, and the change waiting.
+    shown_at: Cell<Option<Instant>>,
+    show_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl LibraryView {
@@ -126,6 +130,8 @@ impl LibraryView {
             textures: RefCell::default(),
             bound: RefCell::default(),
             on_open: RefCell::new(None),
+            shown_at: Cell::new(None),
+            show_timer: RefCell::default(),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
@@ -184,7 +190,10 @@ impl LibraryView {
             t.0.remove(p);
             t.1.retain(|q| q != p);
             if self.bound.borrow().get(p).is_some_and(|l| !l.is_empty()) {
-                self.loader.request(p);
+                let pos = (0..self.pictures.n_items()).find(|&i| {
+                    self.pictures.item(i).and_then(|o| picture_of(&o)).is_some_and(|q| &q.path == p)
+                });
+                self.loader.request(p, pos.unwrap_or(0));
             }
         }
     }
@@ -269,6 +278,30 @@ impl LibraryView {
             return;
         }
         self.show_pictures();
+    }
+
+    /// The sidebar's choice into the grid: at once, unless it changed a moment ago (the keys
+    /// move through the sidebar): then once they rest, so the sidebar keeps up.
+    pub(super) fn show_chosen_place(self: &Rc<Self>) {
+        if let Some(id) = self.show_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let recent = self.shown_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+        self.shown_at.set(Some(Instant::now()));
+        if !recent {
+            self.grid_sel.unselect_all();
+            self.show_pictures();
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            let Some(v) = weak.upgrade() else { return };
+            v.show_timer.borrow_mut().take();
+            v.shown_at.set(Some(Instant::now()));
+            v.grid_sel.unselect_all();
+            v.show_pictures();
+        });
+        *self.show_timer.borrow_mut() = Some(id);
     }
 
     pub(super) fn show_pictures(&self) {

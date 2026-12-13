@@ -1,5 +1,7 @@
-//! Making thumbnails on worker threads: the latest asked first, on half the cores; at most
-//! `KEEP_THUMBS` kept as textures.
+//! Making thumbnails on worker threads, on half the cores: those where the grid is scrolled to
+//! first, then down, then up; at most `KEEP_THUMBS` kept as textures.
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
@@ -21,21 +23,34 @@ pub(super) const KEEP_THUMBS: usize = 600;
 
 pub(super) type ThumbResult = (PathBuf, Result<RgbaImage, String>);
 
-/// Makes thumbnails on a few threads, newest request first (the rows just scrolled to).
+/// Asked-for thumbnails: each picture's place in the grid.
+type Queue = Arc<(Mutex<Vec<(PathBuf, u32)>>, Condvar)>;
+
+/// Makes thumbnails on a few threads, nearest to where the grid is scrolled first. (GTK's grid
+/// binds up to about 960 cells at once, not only those on screen: all of them ask.)
 pub(super) struct ThumbLoader {
-    queue: Arc<(Mutex<Vec<PathBuf>>, Condvar)>,
+    queue: Queue,
     wanted: Arc<Mutex<HashSet<PathBuf>>>,
+    /// The first place in the grid on screen, about.
+    at: Arc<AtomicU32>,
+}
+
+/// Which to make next: from `at` down, then from `at` up.
+fn next_index(q: &[(PathBuf, u32)], at: u32) -> Option<usize> {
+    let key = |pos: u32| if pos >= at { (0, pos - at) } else { (1, at - pos) };
+    (0..q.len()).min_by_key(|&i| key(q[i].1))
 }
 
 impl ThumbLoader {
     pub(super) fn start() -> (ThumbLoader, async_channel::Receiver<ThumbResult>) {
-        let queue: Arc<(Mutex<Vec<PathBuf>>, Condvar)> = Arc::default();
+        let queue: Queue = Arc::default();
         let wanted: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
+        let at: Arc<AtomicU32> = Arc::default();
         let (tx, rx) = async_channel::unbounded();
         let size = thumb_size();
         let n = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 8));
         for i in 0..n {
-            let (queue, wanted, tx) = (queue.clone(), wanted.clone(), tx.clone());
+            let (queue, wanted, tx, at) = (queue.clone(), wanted.clone(), tx.clone(), at.clone());
             std::thread::Builder::new()
                 .name(format!("snaps-thumbs-{i}"))
                 .spawn(move || {
@@ -45,8 +60,13 @@ impl ThumbLoader {
                             let (lock, cv) = &*queue;
                             let mut q = lock.lock().unwrap();
                             loop {
-                                if let Some(p) = q.pop() {
-                                    break p;
+                                // Those no longer wanted (scrolled past, another folder) go.
+                                {
+                                    let w = wanted.lock().unwrap();
+                                    q.retain(|(p, _)| w.contains(p));
+                                }
+                                if let Some(i) = next_index(&q, at.load(Ordering::Relaxed)) {
+                                    break q.swap_remove(i).0;
                                 }
                                 q = cv.wait(q).unwrap();
                             }
@@ -62,15 +82,25 @@ impl ThumbLoader {
                 })
                 .expect("a thumbnail thread");
         }
-        (ThumbLoader { queue, wanted }, rx)
+        (ThumbLoader { queue, wanted, at }, rx)
     }
 
-    pub(super) fn request(&self, path: &Path) {
-        if self.wanted.lock().unwrap().insert(path.to_path_buf()) {
-            let (lock, cv) = &*self.queue;
-            lock.lock().unwrap().push(path.to_path_buf());
-            cv.notify_one();
+    /// A thumbnail for the picture at `pos` in the grid.
+    pub(super) fn request(&self, path: &Path, pos: u32) {
+        let new = self.wanted.lock().unwrap().insert(path.to_path_buf());
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap();
+        match q.iter_mut().find(|(p, _)| p == path) {
+            Some(entry) => entry.1 = pos,
+            None if new => q.push((path.to_path_buf(), pos)),
+            None => return, // being made right now
         }
+        cv.notify_one();
+    }
+
+    /// The grid is scrolled to about `pos`.
+    pub(super) fn scrolled_to(&self, pos: u32) {
+        self.at.store(pos, Ordering::Relaxed);
     }
 
     pub(super) fn cancel(&self, path: &Path) {
@@ -79,5 +109,26 @@ impl ThumbLoader {
 
     pub(super) fn done(&self, path: &Path) {
         self.wanted.lock().unwrap().remove(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_below_first_then_above() {
+        let q: Vec<(PathBuf, u32)> =
+            [5, 40, 12, 9, 30].iter().map(|&n| (PathBuf::from(n.to_string()), n)).collect();
+        let order = |at| {
+            let mut q = q.clone();
+            let mut out = vec![];
+            while let Some(i) = next_index(&q, at) {
+                out.push(q.swap_remove(i).1);
+            }
+            out
+        };
+        assert_eq!(order(0), [5, 9, 12, 30, 40]);
+        assert_eq!(order(10), [12, 30, 40, 9, 5]);
     }
 }
