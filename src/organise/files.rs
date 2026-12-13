@@ -4,35 +4,6 @@ use super::*;
 use undo::Step;
 
 impl Organiser {
-    pub(super) fn rename_dialog(self: &Rc<Self>, path: &Path) {
-        let path = path.to_path_buf();
-        let weak = Rc::downgrade(self);
-        let old = name_of(&path);
-        self.ask_name(&t!("files.rename_title", name = old), &t!("files.rename"), &old, move |name| {
-            let Some(o) = weak.upgrade() else { return };
-            if name.contains('/') || name == "." || name == ".." {
-                o.tell(&t!("files.no_slash"));
-                return;
-            }
-            let to = path.with_file_name(&name);
-            if to == path {
-                return;
-            }
-            if to.exists() {
-                o.tell(&t!("files.there_already", name = name));
-                return;
-            }
-            match std::fs::rename(&path, &to) {
-                Ok(()) => {
-                    let _ = library::moved(&o.conn, &path, &to);
-                    o.tell_done(&t!("files.renamed", name = name), Step::Moved(vec![(path.clone(), to.clone())]));
-                    o.changed(Change::Files { moved: vec![(path.clone(), to)], removed: vec![] });
-                }
-                Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
-            }
-        });
-    }
-
     pub(super) fn copy_or_move(self: &Rc<Self>, targets: Vec<PathBuf>, moving: bool) {
         let what = count(targets.len());
         let dialog = gtk::FileDialog::builder()

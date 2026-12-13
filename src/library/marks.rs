@@ -144,6 +144,15 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
     Ok(true)
 }
 
+/// Whether the library has a picture (not missing) with this fingerprint.
+pub fn has_fingerprint(conn: &Connection, fp: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL)",
+        [fp],
+        |r| r.get(0),
+    )
+}
+
 /// The album with this name (case doesn't matter).
 pub fn album_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<Named>> {
     conn.query_row(

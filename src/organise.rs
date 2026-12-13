@@ -3,6 +3,7 @@
 
 mod albums;
 mod files;
+mod naming;
 mod send;
 mod tags;
 mod turning;
@@ -82,6 +83,7 @@ pub fn picture_menu(in_album: bool, rotate: bool, misnamed: bool) -> gio::Menu {
     files.append(Some(&t!("menu.copy_to")), Some("pic.copy-to"));
     files.append(Some(&t!("menu.move_to")), Some("pic.move-to"));
     files.append(Some(&t!("menu.rename")), Some("pic.rename"));
+    files.append(Some(&t!("menu.export_pictures")), Some("pic.export"));
     if misnamed {
         files.append(Some(&t!("menu.repair_name")), Some("pic.repair-names"));
     }
@@ -345,7 +347,8 @@ impl Organiser {
                 o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = count(k)));
             }),
         );
-        add("rename", Box::new(|o, t| o.rename_dialog(&t[0])));
+        add("rename", Box::new(|o, t| o.rename_dialog(t)));
+        add("export", Box::new(|o, t| o.export_dialog(t)));
         add("repair-names", Box::new(|o, t| o.repair_names(t)));
         add("copy-to", Box::new(|o, t| o.copy_or_move(t, false)));
         add("move-to", Box::new(|o, t| o.copy_or_move(t, true)));

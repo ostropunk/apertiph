@@ -33,6 +33,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `quick-xml` | 0.41 | MIT | XMP sidecars: reading one that is there, writing it back with only rating and tags changed |
 | `libheif-rs` (feature `v1_17`) | 3 | MIT | libheif from Rust |
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
+| `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
@@ -61,7 +62,9 @@ Three layers. The lower ones never use the higher ones.
 | `window.rs` | the window: the two pages, their window actions, the requests from outside |
 | `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events` |
 | `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
-| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `turning` (off the main thread, Undo) |
+| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `turning` (off the main thread, Undo) |
+| `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
+| `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `keys.rs` | every key, in one table: bindings and the shortcuts window come from it |
 | `canvas.rs` | the widget that draws the picture |
 
@@ -95,6 +98,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 |---|---|
 | `roots` | the folders added to the library |
 | `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4) |
+| `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
 
@@ -103,7 +107,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | What | Where |
 |---|---|
 | Library | `~/.local/share/snaps/library.db` |
-| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `language`, a language code, else the system's) |
+| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `rename-pattern`, `import-pattern`, `export-pattern`, the patterns used last; `import-move`, `places-online`, true or false, off unless chosen; `export-size`, the longest side, 0 the file as it is; `export-folder`; `language`, a language code, else the system's) |
 | User stylesheet | `~/.config/snaps/style.css` |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
 
@@ -151,4 +155,6 @@ under any icon theme; the rest come from the user's theme.
 ## License
 
 Snaps: MIT. Everything above may be used by an MIT program; GTK and libadwaita are linked
-dynamically (LGPL).
+dynamically (LGPL). `data/places.tsv` is GeoNames' data (CC BY 4.0: credited in the README and
+the package's license files); Nominatim's answers are OpenStreetMap's (ODbL), kept only in the
+user's library.

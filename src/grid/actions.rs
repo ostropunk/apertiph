@@ -159,6 +159,19 @@ impl LibraryView {
             crate::settings::set_sidecars(on);
         });
         group.add_action(&sidecars);
+        group.add_action(&simple("import-pictures", |v| v.organiser.import_dialog()));
+        for (name, get, set) in [
+            ("import-move", crate::settings::import_move as fn() -> bool, crate::settings::set_import_move as fn(bool)),
+            ("places-online", crate::settings::places_online, crate::settings::set_places_online),
+        ] {
+            let a = gio::SimpleAction::new_stateful(name, None, &get().to_variant());
+            a.connect_activate(move |a, _| {
+                let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+                a.set_state(&on.to_variant());
+                set(on);
+            });
+            group.add_action(&a);
+        }
         for tab in Tab::ALL {
             let a = gio::SimpleAction::new(&format!("tab-{}", tab.key()), None);
             let weak = Rc::downgrade(self);

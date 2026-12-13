@@ -94,6 +94,31 @@ pub fn read(path: &Path) -> Info {
     info
 }
 
+/// Latitude, longitude.
+pub type Position = (f64, f64);
+
+/// A picture's GPS position (latitude, longitude; south and west negative) and camera, from its
+/// EXIF (LibRaw's for RAWs the EXIF reader doesn't know: camera only). None: no EXIF.
+pub fn position_and_camera(path: &Path) -> Option<(Option<Position>, Option<String>)> {
+    let file = File::open(path).ok()?;
+    let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
+        let f = crate::raw::is_raw(path).then(|| crate::raw::facts(path)).flatten()?;
+        return Some((None, Some(camera(&f.make, &f.model)).filter(|c| !c.is_empty())));
+    };
+    let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| &f.value);
+    let position = match (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees)) {
+        (Some(lat), Some(lon)) => {
+            let south = field(Tag::GPSLatitudeRef).map(ascii).is_some_and(|r| r.starts_with('S'));
+            let west = field(Tag::GPSLongitudeRef).map(ascii).is_some_and(|r| r.starts_with('W'));
+            Some((if south { -lat } else { lat }, if west { -lon } else { lon }))
+        }
+        _ => None,
+    };
+    let make = field(Tag::Make).map(ascii).unwrap_or_default();
+    let model = field(Tag::Model).map(ascii).unwrap_or_default();
+    Some((position, Some(camera(&make, &model)).filter(|c| !c.is_empty())))
+}
+
 fn raw_facts(info: &mut Info, f: &crate::raw::Facts) {
     if let Some(t) = f
         .taken

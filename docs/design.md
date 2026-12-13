@@ -102,6 +102,24 @@ the library: Snaps then is just a viewer.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").
+- **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
+  all name files by one pattern: plain text (prefix, suffix) around tokens, `{date}`
+  (`{date:%Y%m%d}`: any strftime format), `{time}`, `{place}`, `{country}`, `{camera}`, `{name}` (the
+  old name), `{n}` (a counter, `{n:3}` three digits). Date and place come from the pictures (EXIF:
+  date taken, else the file's date; GPS) or are typed in the dialog for all; a picture without a
+  place gets nothing there (and the separator next to it goes too). The ending is always the picture's own. Names that would
+  clash get " (2)"…; a live preview shows the new names. Import and export also take `/` in it
+  (`{date:%Y}/{date}_{n}`: folders by year). Undo for all.
+- **Place names** from GPS: the nearest town in GeoNames' list of towns of 5,000 people or more
+  (CC BY 4.0, shipped with Snaps, offline; `{country}` its ISO code). Optional, off by default:
+  OpenStreetMap's Nominatim online (ODbL; sends the coordinates, one a second, answers kept in the
+  library).
+- **Import** (user, 2026-12-13): pictures from a folder, camera card or phone into a library
+  folder, named by the pattern, skipping those the library already has (by fingerprint), into an
+  album if asked. Copies by default; ☰ → Move When Importing (a setting) moves them instead.
+- **Export** (user, 2026-12-13): the chosen pictures copied to a folder, named by the pattern;
+  optionally smaller (the longest side 3840, 2048 or 1280) and as JPEG, for sharing, without the
+  location then. The originals stay as they are.
 - **Not now:** editing pixels, faces, maps, search by content. Cropping and editing belong to other
   programs, which "Open with…" reaches.
 
@@ -193,6 +211,9 @@ Each one is usable on its own and ends with its tests passing.
    (one TOML file; pictures found by path, else fingerprint; import adds, never takes away) and XMP
    sidecars (`NAME.ext.xmp`, rating and `dc:subject` only, the rest of an existing sidecar kept):
    all done 2026-12-13.
+7. **Names, import, export** (user, 2026-12-13): the name pattern for renaming one picture or
+   many, place names (GeoNames, Nominatim optional), import from a folder or card, export copies
+   (renamed, optionally smaller).
 
 ## Testing
 

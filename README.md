@@ -121,6 +121,27 @@ the raw data is left to a raw developer such as darktable. The info panel and th
 a RAW's date and camera through LibRaw too, so RAF and CR3 files (which the EXIF reader doesn't
 know) get them as well.
 
+**Names by a pattern.** **Rename…** (F2), on one picture or many, names them by a pattern: plain
+text around tokens, which the dialog's buttons put in: `{date}` (when it was taken, else the file's
+date; `{date:%Y%m%d}` takes any strftime format), `{time}`, `{place}` (the town at the picture's
+GPS position), `{country}` (its code, `SE`), `{camera}`, `{n}` (a counter; `{n:3}` three digits)
+and `{name}` (the old name). Date and place can be typed in for all. A token with nothing to fill
+it is left out with its separator, the ending stays the picture's own, names that would clash get
+" (2)", and the preview shows the new names before anything happens. Undo (Ctrl+z) takes it back.
+
+- **Import Pictures…** (☰) brings pictures from a folder, a camera card or a phone (one with a
+  `DCIM` folder that is mounted is chosen for you) into a library folder, named by a pattern
+  (`/` makes folders: `{date:%Y}/{name}`, the default, sorts them by year), optionally into an
+  album. Pictures the library has already are left out. It copies; **Move When Importing** (☰, or
+  the switch in the dialog) moves them instead.
+- **Export…** (the picture menu) copies the chosen pictures to a folder, named by a pattern, as
+  they are or smaller (3840, 2048 or 1280 px on the longest side) as JPEG, without the camera's
+  data and the place, for sharing.
+- **Places** come from GeoNames' list of towns of 5,000 people or more, built into Snaps: nothing
+  leaves the computer. **Look Up Places Online** (☰, off by default) asks OpenStreetMap's
+  Nominatim instead (finer names, in your language; it sends the pictures' positions, one a
+  second, needs `curl`, and keeps the answers in the library).
+
 **Languages.** English and Swedish are built in; Snaps follows the system's language, or
 `language = "sv"` in `~/.config/snaps/settings.toml`. Every text is looked up by a key in a file a
 language (`data/languages/`), so another language, or your own wording of a few texts, is one file
@@ -169,7 +190,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
 
 ## Testing
 
-- `cargo test`: decoding, EXIF, folder order, zoom arithmetic, the library (scanning, moved and
+- `cargo test`: decoding, EXIF, name patterns and place names, folder order, zoom arithmetic, the library (scanning, moved and
   missing pictures, the folder tree, marks, tags, albums, views, export and import), bringing
   pictures into albums, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
@@ -185,6 +206,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   target/release/snaps DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
   room for a toast), the picture menu on a right click and the Menu key, and the grid's rotate
   buttons (it moves the pointer with Hyprland and ydotool);
+  `tests/names-shots.sh target/release/snaps DIR OUT` renames many by a pattern, exports (smaller)
+  and imports from a card, each with Undo;
   `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
   file of the user's own and the `language` setting (the other tests run Snaps in English);
   `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
@@ -195,3 +218,5 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.
+`data/places.tsv` is made from [GeoNames](https://www.geonames.org) (`packaging/places.sh`),
+under CC BY 4.0.

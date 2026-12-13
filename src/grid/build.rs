@@ -322,6 +322,11 @@ pub(super) fn content_menu(
     }
     menu.append_section(None, &organise::open_menu());
     let transfer = gio::Menu::new();
+    let pictures_io = gio::Menu::new();
+    pictures_io.append(Some(&t!("menu.import_pictures")), Some("library.import-pictures"));
+    pictures_io.append(Some(&t!("menu.import_move")), Some("library.import-move"));
+    pictures_io.append(Some(&t!("menu.places_online")), Some("library.places-online"));
+    menu.append_section(None, &pictures_io);
     transfer.append(Some(&t!("menu.export")), Some("library.export"));
     transfer.append(Some(&t!("menu.import")), Some("library.import"));
     transfer.append(Some(&t!("menu.sidecars")), Some("library.sidecars"));

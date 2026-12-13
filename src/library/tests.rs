@@ -232,7 +232,7 @@ fn an_old_library_is_brought_up_to_date() {
         c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((added, rating), (42, 0));
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 5);
+    assert_eq!(v, 6);
     let folder: Option<String> =
         c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
     assert_eq!(folder, None); // the column is there

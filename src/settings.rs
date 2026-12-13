@@ -53,6 +53,74 @@ pub fn set_sidecars(on: bool) {
     write(&t);
 }
 
+fn flag(key: &str) -> bool {
+    read().get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+fn set_flag(key: &str, on: bool) {
+    let mut t = read();
+    t.insert(key.into(), toml::Value::Boolean(on));
+    write(&t);
+}
+
+fn text(key: &str) -> Option<String> {
+    read().get(key).and_then(|v| v.as_str()).map(str::to_string)
+}
+
+fn set_text(key: &str, value: &str) {
+    let mut t = read();
+    t.insert(key.into(), toml::Value::String(value.into()));
+    write(&t);
+}
+
+/// Whether importing moves the pictures (off: copies them).
+pub fn import_move() -> bool {
+    flag("import-move")
+}
+
+pub fn set_import_move(on: bool) {
+    set_flag("import-move", on)
+}
+
+/// Whether place names are looked up online (Nominatim), not only in the list Snaps has.
+pub fn places_online() -> bool {
+    flag("places-online")
+}
+
+pub fn set_places_online(on: bool) {
+    set_flag("places-online", on)
+}
+
+/// The name pattern used last for renaming, importing or exporting (`what`: "rename",
+/// "import", "export").
+pub fn pattern(what: &str) -> Option<String> {
+    text(&format!("{what}-pattern"))
+}
+
+pub fn set_pattern(what: &str, pattern: &str) {
+    set_text(&format!("{what}-pattern"), pattern)
+}
+
+/// The folder pictures were exported to last.
+pub fn export_folder() -> Option<PathBuf> {
+    text("export-folder").map(PathBuf::from)
+}
+
+pub fn set_export_folder(dir: &std::path::Path) {
+    set_text("export-folder", &dir.to_string_lossy())
+}
+
+/// The longest side of exported pictures (0: the file as it is).
+pub fn export_size() -> u32 {
+    read().get("export-size").and_then(|v| v.as_integer()).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+}
+
+pub fn set_export_size(px: u32) {
+    let mut t = read();
+    t.insert("export-size".into(), toml::Value::Integer(px.into()));
+    write(&t);
+}
+
 /// The language chosen in settings.toml (`language = "sv"`), if any: else the system's.
 pub fn language() -> Option<String> {
     read().get("language").and_then(|v| v.as_str()).map(str::to_string)

@@ -1,0 +1,4 @@
+data/places.tsv: towns from GeoNames (https://www.geonames.org), licensed under the
+Creative Commons Attribution 4.0 License (https://creativecommons.org/licenses/by/4.0/).
+Made by packaging/places.sh: only name, position, country code and population kept, parts of
+towns (PPLX) left out.

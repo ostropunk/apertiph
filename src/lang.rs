@@ -202,6 +202,11 @@ fn system_decimal_mark() -> Option<String> {
     .clone()
 }
 
+/// The language's code ("sv", "en"): the one texts are shown in.
+pub fn code() -> &'static str {
+    &lang().code
+}
+
 /// The text for `key` (see `t!`); `n`: the number its form follows (`tn!`).
 pub fn text(key: &str, n: Option<u64>, args: &[(&str, &dyn Display)]) -> String {
     let l = lang();
@@ -317,7 +322,7 @@ mod tests {
         let mut used: std::collections::HashSet<String> = keys_in_code().into_iter().map(|(k, _)| k).collect();
         used.extend(crate::keys::KEYS.iter().flat_map(|k| [k.section.to_string(), k.what.to_string()]));
         // Keys put together in the code: every key starting so counts as used.
-        let made = ["rotate.right_", "rotate.left_", "rotate.half_", "date.month_", "info.field.", "format."];
+        let made = ["rotate.right_", "rotate.left_", "rotate.half_", "date.month_", "info.field.", "format.", "names.token."];
         let unused: Vec<_> = english()
             .into_keys()
             .filter(|k| !used.contains(k) && !made.iter().any(|m| k.starts_with(m)))
