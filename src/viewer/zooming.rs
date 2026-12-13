@@ -56,14 +56,4 @@ impl Viewer {
         h.set_value(h.value() + dx * h.page_size() * 0.1);
         v.set_value(v.value() + dy * v.page_size() * 0.1);
     }
-
-    pub(super) fn turn(&self, by: u32) {
-        if self.canvas.image_size().is_none() {
-            return;
-        }
-        self.canvas.set_turns(self.canvas.turns() + by);
-        self.canvas.set_zoom(None);
-        self.update_zoom_label();
-        self.announce(&format!("Turned {} degrees", self.canvas.turns() * 90));
-    }
 }

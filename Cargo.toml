@@ -20,6 +20,7 @@ clap = { version = "4", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde", "std"] }
 gio = { version = "0.22", features = ["v2_80"] }
 thiserror = "2"
+turbojpeg = { version = "1.5", default-features = false, features = ["pkg-config"] }
 
 [build-dependencies]
 glib-build-tools = "0.22"

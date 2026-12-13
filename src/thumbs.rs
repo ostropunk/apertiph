@@ -75,6 +75,16 @@ impl Cache {
         self.root.join(size.dir()).join(file_name(uri))
     }
 
+    /// Drops what the cache has for `path` (all sizes, and a failure), for a picture that changed
+    /// within the second its thumbnail is dated by. Everyone's thumbnails, not only Snaps'.
+    pub fn forget(&self, path: &Path) {
+        let Some(uri) = uri(path) else { return };
+        for size in [Size::Normal, Size::Large, Size::XLarge] {
+            let _ = std::fs::remove_file(self.path_for(&uri, size));
+        }
+        let _ = std::fs::remove_file(self.fail_path(&uri));
+    }
+
     fn fail_path(&self, uri: &str) -> PathBuf {
         self.root.join(FAIL_DIR).join(file_name(uri))
     }

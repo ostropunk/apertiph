@@ -7,6 +7,7 @@ mod info_panel;
 mod input;
 mod loading;
 mod slideshow;
+mod turning;
 mod zooming;
 
 pub use slideshow::slideshow_menu;
@@ -71,6 +72,8 @@ pub struct Viewer {
     slideshow_timer: RefCell<Option<glib::SourceId>>,
     /// Told the picture on screen whenever it changes (None: none).
     on_current: RefCell<Vec<CurrentFn>>,
+    /// Turning the picture on screen (see `turning`).
+    turns: turning::Turns,
 }
 
 fn file_name(path: &Path) -> String {
@@ -126,6 +129,7 @@ impl Viewer {
             slideshow: Cell::new(None),
             slideshow_timer: RefCell::default(),
             on_current: RefCell::default(),
+            turns: turning::Turns::default(),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
@@ -172,7 +176,8 @@ impl Viewer {
     }
 
     /// The page was left: stop animations, leave full screen and let go of the pictures.
-    pub fn leave(&self) {
+    pub fn leave(self: &Rc<Self>) {
+        self.settle_turns();
         self.stop_slideshow();
         self.tell_current(None);
         self.wants_focus.set(false);
@@ -289,6 +294,7 @@ impl Viewer {
     }
 
     fn show_current(self: &Rc<Self>) {
+        self.settle_turns();
         self.shown.set(self.shown.get() + 1);
         self.tell_current(self.current().as_deref());
         self.schedule_slide();
@@ -308,6 +314,7 @@ impl Viewer {
         self.page.set_title(&name);
         self.window.set_title(Some(&format!("{name} – Snaps")));
         self.announce(&format!("{name}, {count}"));
+        self.begin_turns(&path);
         self.canvas.set_turns(0);
         self.canvas.set_zoom(None);
 
@@ -338,9 +345,7 @@ impl Viewer {
 
     /// Zoom and turn only make sense with a picture on screen.
     fn set_picture_actions(&self, on: bool) {
-        for name in
-            ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle", "rotate-right", "rotate-left"]
-        {
+        for name in ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle"] {
             if let Some(a) =
                 self.actions.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
             {
@@ -381,6 +386,7 @@ impl Viewer {
         let pic = self
             .organiser
             .actions(move || weak.upgrade().and_then(|v| v.current()).into_iter().collect(), || None);
+        self.override_turn_actions(&pic);
         self.page.insert_action_group("pic", Some(&pic));
         self.page.add_controller(keys::page_keys("pic."));
         let weak = Rc::downgrade(self);
@@ -390,6 +396,7 @@ impl Viewer {
                 Change::Marks => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
                 Change::Roots(_) => {}
+                Change::Turned { done, failed, by, viewer } => v.files_turned(done, failed, *by, *viewer),
             }
         });
     }

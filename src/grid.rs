@@ -177,6 +177,18 @@ impl LibraryView {
         Ok(())
     }
 
+    /// These pictures' files changed (turned): their thumbnails are made again.
+    fn thumbs_changed(&self, paths: &[PathBuf]) {
+        let mut t = self.textures.borrow_mut();
+        for p in paths {
+            t.0.remove(p);
+            t.1.retain(|q| q != p);
+            if self.bound.borrow().get(p).is_some_and(|l| !l.is_empty()) {
+                self.loader.request(p);
+            }
+        }
+    }
+
     /// Folders added to the library elsewhere (bringing a picture into an album): the scanner
     /// watches them from now on.
     pub fn roots_added(&self, roots: &[PathBuf]) {

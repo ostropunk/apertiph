@@ -16,6 +16,7 @@ mod settings;
 #[cfg(test)]
 mod testutil;
 mod thumbs;
+mod turn;
 mod viewer;
 mod window;
 mod zoom;

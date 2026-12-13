@@ -73,6 +73,9 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "Favourite", "pic.favourite", &["<Ctrl>d"], "<Ctrl>d"),
     key(ORGANISING, "Tags", "pic.tags", &["<Ctrl>t"], "<Ctrl>t"),
     key(ORGANISING, "Add to album", "pic.add-to-album", &["<Ctrl>l"], "<Ctrl>l"),
+    key(ORGANISING, "Turn right (the file)", "pic.turn-right", &["r"], "r"),
+    key(ORGANISING, "Turn left (the file)", "pic.turn-left", &["<Shift>r"], "<Shift>r"),
+    key(ORGANISING, "Undo turning", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
     key(ORGANISING, "Rename", "pic.rename", &["F2"], "F2"),
     key(ORGANISING, "Copy to folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
     key(ORGANISING, "Move to folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
@@ -82,8 +85,6 @@ pub const KEYS: &[Key] = &[
 
     key(WINDOW, "Open picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
     key(WINDOW, "Open folder", "win.open-folder", &["<Ctrl><Shift>o"], "<Ctrl><Shift>o"),
-    key(WINDOW, "Turn right", "viewer.rotate-right", &["r"], "r"),
-    key(WINDOW, "Turn left", "viewer.rotate-left", &["<Shift>r"], "<Shift>r"),
     key(WINDOW, "Full screen", "viewer.fullscreen", &["F11", "f"], "f"),
     key(WINDOW, "Information", "viewer.info", &["i", "<Alt>Return"], "i"),
     key(WINDOW, "Slideshow (again: stop)", "win.slideshow", &["F5"], "F5"),

@@ -8,7 +8,7 @@ pkgdesc='A picture viewer that can also organise'
 arch=('x86_64')
 url='https://github.com/ostropunk/snaps'
 license=('MIT')
-depends=('gtk4' 'libadwaita' 'glib2' 'pango' 'graphene' 'libgcc' 'glibc')
+depends=('gtk4' 'libadwaita' 'glib2' 'pango' 'graphene' 'libgcc' 'glibc' 'libjpeg-turbo')
 makedepends=('cargo' 'git')
 options=('!lto' '!debug')
 source=("$pkgname::git+file://${SNAPS_REPO:-$HOME/src/snaps}#branch=main")

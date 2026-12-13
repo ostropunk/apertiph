@@ -110,13 +110,6 @@ pub(super) fn widgets() -> Widgets {
 
     let title = adw::WindowTitle::new("All Pictures", "");
     let content_header = adw::HeaderBar::builder().title_widget(&title).build();
-    let open_button = gtk::Button::builder()
-        .icon_name("document-open-symbolic")
-        .tooltip_text("Open Picture")
-        .action_name("win.open")
-        .build();
-    open_button.update_property(&[gtk::accessible::Property::Label("Open picture")]);
-    content_header.pack_start(&open_button);
     let menu = content_menu();
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
@@ -251,6 +244,7 @@ fn content_menu() -> gio::Menu {
     sort_section.append_submenu(Some("Sort By"), &sort);
     menu.append_section(None, &sort_section);
     menu.append_section(None, &crate::viewer::slideshow_menu());
+    menu.append_section(None, &organise::open_menu());
     let other = gio::Menu::new();
     other.append(Some("Select All"), Some("library.select-all"));
     other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));

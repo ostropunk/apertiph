@@ -27,6 +27,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Snaps, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
 | `toml` | 0.9 | MIT OR Apache-2.0 | settings; later export/import |
+| `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
@@ -44,6 +45,7 @@ Three layers. The lower ones never use the higher ones.
 | `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library); `tests.rs` |
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding, EXIF, the thumbnail cache, zoom arithmetic |
+| `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `settings.rs` | `settings.toml` |
 
 **2. The window** (GTK; checked by the VM tests):
@@ -52,8 +54,8 @@ Three layers. The lower ones never use the higher ones.
 |---|---|
 | `window.rs` | the window: the two pages, their window actions, the requests from outside |
 | `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events` |
-| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input` |
-| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files` |
+| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
+| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `turning` (off the main thread, Undo) |
 | `keys.rs` | every key, in one table: bindings and the shortcuts window come from it |
 | `canvas.rs` | the widget that draws the picture |
 

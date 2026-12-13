@@ -29,7 +29,7 @@ One picture, filling the window.
 
 - Next/previous within the folder or album it was opened from (arrows, space, backspace).
 - Zoom: fit, 1:1, in/out with keys, pinch and wheel; pan by dragging or arrow keys while zoomed.
-- Rotate the view (not the file) and full screen.
+- Turn the picture (the file, see Organising) and full screen.
 - An info panel (key `i`): file name, size, dimensions, date taken, camera, place if the file has
   one, tags and rating.
 - Slideshow (F5, also from the grid: its pictures, from the chosen one): full screen, round and
@@ -66,6 +66,12 @@ the library: Snaps then is just a viewer.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
   comes back.
+- **Turning the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it turned. JPEG
+  through libjpeg-turbo's lossless transform (trimming a partial block strip if it must), PNG,
+  lossless WebP and BMP by saving their pixels turned with their other data kept, lossy WebP and
+  TIFF by their orientation tag; EXIF orientation is counted, set to normal after, and the EXIF
+  thumbnail's link cut. Motion photos and MPF files are refused. The viewer turns on screen at
+  once and writes after 0.7 s of rest (or when it moves on); thumbnails are made again.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").

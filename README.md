@@ -19,14 +19,25 @@ a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
 use the picture menu (☰ or F10) or its keys. Ratings, favourites, tags and albums live in the
-library only; the files stay as they are. Copy, move, rename and trash do change files, and only
+library only; the files stay as they are. Turn, copy, move, rename and trash do change files, and only
 when you ask. The sidebar gathers Favourites, Recently Added, Ratings, Albums, Tags and Dates;
 + makes a new album.
+
+**Turning** (r, Shift+r) turns the file itself, so every app shows it turned: in the viewer the
+picture turns at once and its file once you stop pressing; in the grid, the chosen pictures. A
+camera's orientation tag counts: a picture turns from the way it is shown. Nothing is lost:
+JPEG is turned losslessly (libjpeg-turbo moves its blocks; a picture whose size isn't a whole
+number of blocks loses a strip of a few pixels at one edge, and Snaps says so); PNG, lossless
+WebP and BMP have their pixels saved turned, keeping their other data; lossy WebP and TIFF get
+only their orientation tag changed, which some apps ignore. GIF and the rest turn on screen only.
+Pictures holding a second picture or a video (motion photos, depth maps) aren't turned.
 
 | Key | Does |
 |---|---|
 | Ctrl+1 … Ctrl+5 / Ctrl+0 | rate 1–5 stars / no rating |
 | Ctrl+d | favourite (again: not a favourite) |
+| r / Shift+r | turn the file right / left |
+| Ctrl+z | undo the last turn |
 | Ctrl+t | tags |
 | Ctrl+l | add to an album |
 | F2 | rename |
@@ -49,10 +60,9 @@ its first picture. Pictures can also be dropped onto the window.
 | 0 | fit to the window |
 | 1 | show at 100% |
 | arrows (zoomed in) | move the picture |
-| r / Shift+r | turn right / left (the view, not the file) |
 | f, F11 | full screen (Escape leaves) |
 | i | information about the picture |
-| Ctrl+o / Ctrl+Shift+o | open a picture / a folder |
+| Ctrl+o / Ctrl+Shift+o | open a picture / a folder (also in ☰) |
 | ? | all keys |
 | Escape, Alt+Left | back to the library |
 | Tab / Shift+Tab (library) | out of the grid or the sidebar, to the other parts (arrows move in them) |
@@ -135,7 +145,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   through the library in a home of its own (from the empty start to a restart) and prints `FAIL:`
   lines for what didn't work; `tests/organise-shots.sh target/release/snaps DIR OUT` rates, tags,
   makes an album, renames, copies, moves and trashes, checking the library file and the disk (it
-  also needs ydotool); `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
+  also needs ydotool); `tests/turn-shots.sh target/release/snaps DIR OUT` turns pictures in the
+  grid and the viewer and undoes, checking the files with ImageMagick; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
   line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.

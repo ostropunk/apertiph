@@ -22,8 +22,6 @@ impl Viewer {
                 let to = if v.zoomed() { None } else { Some(1.0) };
                 v.zoom_to(to, None)
             }),
-            ("rotate-right", |v| v.turn(1)),
-            ("rotate-left", |v| v.turn(3)),
             ("fullscreen", |v| v.window.set_fullscreened(!v.window.is_fullscreen())),
             ("info", |v| v.split.set_show_sidebar(!v.split.shows_sidebar())),
         ];

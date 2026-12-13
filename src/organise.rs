@@ -5,6 +5,7 @@ mod albums;
 mod files;
 mod send;
 mod tags;
+mod turning;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -43,11 +44,18 @@ pub enum Change {
     Files { moved: Vec<(PathBuf, PathBuf)>, removed: Vec<PathBuf> },
     /// Folders added to the library (to bring pictures into an album).
     Roots(Vec<PathBuf>),
+    /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
+    /// viewer asked, for the picture it showed as its `viewer`th (it has turned it on screen).
+    Turned { done: Vec<PathBuf>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
 }
 
 /// The picture menu's items (`pic.*`), for a page's menu.
 pub fn picture_menu(in_album: bool) -> gio::Menu {
     let menu = gio::Menu::new();
+    let turn = gio::Menu::new();
+    turn.append(Some("Turn Right"), Some("pic.turn-right"));
+    turn.append(Some("Turn Left"), Some("pic.turn-left"));
+    menu.append_section(None, &turn);
     let rate = gio::Menu::new();
     for (n, label) in ["No rating", "1 star", "2 stars", "3 stars", "4 stars", "5 stars"].iter().enumerate() {
         rate.append(Some(label), Some(&format!("pic.rate-{n}")));
@@ -73,6 +81,14 @@ pub fn picture_menu(in_album: bool) -> gio::Menu {
     menu
 }
 
+/// The menu's Open items, for both pages' menus.
+pub fn open_menu() -> gio::Menu {
+    let open = gio::Menu::new();
+    open.append(Some("Open Picture…"), Some("win.open"));
+    open.append(Some("Open Folder…"), Some("win.open-folder"));
+    open
+}
+
 type Targets = Box<dyn Fn() -> Vec<PathBuf>>;
 type Listener = Box<dyn Fn(&Change)>;
 type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
@@ -83,6 +99,8 @@ pub struct Organiser {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
+    /// The last turn, for Undo: the files and how far.
+    last_turn: RefCell<Option<(Vec<PathBuf>, u32)>>,
 }
 
 fn name_of(p: &Path) -> String {
@@ -104,6 +122,7 @@ impl Organiser {
             window: window.clone(),
             toasts: toasts.clone(),
             listeners: RefCell::default(),
+            last_turn: RefCell::default(),
         })
     }
 
@@ -203,6 +222,17 @@ impl Organiser {
         add("move-to", Box::new(|o, t| o.copy_or_move(t, true)));
         add("trash", Box::new(|o, t| o.confirm_trash(t)));
         add("send-to", Box::new(|o, t| o.send_to(t)));
+        add("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
+        add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
+        // Undo needs no picture chosen: it turns back what was turned last.
+        let undo = gio::SimpleAction::new("undo", None);
+        let weak = Rc::downgrade(self);
+        undo.connect_activate(move |_, _| {
+            if let Some(o) = weak.upgrade() {
+                o.undo_turn();
+            }
+        });
+        group.add_action(&undo);
         if crate::settings::share_command().is_none() {
             if let Some(a) = group.lookup_action("send-to").and_downcast::<gio::SimpleAction>() {
                 a.set_enabled(false);

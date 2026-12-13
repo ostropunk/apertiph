@@ -21,8 +21,6 @@ pub(super) struct Widgets {
 pub(super) fn widgets() -> Widgets {
     let title = adw::WindowTitle::new("Snaps", "");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
-    header.pack_start(&icon_button("document-open-symbolic", "Open picture", "win.open"));
-    header.pack_start(&icon_button("snaps-folder-open-symbolic", "Open folder", "win.open-folder"));
     let steps = gtk::Box::builder().css_classes(["linked"]).build();
     steps.append(&icon_button("go-previous-symbolic", "Previous picture", "viewer.previous"));
     steps.append(&icon_button("go-next-symbolic", "Next picture", "viewer.next"));
@@ -36,6 +34,7 @@ pub(super) fn widgets() -> Widgets {
     info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
     let menu = organise::picture_menu(false);
     menu.append_section(None, &slideshow_menu());
+    menu.append_section(None, &organise::open_menu());
     let other = gio::Menu::new();
     other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     menu.append_section(None, &other);

@@ -1,0 +1,196 @@
+//! Turning the picture on screen: it turns at once, and its file (see `turn`) once the keys
+//! rest a moment, so that three presses make one turn of the file. Moving on to another
+//! picture turns the file at once.
+
+use super::*;
+use crate::turn;
+
+/// How long the keys rest before the file is turned.
+const SETTLE: Duration = Duration::from_millis(700);
+
+#[derive(Default)]
+pub(super) struct Turns {
+    /// The picture on screen, and the showing it belongs to (`Viewer::shown`).
+    path: RefCell<Option<PathBuf>>,
+    session: Cell<u64>,
+    /// Quarter turns the file has had (or is having) since the picture on screen was read.
+    file: Cell<u32>,
+    /// Quarter turns on screen that the file hasn't had yet.
+    pending: Cell<u32>,
+    timer: RefCell<Option<glib::SourceId>>,
+    /// Said that this picture's format can't be turned (once a picture).
+    said_unsupported: Cell<bool>,
+}
+
+impl Viewer {
+    /// The `pic` group's turns are the viewer's: on screen at once, the file a moment later.
+    pub(super) fn override_turn_actions(self: &Rc<Self>, group: &gio::SimpleActionGroup) {
+        for (name, by) in [("turn-right", 1), ("turn-left", 3)] {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(v) = weak.upgrade() {
+                    v.turn(by);
+                }
+            });
+            group.add_action(&action);
+        }
+        // Undo: turns on screen that the file hasn't had yet just go; else the last turn.
+        let undo = gio::SimpleAction::new("undo", None);
+        let weak = Rc::downgrade(self);
+        undo.connect_activate(move |_, _| {
+            let Some(v) = weak.upgrade() else { return };
+            if v.turns.pending.get() != 0 {
+                v.stop_turn_timer();
+                v.turns.pending.set(0);
+                v.show_turns();
+                v.announce("Turned back");
+            } else {
+                v.organiser.undo_turn();
+            }
+        });
+        group.add_action(&undo);
+    }
+
+    fn turn(self: &Rc<Self>, by: u32) {
+        let Some(path) = self.current() else { return };
+        if self.canvas.image_size().is_none() {
+            return;
+        }
+        let t = &self.turns;
+        t.pending.set((t.pending.get() + by) % 4);
+        self.show_turns();
+        let degrees = (t.file.get() + t.pending.get()) % 4 * 90;
+        if !turn::can_turn(&path) {
+            let format =
+                image::ImageFormat::from_path(&path).map(decode::format_name).unwrap_or("this kind of");
+            if self.turns.said_unsupported.replace(true) {
+                self.announce(&format!("Turned {degrees} degrees, on screen only"));
+            } else {
+                self.organiser
+                    .tell(&format!("Turning isn't supported for {format} files: turned on screen only"));
+            }
+            return;
+        }
+        self.announce(&format!("Turned {degrees} degrees"));
+        self.stop_turn_timer();
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(SETTLE, move || {
+            if let Some(v) = weak.upgrade() {
+                v.turns.timer.borrow_mut().take();
+                v.flush_turns();
+            }
+        });
+        *t.timer.borrow_mut() = Some(id);
+    }
+
+    fn stop_turn_timer(&self) {
+        if let Some(id) = self.turns.timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn show_turns(&self) {
+        self.canvas.set_turns(self.turns.file.get() + self.turns.pending.get());
+        self.canvas.set_zoom(None);
+        self.update_zoom_label();
+    }
+
+    /// The file gets the turns on screen.
+    fn flush_turns(self: &Rc<Self>) {
+        self.stop_turn_timer();
+        let t = &self.turns;
+        let n = t.pending.get();
+        let Some(path) = t.path.borrow().clone() else { return };
+        if n == 0 || !turn::can_turn(&path) {
+            return;
+        }
+        t.pending.set(0);
+        t.file.set((t.file.get() + n) % 4);
+        self.organiser.turn(vec![path], n, Some(t.session.get()));
+    }
+
+    /// Another picture is about to be shown: the one before gets its turns, and isn't kept
+    /// read the old way round.
+    pub(super) fn settle_turns(self: &Rc<Self>) {
+        self.flush_turns();
+        let t = &self.turns;
+        if let Some(p) = t.path.borrow_mut().take() {
+            if t.file.get() != 0 {
+                self.cache.borrow_mut().remove(&p);
+            }
+        }
+        t.file.set(0);
+        t.pending.set(0);
+    }
+
+    pub(super) fn begin_turns(&self, path: &Path) {
+        *self.turns.path.borrow_mut() = Some(path.to_path_buf());
+        self.turns.session.set(self.shown.get());
+        self.turns.said_unsupported.set(false);
+    }
+
+    /// Files were turned (see `Change::Turned`).
+    pub(super) fn files_turned(
+        self: &Rc<Self>,
+        done: &[PathBuf],
+        failed: &[PathBuf],
+        by: u32,
+        viewer: Option<u64>,
+    ) {
+        let current = self.current();
+        let t = &self.turns;
+        let is_current = |p: &PathBuf| Some(p) == current.as_ref();
+        if viewer.is_some() && viewer == Some(t.session.get()) {
+            // The viewer's own, for the picture on screen: it is already turned there.
+            if failed.iter().any(is_current) {
+                t.file.set((t.file.get() + 4 - by) % 4);
+                self.show_turns();
+            }
+            if done.iter().any(is_current) {
+                self.turned_info();
+            }
+            return;
+        }
+        for p in done {
+            if !is_current(p) {
+                self.cache.borrow_mut().remove(p);
+            } else if viewer.is_none() {
+                // Turned elsewhere (Undo, the grid): turn it on screen too.
+                t.file.set((t.file.get() + by) % 4);
+                self.show_turns();
+                self.turned_info();
+            } else {
+                // The viewer's own, from an earlier showing of this picture: read it again.
+                self.cache.borrow_mut().remove(p);
+                t.file.set(0);
+                self.show_turns();
+                self.load(p.clone());
+            }
+        }
+    }
+
+    /// The info panel after the file on screen was turned: its size, and its dimensions.
+    fn turned_info(&self) {
+        let Some(path) = self.current() else { return };
+        let mut cache = self.cache.borrow_mut();
+        let Some(Entry::Ready(l)) = cache.get(&path) else { return };
+        let mut info = info::read(&path);
+        // The picture as read, turned as far as its file has been since.
+        let tex = &l.frames[0].0;
+        let (w, h) = (tex.width(), tex.height());
+        let (w, h) = if self.turns.file.get() % 2 == 1 { (h, w) } else { (w, h) };
+        info.insert_after("Size", "Dimensions", format!("{w} × {h}"));
+        let mut after = "Dimensions";
+        for name in ["Format", "Frames"] {
+            if let Some(v) = l.info.get(name) {
+                info.insert_after(after, name, v);
+                after = name;
+            }
+        }
+        let l = Rc::new(Loaded { frames: l.frames.clone(), info });
+        cache.insert(path, Entry::Ready(l));
+        drop(cache);
+        self.refresh_info();
+    }
+}

@@ -82,8 +82,10 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         self.organiser.connect_changed(move |change: &Change| {
             let Some(v) = weak.upgrade() else { return };
-            if let Change::Roots(roots) = change {
-                v.roots_added(roots);
+            match change {
+                Change::Roots(roots) => v.roots_added(roots),
+                Change::Turned { done, .. } => v.thumbs_changed(done),
+                _ => {}
             }
             v.refresh();
         });
