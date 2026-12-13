@@ -98,7 +98,8 @@ Other programs can do the same over D-Bus (`io.github.ostropunk.Snaps`, see
 too: the file it points to). `snaps add-to-album --choose FILE…` asks which album, in the window.
 
 **Send To…** (Ctrl+Shift+s, in the picture menu) hands the chosen pictures to a share hub, which
-asks where they go: with the ostrobar bar installed its Share (the phone, the clipboard …). Another
+asks where they go: with the ostrobar bar installed its Share (the phone, the clipboard, and
+Wallpaper for one picture: the wallpaper of the bar's current theme). Another
 hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/settings.toml`
 (`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
 

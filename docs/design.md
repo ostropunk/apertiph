@@ -147,7 +147,10 @@ To…), to a share hub named by a setting: by default the ostrobar bar's Share, 
   `snaps add-to-album --choose --move`), capture's "Send to…" under the last screenshot, the
   phone and Copy taking pictures, and `share sendFrom` (an app's own receiver left out) for
   Snaps' Send To….
-- A Share sender from Snaps' `Current`: "Set as wallpaper" through the bar's hyprpaper setup.
+- Set as wallpaper (done 2026-12-13, ostrobar d4cace6): Send To… → the bar's "Wallpaper"
+  receiver (`bar.wallpaper`): one picture becomes the wallpaper of the current theme
+  (`wallpaper.pictures` in the bar's config.json, shown through its hyprpaper setup); Snaps needs
+  nothing of its own for it.
 - Perhaps later a pill: slideshow controls, or the latest album.
 
 ## Milestones
@@ -158,11 +161,11 @@ Each one is usable on its own and ends with its tests passing.
    screen reader names for all of it. JPEG, PNG, WebP, GIF (animated), BMP, TIFF.
 2. **Library and grid** (done 2026-12-07): add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
 3. **Organising** (done 2026-12-07): tags, ratings, favourites, gathered albums, views;
-   copy/move/rename/trash. Set as wallpaper waits for milestone 4/5.
+   copy/move/rename/trash. Set as wallpaper came with the bar (milestone 5).
 4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
    stylesheet; pictures from outside the library are copied, moved or their folder added.
 5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Snaps' Send To…
-   and `add-to-album --choose`. Set as wallpaper later.
+   and `add-to-album --choose`. Set as wallpaper: the bar's Wallpaper receiver (2026-12-13).
 6. **More formats:** HEIC/AVIF (done 2026-12-13, libheif), then RAW previews (done 2026-12-13,
    LibRaw: the camera's embedded preview; date and camera through LibRaw for RAF/CR3), export/import
    (one TOML file; pictures found by path, else fingerprint; import adds, never takes away) and XMP
