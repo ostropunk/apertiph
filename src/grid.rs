@@ -75,6 +75,8 @@ pub struct LibraryView {
     /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
     menu_button: gtk::MenuButton,
     rotate: gtk::Revealer,
+    /// Rename… and Export… (only with more than one chosen).
+    many: gtk::Revealer,
     /// What the ☰ menu was made for: (chosen, in an album, pictures shown).
     menu_state: RefCell<(bool, bool, bool, Option<PathBuf>, bool)>,
 }
@@ -110,6 +112,7 @@ impl LibraryView {
             side_page,
             menu_button,
             rotate,
+            many,
         } = build::widgets();
         let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
         tabs.set_visible_child_name(tab.key());
@@ -156,6 +159,7 @@ impl LibraryView {
             last_view: RefCell::default(),
             menu_button,
             rotate,
+            many,
             menu_state: RefCell::new((false, false, false, None, false)),
         });
         view.setup_grid_factory(&grid_factory);

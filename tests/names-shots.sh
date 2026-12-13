@@ -17,6 +17,9 @@ cp "$P"/05-* "$P"/06-* "$P"/07-* "$H/Pictures/2023/"
 # On the card: two new ones, and one the library has already.
 cp "$P"/03-* "$P"/04-* "$P"/05-* "$H/card/DCIM/100TEST/"
 touch -d "2021-03-04 12:00" "$H"/card/DCIM/100TEST/*
+# Dates in a known order: 01 newest, 02 oldest (End).
+n=1; for f in "$H"/Pictures/2024/01-* "$H"/Pictures/2023/* "$H"/Pictures/2024/02-*; do
+    touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
 printf 'export-size = 1280\n' >"$H/config/snaps/settings.toml"
 DB="$H/data/snaps/library.db"
 pkill -x snaps; sleep 0.5
@@ -36,7 +39,7 @@ ret() { ydotool key 28:1 28:0; sleep 1; }
 # (One Return: a second would reach Snaps' dialog and run it.)
 folder() {
     python3 "$T/a11y.py" --press "Choose…" || fail "no Choose…"; sleep 1.5
-    k -M ctrl l -m ctrl; k "$1/"; sleep 0.4; ret
+    k -M ctrl l -m ctrl; sleep 0.8; k "$1/"; sleep 0.6; ret
     for i in 1 2 3 4 5 6; do python3 "$T/a11y.py" | grep -q "label: '~/.*${1##*/}'" && break; sleep 0.5; done
 }
 named() { ls "$@" 2>/dev/null | tr '\n' ' '; }
@@ -87,6 +90,35 @@ sleep 3
 shot 63-imported 0.5
 k -M ctrl z -m ctrl; sleep 2
 [ -z "$(named "$H/Pictures/2021")" ] || fail "import: Undo left '$(named "$H/Pictures/2021")'"
+
+sleep 4
+
+# The header's Rename… and Export…: only with more than one chosen. (Tab to the grid first:
+# the import dialog leaves the focus on the header.)
+for i in 1 2 3 4 5 6 7 8; do
+    python3 "$T/a11y.py" --focus | tail -1 | grep -q "\.\(jpg\|png\|webp\)" && break
+    k -k Tab
+done
+k -k Home; sleep 0.5
+python3 "$T/a11y.py" | grep -q "button: 'Export…'" && fail "buttons: shown with one chosen"
+k -M shift -k Right -m shift; sleep 0.6
+python3 "$T/a11y.py" | grep -q "button: 'Export…'" || fail "buttons: not shown with two chosen"
+shot 64-buttons 0.2
+python3 "$T/a11y.py" --press "Rename…" || fail "buttons: no Rename…"
+sleep 1; python3 "$T/a11y.py" | grep -q "Rename 2 Pictures" || fail "buttons: Rename… isn't for the two"
+k -k Escape; sleep 0.5
+
+# A folder's pictures renamed from the sidebar's menu: a right click on the folder.
+k -M alt 3 -m alt; sleep 1
+xy=$(python3 "$T/a11y.py" --where "2023" 2>/dev/null | tail -1)
+[ -n "$xy" ] || fail "folder: no 2023 in the sidebar"
+hyprctl -q dispatch "hl.dsp.cursor.move({x = ${xy% *}, y = ${xy#* }})"
+ydotool mousemove -x 1 -y 0 >/dev/null; sleep 0.3; ydotool click 0xC1 >/dev/null; sleep 0.8
+shot 65-folder-menu 0.2
+python3 "$T/a11y.py" --press "Rename Pictures…" || fail "folder: no Rename Pictures…"
+sleep 1; python3 "$T/a11y.py" | grep -q "Rename 3 Pictures" || fail "folder: the dialog isn't for 2023's 3"
+k -M ctrl a -m ctrl; k "y{n}"; k -k Return; sleep 1
+[ "$(named "$H/Pictures/2023")" = "y1.jpg y2.webp y3.png " ] || fail "folder: '$(named "$H/Pictures/2023")'"
 
 pkill -x snaps
 rm -rf "$H"

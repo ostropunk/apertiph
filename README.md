@@ -128,6 +128,9 @@ GPS position), `{country}` (its code, `SE`), `{camera}`, `{n}` (a counter; `{n:3
 and `{name}` (the old name). Date and place can be typed in for all. A token with nothing to fill
 it is left out with its separator, the ending stays the picture's own, names that would clash get
 " (2)", and the preview shows the new names before anything happens. Undo (Ctrl+z) takes it back.
+With more than one picture chosen, **Rename…** and **Export…** also show in the grid's header bar;
+a folder's menu in the sidebar (right click, or the Menu key) has **Rename Pictures…** and
+**Export Pictures…** for all its pictures.
 
 - **Import Pictures…** (☰) brings pictures from a folder, a camera card or a phone (one with a
   `DCIM` folder that is mounted is chosen for you) into a library folder, named by a pattern
@@ -206,7 +209,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   target/release/snaps DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
   room for a toast), the picture menu on a right click and the Menu key, and the grid's rotate
   buttons (it moves the pointer with Hyprland and ydotool);
-  `tests/names-shots.sh target/release/snaps DIR OUT` renames many by a pattern, exports (smaller)
+  `tests/names-shots.sh target/release/snaps DIR OUT` renames many by a pattern (also from the header buttons and a folder's right-click menu), exports (smaller)
   and imports from a card, each with Undo;
   `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
   file of the user's own and the `language` setting (the other tests run Snaps in English);

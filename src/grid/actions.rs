@@ -3,6 +3,9 @@
 use super::*;
 use crate::library::transfer;
 
+/// What a folder menu item does with the folder and its pictures.
+type FolderFn = fn(&Rc<LibraryView>, &Path, Vec<PathBuf>);
+
 impl LibraryView {
     pub(super) fn add_actions(self: &Rc<Self>, pictures_dir: Option<PathBuf>) {
         let group = gio::SimpleActionGroup::new();
@@ -60,22 +63,29 @@ impl LibraryView {
         }));
         // An album from a folder's pictures (the folder's path the target: the ☰ menu's is the
         // folder shown, the sidebar's the folder right-clicked).
-        let from_folder = gio::SimpleAction::new("folder-to-album", Some(glib::VariantTy::STRING));
-        let weak = Rc::downgrade(self);
-        from_folder.connect_activate(move |_, p| {
-            let Some(v) = weak.upgrade() else { return };
-            let Some(folder) = p.and_then(|p| p.get::<String>()).map(PathBuf::from) else { return };
-            let paths: Vec<PathBuf> = library::pictures_in(&v.conn, &View::Folder(folder.clone()), v.sort.get())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|p| p.path)
-                .collect();
-            if paths.is_empty() {
-                return v.organiser.tell(&t!("empty.folder", name = folder.display()));
-            }
-            v.organiser.album_from_folder(&folder, paths);
-        });
-        group.add_action(&from_folder);
+        // A folder's pictures (the sidebar's menu): into an album, renamed, exported.
+        for (name, f) in [
+            ("folder-to-album", (|v, folder, paths| v.organiser.album_from_folder(folder, paths)) as FolderFn),
+            ("folder-rename", |v, _, paths| v.organiser.rename_dialog(paths)),
+            ("folder-export", |v, _, paths| v.organiser.export_dialog(paths)),
+        ] {
+            let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let weak = Rc::downgrade(self);
+            a.connect_activate(move |_, p| {
+                let Some(v) = weak.upgrade() else { return };
+                let Some(folder) = p.and_then(|p| p.get::<String>()).map(PathBuf::from) else { return };
+                let paths: Vec<PathBuf> = library::pictures_in(&v.conn, &View::Folder(folder.clone()), v.sort.get())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.path)
+                    .collect();
+                if paths.is_empty() {
+                    return v.organiser.tell(&t!("empty.folder", name = folder.display()));
+                }
+                f(&v, &folder, paths);
+            });
+            group.add_action(&a);
+        }
         group.add_action(&simple("select-all", |v| {
             v.grid_sel.select_all();
         }));
@@ -345,6 +355,7 @@ impl LibraryView {
             *self.menu_state.borrow_mut() = state;
         }
         self.rotate.set_reveal_child(chosen);
+        self.many.set_reveal_child(self.grid_sel.selection().size() > 1);
     }
 
     pub(super) fn update_remove_button(&self) {

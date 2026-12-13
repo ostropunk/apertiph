@@ -25,6 +25,7 @@ pub(super) struct Widgets {
     pub side_page: adw::NavigationPage,
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
+    pub many: gtk::Revealer,
 }
 
 pub(super) fn widgets() -> Widgets {
@@ -154,6 +155,17 @@ pub(super) fn widgets() -> Widgets {
         .child(&turns)
         .build();
     content_header.pack_start(&rotate);
+    // Renaming and exporting several chosen pictures: fades in with more than one.
+    let many_box = gtk::Box::builder().css_classes(["linked"]).build();
+    for (label, action) in [(t!("menu.rename"), "pic.rename"), (t!("menu.export_pictures"), "pic.export")] {
+        many_box.append(&gtk::Button::builder().label(&label).action_name(action).focus_on_click(false).build());
+    }
+    let many = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .transition_duration(200)
+        .child(&many_box)
+        .build();
+    content_header.pack_start(&many);
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));
@@ -189,18 +201,23 @@ pub(super) fn widgets() -> Widgets {
         side_page,
         menu_button,
         rotate,
+        many,
     }
 }
 
-/// What can be done with a folder: an album from its pictures.
+/// What can be done with a folder's pictures: an album from them, renaming, exporting.
 pub(super) fn folder_menu(folder: &Path) -> gio::Menu {
     let menu = gio::Menu::new();
-    let item = gio::MenuItem::new(Some(&t!("menu.folder_to_album")), None);
-    item.set_action_and_target_value(
-        Some("library.folder-to-album"),
-        Some(&folder.to_string_lossy().to_variant()),
-    );
-    menu.append_item(&item);
+    let target = folder.to_string_lossy().to_variant();
+    for (label, action) in [
+        (t!("menu.folder_to_album"), "library.folder-to-album"),
+        (t!("menu.folder_rename"), "library.folder-rename"),
+        (t!("menu.folder_export"), "library.folder-export"),
+    ] {
+        let item = gio::MenuItem::new(Some(&label), None);
+        item.set_action_and_target_value(Some(action), Some(&target));
+        menu.append_item(&item);
+    }
     menu
 }
 

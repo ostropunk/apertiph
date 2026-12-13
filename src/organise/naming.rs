@@ -131,11 +131,11 @@ fn short(path: &Path) -> String {
 }
 
 impl Organiser {
-    pub(super) fn rename_dialog(self: &Rc<Self>, paths: Vec<PathBuf>) {
+    pub fn rename_dialog(self: &Rc<Self>, paths: Vec<PathBuf>) {
         self.naming_dialog(Job::Rename(paths));
     }
 
-    pub(super) fn export_dialog(self: &Rc<Self>, paths: Vec<PathBuf>) {
+    pub fn export_dialog(self: &Rc<Self>, paths: Vec<PathBuf>) {
         self.naming_dialog(Job::Export(paths));
     }
 
