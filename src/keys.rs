@@ -125,7 +125,9 @@ pub fn page_keys(prefix: &str) -> gtk::ShortcutController {
 
 /// The shortcuts window: the table, section by section.
 pub fn shortcuts_dialog() -> adw::ShortcutsDialog {
+    keycap_font();
     let dialog = adw::ShortcutsDialog::new();
+    dialog.add_css_class("snaps-keys");
     let mut sections: Vec<&str> = vec![];
     for k in KEYS {
         if !k.section.is_empty() && !sections.contains(&k.section) {
@@ -140,6 +142,19 @@ pub fn shortcuts_dialog() -> adw::ShortcutsDialog {
         dialog.add(section);
     }
     dialog
+}
+
+/// Keycaps in a font whose ← → and ␣ are full size: a monospace UI font may draw them tiny
+/// (Hurmit's are a dot). Adwaita Sans comes with libadwaita; the user's stylesheet still wins.
+fn keycap_font() {
+    thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    let Some(display) = gtk::gdk::Display::default() else { return };
+    if DONE.replace(true) {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(".snaps-keys .keycap { font-family: \"Adwaita Sans\", sans-serif; }");
+    gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
 #[cfg(test)]
