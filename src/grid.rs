@@ -9,7 +9,7 @@ mod places;
 mod thumb_loader;
 
 pub use places::date_text;
-use places::{Place, Tab, picture_of, pictures_text, place_of, places};
+use places::{FolderTile, Place, Shown, Tab, folder_of, picture_of, pictures_text, place_of, places};
 use thumb_loader::{KEEP_THUMBS, ThumbLoader, ThumbResult};
 
 use std::cell::{Cell, RefCell};
@@ -28,6 +28,10 @@ use crate::library::{self, FolderNode, Picture, View};
 use crate::organise::{self, Change, Organiser};
 use crate::scanner::{Command, Event, Scanner};
 use crate::thumbs;
+
+/// What the ☰ menu was made for: chosen, in an album, pictures shown, the folder shown (with
+/// pictures of its own, with sub-folders), misnamed pictures chosen.
+type MenuState = (bool, bool, bool, Option<(PathBuf, bool, bool)>, bool);
 
 /// What opens a picture: the list to step through and where in it to start.
 type OpenFn = Box<dyn Fn(Vec<PathBuf>, usize)>;
@@ -72,13 +76,15 @@ pub struct LibraryView {
     tabs: adw::ViewStack,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
+    /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
+    tile_cells: RefCell<Vec<(glib::WeakRef<gtk::Box>, FolderTile)>>,
     /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
     menu_button: gtk::MenuButton,
     rotate: gtk::Revealer,
     /// Rename… and Export… (only with more than one chosen).
     many: gtk::Revealer,
     /// What the ☰ menu was made for: (chosen, in an album, pictures shown).
-    menu_state: RefCell<(bool, bool, bool, Option<PathBuf>, bool)>,
+    menu_state: RefCell<MenuState>,
 }
 
 impl LibraryView {
@@ -160,14 +166,21 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
+            tile_cells: RefCell::new(vec![]),
             menu_state: RefCell::new((false, false, false, None, false)),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
         view.connect(events, thumbs_rx);
         let weak = Rc::downgrade(&view);
-        view.grid_sel.connect_selection_changed(move |_, _, _| {
+        view.grid_sel.connect_selection_changed(move |sel, _, _| {
             if let Some(v) = weak.upgrade() {
+                // Sub-folders' tiles are never chosen (Ctrl+A and the rubber band take them in).
+                let tiles = v.tile_count();
+                if (0..tiles).any(|i| sel.is_selected(i)) {
+                    sel.unselect_range(0, tiles);
+                    return;
+                }
                 v.update_controls();
             }
         });
@@ -195,7 +208,10 @@ impl LibraryView {
             .map(|p| p.path)
             .collect();
         let sel = self.grid_sel.selection();
-        let start = if sel.is_empty() { 0 } else { sel.minimum() as usize };
+        // The grid starts with the sub-folders' tiles: the list doesn't.
+        let tiles = self.tile_count();
+        let first = (0..sel.size()).map(|i| sel.nth(i as u32)).filter(|&p| p >= tiles).min();
+        let start = first.map_or(0, |p| (p - tiles) as usize);
         let start = start.min(files.len().saturating_sub(1));
         (files, start)
     }
@@ -389,42 +405,53 @@ impl LibraryView {
 
     pub(super) fn show_pictures(&self) {
         let (view, name) = self.current.borrow().clone();
-        let list = library::pictures_in(&self.conn, &view, self.sort.get()).unwrap_or_default();
+        let sort = self.sort.get();
+        let list = library::pictures_in(&self.conn, &view, sort).unwrap_or_default();
+        let tiles = match &view {
+            View::Folder(f) => self.folder_tiles(f, sort),
+            _ => vec![],
+        };
         let n = list.len();
         self.title.set_title(&name);
-        self.title.set_subtitle(&pictures_text(n));
+        let subtitle = if tiles.is_empty() {
+            pictures_text(n)
+        } else {
+            t!(
+                "count.folders_pictures",
+                folders = tn!("count.folders", tiles.len()),
+                pictures = pictures_text(n)
+            )
+        };
+        self.title.set_subtitle(&subtitle);
         self.content_page.set_title(&name);
-        let items: Vec<glib::BoxedAnyObject> = list.into_iter().map(glib::BoxedAnyObject::new).collect();
-        // Same pictures in the same order with the same marks: leave the grid (and where it is
-        // scrolled to, and what is selected) alone.
-        let same = items.len() == self.pictures.n_items() as usize
-            && items.iter().enumerate().all(|(i, it)| {
-                self.pictures.item(i as u32).and_then(|o| picture_of(&o)).as_ref()
-                    == Some(&*it.borrow::<Picture>())
-            });
+        // Sub-folders first, then the pictures.
+        let items: Vec<Shown> =
+            tiles.into_iter().map(Shown::Folder).chain(list.into_iter().map(Shown::Picture)).collect();
+        let old: Vec<Option<Shown>> =
+            (0..self.pictures.n_items()).map(|i| self.pictures.item(i).and_then(|o| Shown::of(&o))).collect();
+        // Same folders and pictures in the same order with the same marks: leave the grid (and
+        // where it is scrolled to, and what is selected) alone.
+        let same = old.len() == items.len() && old.iter().zip(&items).all(|(o, it)| o.as_ref() == Some(it));
         if !same {
             // Marks changed in place: swap only the changed items, so the selection stays.
-            let same_paths = items.len() == self.pictures.n_items() as usize
-                && items.iter().enumerate().all(|(i, it)| {
-                    self.pictures.item(i as u32).and_then(|o| picture_of(&o)).map(|p| p.path)
-                        == Some(it.borrow::<Picture>().path.clone())
-                });
-            if same_paths {
+            let same_things = old.len() == items.len()
+                && old.iter().zip(&items).all(|(o, it)| o.as_ref().is_some_and(|o| o.same_thing(it)));
+            if same_things {
                 let selected: Vec<u32> = {
                     let sel = self.grid_sel.selection();
                     (0..sel.size()).map(|i| sel.nth(i as u32)).collect()
                 };
-                for (i, it) in items.iter().enumerate() {
-                    let old = self.pictures.item(i as u32).and_then(|o| picture_of(&o));
-                    if old.as_ref() != Some(&*it.borrow::<Picture>()) {
-                        self.pictures.splice(i as u32, 1, std::slice::from_ref(it));
+                for (i, (o, it)) in old.iter().zip(&items).enumerate() {
+                    if o.as_ref() != Some(it) {
+                        self.pictures.splice(i as u32, 1, &[it.clone().object()]);
                     }
                 }
                 for i in selected {
                     self.grid_sel.select_item(i, false);
                 }
             } else {
-                self.pictures.splice(0, self.pictures.n_items(), &items);
+                let objects: Vec<glib::BoxedAnyObject> = items.iter().cloned().map(Shown::object).collect();
+                self.pictures.splice(0, self.pictures.n_items(), &objects);
             }
         }
         if items.is_empty() {
@@ -444,6 +471,28 @@ impl LibraryView {
                 self.grid.grab_focus();
             }
         }
+    }
+
+    /// The tiles of a folder's sub-folders (those with pictures, in them or further down).
+    fn folder_tiles(&self, folder: &Path, sort: library::Sort) -> Vec<FolderTile> {
+        let Ok(Some(node)) = library::folder_node(&self.conn, folder) else { return vec![] };
+        node.children
+            .iter()
+            .map(|c| FolderTile {
+                path: c.path.clone(),
+                total: c.total(),
+                own: c.count > 0,
+                below: !c.children.is_empty(),
+                previews: library::preview(&self.conn, c, 4, sort).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// How many sub-folder tiles the grid starts with.
+    pub(super) fn tile_count(&self) -> u32 {
+        (0..self.pictures.n_items())
+            .take_while(|&i| self.pictures.item(i).and_then(|o| folder_of(&o)).is_some())
+            .count() as u32
     }
 
     /// After the window is shown: the focus to where the user starts, the welcome page's button

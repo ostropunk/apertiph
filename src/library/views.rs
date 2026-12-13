@@ -171,6 +171,60 @@ impl FolderNode {
     pub fn total(&self) -> usize {
         self.count + self.children.iter().map(FolderNode::total).sum::<usize>()
     }
+
+    /// The folder at `path`, here or further down.
+    pub fn find(&self, path: &Path) -> Option<&FolderNode> {
+        if self.path == path {
+            return Some(self);
+        }
+        let child = self.children.iter().find(|c| path.starts_with(&c.path))?;
+        child.find(path)
+    }
+
+    /// This folder and every one below it, the folder before its sub-folders (as the sidebar
+    /// lists them).
+    fn walk<'a>(&'a self, out: &mut Vec<&'a FolderNode>) {
+        out.push(self);
+        for c in &self.children {
+            c.walk(out);
+        }
+    }
+}
+
+/// The library folder at `path` and the folders below it, if the library holds it.
+pub fn folder_node(conn: &Connection, path: &Path) -> rusqlite::Result<Option<FolderNode>> {
+    let tree = folder_tree(conn)?;
+    Ok(tree.iter().find_map(|root| root.find(path)).cloned())
+}
+
+/// The pictures of a folder and all its sub-folders: each folder's sorted, the folder's own
+/// first, then each sub-folder's in turn.
+pub fn pictures_below(conn: &Connection, node: &FolderNode, sort: Sort) -> rusqlite::Result<Vec<Picture>> {
+    let mut folders = vec![];
+    node.walk(&mut folders);
+    let mut out = vec![];
+    for f in folders.into_iter().filter(|f| f.count > 0) {
+        out.extend(pictures_in(conn, &View::Folder(f.path.clone()), sort)?);
+    }
+    Ok(out)
+}
+
+/// Up to `n` pictures to show a folder by: its own first, else (or then) those found further
+/// down, folder by folder.
+pub fn preview(conn: &Connection, node: &FolderNode, n: usize, sort: Sort) -> rusqlite::Result<Vec<PathBuf>> {
+    let mut folders = vec![];
+    node.walk(&mut folders);
+    let mut out = vec![];
+    for f in folders.into_iter().filter(|f| f.count > 0) {
+        let need = n - out.len();
+        out.extend(
+            pictures_in(conn, &View::Folder(f.path.clone()), sort)?.into_iter().take(need).map(|p| p.path),
+        );
+        if out.len() == n {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Each root with the folders under it that hold pictures (directly or further down).

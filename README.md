@@ -28,7 +28,10 @@ use the picture menu (☰ or F10; or right-click a picture, long-press it, or pr
 Shift+F10) or its keys. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Rotate, copy, move, rename and trash do change files, and only
 when you ask. + makes a new album; **Make Album from Folder…** (a right click or the Menu key on a
-folder in the sidebar, or ☰ with the folder shown) makes one holding that folder's pictures.
+folder in the sidebar or the grid, or ☰ with the folder shown) makes one holding that folder's
+pictures; **Make Album from Folder and Subfolders…** takes the pictures further down too, folder by
+folder, so it works on a folder that holds only sub-folders. In the grid a folder's sub-folders come
+first, as folders with four of their pictures on them.
 
 **Rotating** (r, Shift+r) rotates the file itself, so every app shows it rotated: in the viewer the
 picture rotates at once and its file once you stop pressing; in the grid, the chosen pictures (also

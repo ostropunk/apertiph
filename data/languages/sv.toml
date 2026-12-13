@@ -9,6 +9,8 @@ name = "Namn"
 none_yet = "Inga än"
 
 [count]
+folders = { one = "{count} mapp", other = "{count} mappar" }
+folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} album" }
 pictures = { one = "{count} bild", other = "{count} bilder" }
 
@@ -23,6 +25,7 @@ favourite = "Favorit"
 folder_export = "Exportera bilderna…"
 folder_rename = "Byt namn på bilderna…"
 folder_to_album = "Skapa album av mappen…"
+folder_tree_to_album = "Skapa album av mappen och undermapparna…"
 import = "Importera bibliotek…"
 import_move = "Flytta vid import"
 import_pictures = "Importera bilder…"
@@ -226,6 +229,7 @@ rating = "Betyg"
 taken = "Datum tagen"
 
 [cell]
+folder_spoken = "Mappen {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favorit"
 spoken = "{name}, {date}"

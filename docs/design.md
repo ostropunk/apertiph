@@ -60,6 +60,11 @@ Sort By chooses date taken, file name (natural: 2 before 10), rating (newest fir
 date added, and Reverse Order turns the whole list round; the same for every folder, album and
 view, remembered. Choose a picture to view it; select several to act on them together.
 
+A folder's sub-folders come first, each a folder in the accent colour with up to four small
+pictures on it: its own, else (or then) those found further down. Opening one shows that folder,
+as the sidebar would; its menu (right click, Menu key) is the folder's. They can't be chosen, so
+Select All and the picture actions take only pictures.
+
 ### The sidebar and its tabs
 
 Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 over tabs above the

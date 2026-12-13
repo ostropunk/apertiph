@@ -28,7 +28,29 @@ pub(super) struct Widgets {
     pub many: gtk::Revealer,
 }
 
+/// The library page's own look: sub-folders' tiles drawn as folders in the accent colour. At
+/// the application's priority, so the user's stylesheet (`style.css`) still wins.
+const CSS: &str = "
+.snaps-folder-tab { background: color-mix(in srgb, var(--accent-bg-color) 75%, transparent);
+  border-radius: 6px 6px 0 0; }
+.snaps-folder-body { background: color-mix(in srgb, var(--accent-bg-color) 50%, var(--card-bg-color));
+  border-radius: 0 8px 8px 8px; padding: 8px; box-shadow: 0 1px 2px var(--shade-color); }
+.snaps-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
+";
+
+fn load_css() {
+    let Some(display) = gtk::gdk::Display::default() else { return };
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(CSS);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
 pub(super) fn widgets() -> Widgets {
+    load_css();
     // Sidebar: a tree of folders under "All Pictures".
     let places = gio::ListStore::new::<glib::BoxedAnyObject>();
     let tree = gtk::TreeListModel::new(places.clone(), false, false, |obj| {
@@ -205,15 +227,20 @@ pub(super) fn widgets() -> Widgets {
     }
 }
 
-/// What can be done with a folder's pictures: an album from them, renaming, exporting.
-pub(super) fn folder_menu(folder: &Path) -> gio::Menu {
+/// What can be done with a folder's pictures: an album from them (`own`: it holds some),
+/// renaming, exporting; and an album with its sub-folders' pictures too (`below`: they hold some).
+pub(super) fn folder_menu(folder: &Path, own: bool, below: bool) -> gio::Menu {
     let menu = gio::Menu::new();
     let target = folder.to_string_lossy().to_variant();
-    for (label, action) in [
-        (t!("menu.folder_to_album"), "library.folder-to-album"),
-        (t!("menu.folder_rename"), "library.folder-rename"),
-        (t!("menu.folder_export"), "library.folder-export"),
+    for (label, action, shown) in [
+        (t!("menu.folder_to_album"), "library.folder-to-album", own),
+        (t!("menu.folder_tree_to_album"), "library.folder-tree-to-album", below),
+        (t!("menu.folder_rename"), "library.folder-rename", own),
+        (t!("menu.folder_export"), "library.folder-export", own),
     ] {
+        if !shown {
+            continue;
+        }
         let item = gio::MenuItem::new(Some(&label), None);
         item.set_action_and_target_value(Some(action), Some(&target));
         menu.append_item(&item);
@@ -314,18 +341,19 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 }
 
 /// The grid's ☰ menu, holding only what can be done now: the picture menu with pictures chosen,
-/// the album's in an album, an album from a folder with pictures, sorting, the slideshow and
+/// the album's in an album, an album from a folder (`folder`: its path, whether it holds pictures
+/// of its own and whether its sub-folders do), sorting, the slideshow and
 /// Select All with pictures shown; and the rest.
 pub(super) fn content_menu(
     chosen: bool,
     in_album: bool,
     pictures: bool,
-    folder: Option<&Path>,
+    folder: Option<(&Path, bool, bool)>,
     misnamed: bool,
 ) -> gio::Menu {
     let menu = if chosen { organise::picture_menu(in_album, true, misnamed) } else { gio::Menu::new() };
-    if let Some(f) = folder.filter(|_| pictures) {
-        menu.append_section(None, &folder_menu(f));
+    if let Some((f, own, below)) = folder.filter(|(_, own, below)| *own || *below) {
+        menu.append_section(None, &folder_menu(f, own, below));
     }
     if in_album {
         let album_section = gio::Menu::new();

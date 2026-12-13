@@ -230,8 +230,55 @@ pub(super) fn place_of(obj: &glib::Object) -> Option<Place> {
     Some(item.borrow::<Place>().clone())
 }
 
+/// A sub-folder in the grid, before the pictures: shown by up to four of the pictures in it or
+/// further down.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct FolderTile {
+    pub path: PathBuf,
+    /// Pictures in it and below.
+    pub total: usize,
+    pub own: bool,
+    pub below: bool,
+    pub previews: Vec<PathBuf>,
+}
+
+/// The grid's picture in a model item; None for a folder tile.
 pub(super) fn picture_of(obj: &glib::Object) -> Option<Picture> {
-    obj.downcast_ref::<glib::BoxedAnyObject>().map(|b| b.borrow::<Picture>().clone())
+    obj.downcast_ref::<glib::BoxedAnyObject>()?.try_borrow::<Picture>().ok().map(|p| p.clone())
+}
+
+/// What a grid item shows, to compare the grid with what it should show.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Shown {
+    Folder(FolderTile),
+    Picture(Picture),
+}
+
+impl Shown {
+    pub fn of(obj: &glib::Object) -> Option<Shown> {
+        picture_of(obj).map(Shown::Picture).or_else(|| folder_of(obj).map(Shown::Folder))
+    }
+
+    /// The same folder or picture, whatever its marks or previews.
+    pub fn same_thing(&self, other: &Shown) -> bool {
+        match (self, other) {
+            (Shown::Folder(a), Shown::Folder(b)) => a.path == b.path,
+            (Shown::Picture(a), Shown::Picture(b)) => a.path == b.path,
+            _ => false,
+        }
+    }
+
+    pub fn object(self) -> glib::BoxedAnyObject {
+        match self {
+            Shown::Folder(f) => glib::BoxedAnyObject::new(f),
+            Shown::Picture(p) => glib::BoxedAnyObject::new(p),
+        }
+    }
+}
+
+/// The grid's folder tile in a model item; None for a picture.
+pub(super) fn folder_of(obj: &glib::Object) -> Option<FolderTile> {
+    obj.downcast_ref::<glib::BoxedAnyObject>()?.try_borrow::<FolderTile>().ok().map(|f| f.clone())
 }
 
 pub fn date_text(unix: i64) -> String {

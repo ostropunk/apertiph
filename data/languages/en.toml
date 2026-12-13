@@ -10,6 +10,8 @@ name = "Name"
 none_yet = "None yet"
 
 [count]
+folders = { one = "{count} folder", other = "{count} folders" }
+folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} albums" }
 pictures = { one = "{count} picture", other = "{count} pictures" }
 
@@ -24,6 +26,7 @@ favourite = "Favourite"
 folder_export = "Export Pictures…"
 folder_rename = "Rename Pictures…"
 folder_to_album = "Make Album from Folder…"
+folder_tree_to_album = "Make Album from Folder and Subfolders…"
 import = "Import Library…"
 import_move = "Move When Importing"
 import_pictures = "Import Pictures…"
@@ -227,6 +230,7 @@ rating = "Rating"
 taken = "Date Taken"
 
 [cell]
+folder_spoken = "Folder {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favourite"
 spoken = "{name}, {date}"

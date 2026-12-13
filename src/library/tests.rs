@@ -68,6 +68,37 @@ fn tree_of_folders() {
 }
 
 #[test]
+fn pictures_below_and_previews() {
+    let (_d, mut conn, root) = setup("lib-below");
+    // The root holds none of its own; 2024 one, 2023 none but x/y two, and x/z three.
+    picture(&root.join("2024/a.png"), 1);
+    picture(&root.join("2023/x/y/b.png"), 2);
+    picture(&root.join("2023/x/y/c.png"), 3);
+    for (i, n) in ["d", "e", "f"].iter().enumerate() {
+        picture(&root.join(format!("2023/x/z/{n}.png")), 4 + i as u8);
+    }
+    scan(&mut conn, false).unwrap();
+    let sort = Sort { by: SortBy::Name, reverse: false };
+    let file = |p: &Path| p.file_stem().unwrap().to_string_lossy().into_owned();
+    let node = folder_node(&conn, &root).unwrap().unwrap();
+    assert_eq!(node.count, 0);
+    let all: Vec<String> =
+        pictures_below(&conn, &node, sort).unwrap().iter().map(|p| file(&p.path)).collect();
+    // Folder by folder as the sidebar lists them: 2023 (x/y, x/z) before 2024.
+    assert_eq!(all, ["b", "c", "d", "e", "f", "a"]);
+    let x = folder_node(&conn, &root.join("2023/x")).unwrap().unwrap();
+    assert_eq!(x.total(), 5);
+    assert!(folder_node(&conn, &root.join("nowhere")).unwrap().is_none());
+
+    // Previews dig down until they find pictures, and fill up from the next folder.
+    let names =
+        |n: &FolderNode, k| preview(&conn, n, k, sort).unwrap().iter().map(|p| file(p)).collect::<Vec<_>>();
+    assert_eq!(names(&node.children[0], 4), ["b", "c", "d", "e"]);
+    assert_eq!(names(&node.children[1], 4), ["a"]);
+    assert_eq!(names(&x, 1), ["b"]);
+}
+
+#[test]
 fn removed_then_moved_keeps_the_record() {
     let (_d, mut conn, root) = setup("lib-move");
     picture(&root.join("a/one.png"), 1);

@@ -197,7 +197,9 @@ fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
 /// become an album.
 fn place_menu(row: &glib::Object) -> Option<gio::Menu> {
     match place_of(row)? {
-        Place::Folder { node, .. } if node.count > 0 => Some(build::folder_menu(&node.path)),
+        Place::Folder { node, .. } if node.total() > 0 => {
+            Some(build::folder_menu(&node.path, node.count > 0, !node.children.is_empty()))
+        }
         _ => None,
     }
 }

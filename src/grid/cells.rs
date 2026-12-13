@@ -25,7 +25,57 @@ impl LibraryView {
                 .margin_bottom(6)
                 .build();
             let marks = gtk::Box::builder().spacing(2).halign(gtk::Align::Center).height_request(12).build();
+            // A sub-folder's tile: a folder with four of its pictures on it, two by two, small,
+            // in place of the picture (the same room, so the rows line up).
+            let grid = gtk::Grid::builder()
+                .row_spacing(4)
+                .column_spacing(4)
+                .row_homogeneous(true)
+                .column_homogeneous(true)
+                .build();
+            for i in 0..4 {
+                let p = gtk::Picture::builder()
+                    .content_fit(gtk::ContentFit::Cover)
+                    .width_request(52)
+                    .height_request(52)
+                    .can_shrink(true)
+                    .css_classes(["snaps-folder-picture"])
+                    .build();
+                grid.attach(&p, i % 2, i / 2, 1, 1);
+            }
+            let tab = gtk::Box::builder()
+                .halign(gtk::Align::Start)
+                .width_request(52)
+                .height_request(10)
+                .css_classes(["snaps-folder-tab"])
+                .build();
+            let body = gtk::Box::builder().css_classes(["snaps-folder-body"]).build();
+            // A picture asks for its thumbnail's size: the clamps keep the four small.
+            let wide = adw::Clamp::builder().maximum_size(112).tightening_threshold(112).child(&grid).build();
+            let tall = adw::Clamp::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .maximum_size(112)
+                .tightening_threshold(112)
+                .child(&wide)
+                .build();
+            body.append(&tall);
+            let folder = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .halign(gtk::Align::Center)
+                .valign(gtk::Align::Center)
+                .vexpand(true)
+                .build();
+            folder.append(&tab);
+            folder.append(&body);
+            let tiles = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .width_request(180)
+                .height_request(180)
+                .visible(false)
+                .build();
+            tiles.append(&folder);
             b.append(&picture);
+            b.append(&tiles);
             b.append(&label);
             b.append(&marks);
             // The picture menu on a right click or a long press: for this picture, chosen first
@@ -53,18 +103,43 @@ impl LibraryView {
         factory.connect_bind(move |_, item| {
             let Some(v) = weak.upgrade() else { return };
             let item = item.downcast_ref::<gtk::ListItem>().unwrap();
-            let Some(pic) = item.item().and_then(|o| picture_of(&o)) else { return };
+            let Some(obj) = item.item() else { return };
             let b = item.child().and_downcast::<gtk::Box>().unwrap();
-            let picture = b.first_child().and_downcast::<gtk::Picture>().unwrap();
-            let label = picture.next_sibling().and_downcast::<gtk::Label>().unwrap();
-            let marks = b.last_child().and_downcast::<gtk::Box>().unwrap();
-            let name = pic.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            label.set_label(&name);
-            picture.set_alternative_text(Some(&name));
+            let (picture, tiles, label, marks) = parts(&b);
             while let Some(c) = marks.first_child() {
                 marks.remove(&c);
             }
             let icon = |name: &str| gtk::Image::builder().icon_name(name).pixel_size(12).build();
+            let name_of =
+                |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
+            item.set_selectable(folder_of(&obj).is_none());
+            if let Some(folder) = folder_of(&obj) {
+                v.tile_cells.borrow_mut().push((b.downgrade(), folder.clone()));
+                picture.set_visible(false);
+                tiles.set_visible(true);
+                let name = name_of(&folder.path);
+                label.set_label(&name);
+                marks.append(&icon("snaps-folder-symbolic"));
+                item.set_accessible_label(&t!(
+                    "cell.folder_spoken",
+                    name = name,
+                    pictures = pictures_text(folder.total)
+                ));
+                for (i, slot) in preview_slots(&tiles).into_iter().enumerate() {
+                    match folder.previews.get(i) {
+                        Some(path) => v.show_thumb(&slot, path, item.position()),
+                        None => slot.set_paintable(None::<&gdk::Paintable>),
+                    }
+                }
+                return;
+            }
+            let Some(pic) = picture_of(&obj) else { return };
+            picture.set_visible(true);
+            tiles.set_visible(false);
+            let name = name_of(&pic.path);
+            label.set_label(&name);
+            picture.set_alternative_text(Some(&name));
             if pic.favourite {
                 marks.append(&icon("snaps-heart-symbolic"));
             }
@@ -79,38 +154,43 @@ impl LibraryView {
                 spoken = t!("cell.and", text = spoken, more = tn!("menu.stars", pic.rating));
             }
             item.set_accessible_label(&spoken);
-            v.bound.borrow_mut().entry(pic.path.clone()).or_default().push(picture.downgrade());
-            let cached = v.textures.borrow().0.get(&pic.path).cloned();
-            match cached {
-                Some(t) => picture.set_paintable(Some(&t)),
-                None => {
-                    picture.set_paintable(None::<&gdk::Paintable>);
-                    v.loader.request(&pic.path, item.position());
-                }
-            }
+            v.show_thumb(&picture, &pic.path, item.position());
         });
         let weak = Rc::downgrade(self);
         factory.connect_unbind(move |_, item| {
             let Some(v) = weak.upgrade() else { return };
             let item = item.downcast_ref::<gtk::ListItem>().unwrap();
-            let Some(pic) = item.item().and_then(|o| picture_of(&o)) else { return };
-            let picture = item
-                .child()
-                .and_downcast::<gtk::Box>()
-                .and_then(|b| b.first_child())
-                .and_downcast::<gtk::Picture>();
+            let (Some(obj), Some(b)) = (item.item(), item.child().and_downcast::<gtk::Box>()) else { return };
+            v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
+            let (picture, tiles, ..) = parts(&b);
+            let shown: Vec<(PathBuf, gtk::Picture)> = match (folder_of(&obj), picture_of(&obj)) {
+                (Some(f), _) => f.previews.into_iter().zip(preview_slots(&tiles)).collect(),
+                (_, Some(p)) => vec![(p.path, picture)],
+                _ => vec![],
+            };
             let mut bound = v.bound.borrow_mut();
-            if let Some(list) = bound.get_mut(&pic.path) {
-                list.retain(|w| w.upgrade().is_some_and(|p| Some(&p) != picture.as_ref()));
-                if list.is_empty() {
-                    bound.remove(&pic.path);
-                    v.loader.cancel(&pic.path);
+            for (path, widget) in shown {
+                if let Some(list) = bound.get_mut(&path) {
+                    list.retain(|w| w.upgrade().is_some_and(|p| p != widget));
+                    if list.is_empty() {
+                        bound.remove(&path);
+                        v.loader.cancel(&path);
+                    }
                 }
             }
         });
         let weak = Rc::downgrade(self);
         self.grid.connect_activate(move |_, pos| {
             let Some(v) = weak.upgrade() else { return };
+            // A sub-folder's tile: into the folder, as from the sidebar.
+            if let Some(folder) = v.pictures.item(pos).and_then(|o| folder_of(&o)) {
+                let name =
+                    folder.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                v.grid_sel.unselect_all();
+                v.show_view(View::Folder(folder.path), name);
+                return;
+            }
+            let pos = pos - v.tile_count();
             let files: Vec<PathBuf> = (0..v.pictures.n_items())
                 .filter_map(|i| v.pictures.item(i))
                 .filter_map(|o| picture_of(&o))
@@ -128,6 +208,11 @@ impl LibraryView {
         if pos == gtk::INVALID_LIST_POSITION {
             return;
         }
+        if let Some(f) = self.pictures.item(pos).and_then(|o| folder_of(&o)) {
+            self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+            crate::organise::popup_menu(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
+            return;
+        }
         if !self.grid_sel.is_selected(pos) {
             self.grid_sel.select_item(pos, true);
         }
@@ -141,14 +226,46 @@ impl LibraryView {
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
     pub(super) fn menu_from_keys(&self) -> bool {
         let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) else { return false };
-        if !focus.is_ancestor(&self.grid) || self.grid_sel.selection().is_empty() {
+        if !focus.is_ancestor(&self.grid) {
             return false;
         }
         let (w, h) = (focus.width() as f64, focus.height() as f64);
+        // The focus on a sub-folder's tile: its folder menu.
+        let tile = self.tile_cells.borrow().iter().find_map(|(c, f)| {
+            c.upgrade()
+                .filter(|c| c.is_ancestor(&focus) || *c == focus || focus.is_ancestor(c))
+                .map(|_| f.clone())
+        });
+        if let Some(f) = tile {
+            crate::organise::popup_menu(
+                &focus,
+                &build::folder_menu(&f.path, f.own, f.below),
+                w / 2.0,
+                h / 2.0,
+            );
+            return true;
+        }
+        if self.grid_sel.selection().is_empty() {
+            return false;
+        }
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
         let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);
         crate::organise::popup_menu(&focus, &menu, w / 2.0, h / 2.0);
         true
+    }
+
+    /// A thumbnail into `widget`: at once when made already, else asked for (`pos`: the grid
+    /// item, so those in view come first).
+    fn show_thumb(&self, widget: &gtk::Picture, path: &Path, pos: u32) {
+        self.bound.borrow_mut().entry(path.to_path_buf()).or_default().push(widget.downgrade());
+        let cached = self.textures.borrow().0.get(path).cloned();
+        match cached {
+            Some(t) => widget.set_paintable(Some(&t)),
+            None => {
+                widget.set_paintable(None::<&gdk::Paintable>);
+                self.loader.request(path, pos);
+            }
+        }
     }
 
     /// What the grid shows for a picture it can't make a thumbnail of.
@@ -165,4 +282,21 @@ impl LibraryView {
             )
             .upcast()
     }
+}
+
+/// A cell's widgets: the picture, the sub-folder's preview grid, the name, the marks.
+fn parts(b: &gtk::Box) -> (gtk::Picture, gtk::Box, gtk::Label, gtk::Box) {
+    let picture = b.first_child().and_downcast::<gtk::Picture>().unwrap();
+    let tiles = picture.next_sibling().and_downcast::<gtk::Box>().unwrap();
+    let label = tiles.next_sibling().and_downcast::<gtk::Label>().unwrap();
+    let marks = b.last_child().and_downcast::<gtk::Box>().unwrap();
+    (picture, tiles, label, marks)
+}
+
+/// The four pictures of a sub-folder's tile (folder › body › clamps › grid), in reading order.
+fn preview_slots(tiles: &gtk::Box) -> Vec<gtk::Picture> {
+    let clamp = tiles.first_child().and_then(|f| f.last_child()).and_then(|b| b.first_child());
+    let grid = clamp.and_then(|c| c.first_child()).and_then(|c| c.first_child());
+    let Some(grid) = grid.and_downcast::<gtk::Grid>() else { return vec![] };
+    (0..4).filter_map(|i| grid.child_at(i % 2, i / 2).and_downcast::<gtk::Picture>()).collect()
 }

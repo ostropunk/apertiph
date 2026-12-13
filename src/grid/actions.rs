@@ -61,24 +61,30 @@ impl LibraryView {
                 }
             });
         }));
-        // An album from a folder's pictures (the folder's path the target: the ☰ menu's is the
-        // folder shown, the sidebar's the folder right-clicked).
-        // A folder's pictures (the sidebar's menu): into an album, renamed, exported.
-        for (name, f) in [
-            ("folder-to-album", (|v, folder, paths| v.organiser.album_from_folder(folder, paths)) as FolderFn),
-            ("folder-rename", |v, _, paths| v.organiser.rename_dialog(paths)),
-            ("folder-export", |v, _, paths| v.organiser.export_dialog(paths)),
+        // A folder's pictures (the folder's path the target: the ☰ menu's is the folder shown,
+        // the sidebar's and the grid's the folder right-clicked): into an album, renamed,
+        // exported; or with its sub-folders' pictures (below), into an album.
+        let to_album: FolderFn = |v, folder, paths| v.organiser.album_from_folder(folder, paths);
+        for (name, below, f) in [
+            ("folder-to-album", false, to_album),
+            ("folder-tree-to-album", true, to_album),
+            ("folder-rename", false, |v, _, paths| v.organiser.rename_dialog(paths)),
+            ("folder-export", false, |v, _, paths| v.organiser.export_dialog(paths)),
         ] {
             let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
             let weak = Rc::downgrade(self);
             a.connect_activate(move |_, p| {
                 let Some(v) = weak.upgrade() else { return };
                 let Some(folder) = p.and_then(|p| p.get::<String>()).map(PathBuf::from) else { return };
-                let paths: Vec<PathBuf> = library::pictures_in(&v.conn, &View::Folder(folder.clone()), v.sort.get())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| p.path)
-                    .collect();
+                let list = if below {
+                    match library::folder_node(&v.conn, &folder) {
+                        Ok(Some(node)) => library::pictures_below(&v.conn, &node, v.sort.get()),
+                        other => other.map(|_| vec![]),
+                    }
+                } else {
+                    library::pictures_in(&v.conn, &View::Folder(folder.clone()), v.sort.get())
+                };
+                let paths: Vec<PathBuf> = list.unwrap_or_default().into_iter().map(|p| p.path).collect();
                 if paths.is_empty() {
                     return v.organiser.tell(&t!("empty.folder", name = folder.display()));
                 }
@@ -86,8 +92,10 @@ impl LibraryView {
             });
             group.add_action(&a);
         }
+        // The pictures, not the sub-folders' tiles before them.
         group.add_action(&simple("select-all", |v| {
-            v.grid_sel.select_all();
+            let tiles = v.tile_count();
+            v.grid_sel.select_range(tiles, v.pictures.n_items() - tiles, true);
         }));
         let [rename, delete] = self.album_actions.clone();
         let weak = Rc::downgrade(self);
@@ -229,6 +237,12 @@ impl LibraryView {
         }
     }
 
+    /// How many pictures are chosen.
+    pub(super) fn chosen_pictures(&self) -> u64 {
+        // Tiles are never chosen (see the selection's handler).
+        self.grid_sel.selection().size()
+    }
+
     pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
         let sel = self.grid_sel.selection();
         (0..sel.size())
@@ -341,21 +355,22 @@ impl LibraryView {
     /// Only what can be done shows: the rotate buttons with pictures chosen, and a ☰ menu made
     /// for what is chosen and shown.
     pub(super) fn update_controls(&self) {
-        let chosen = !self.grid_sel.selection().is_empty();
-        let pictures = self.pictures.n_items() > 0;
+        let chosen = self.chosen_pictures() > 0;
+        let tiles = self.tile_count();
+        let pictures = self.pictures.n_items() > tiles;
         let folder = match &self.current.borrow().0 {
-            View::Folder(f) => Some(f.clone()),
+            View::Folder(f) => Some((f.clone(), pictures, tiles > 0)),
             _ => None,
         };
         let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
         let state = (chosen, self.in_album(), pictures, folder, misnamed);
         if *self.menu_state.borrow() != state {
-            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_deref(), misnamed);
+            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_ref().map(|(f, o, b)| (f.as_path(), *o, *b)), misnamed);
             self.menu_button.set_menu_model(Some(&menu));
             *self.menu_state.borrow_mut() = state;
         }
         self.rotate.set_reveal_child(chosen);
-        self.many.set_reveal_child(self.grid_sel.selection().size() > 1);
+        self.many.set_reveal_child(self.chosen_pictures() > 1);
     }
 
     pub(super) fn update_remove_button(&self) {
