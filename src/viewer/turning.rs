@@ -46,7 +46,7 @@ impl Viewer {
                 v.show_turns();
                 v.announce("Rotated back");
             } else {
-                v.organiser.undo_turn();
+                v.organiser.undo_last();
             }
         });
         group.add_action(&undo);

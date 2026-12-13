@@ -296,6 +296,29 @@ fn album_contents() {
     assert_eq!(pictures_in(&conn, &View::All, Sort::default()).unwrap().len(), 3); // the pictures stay
 }
 
+/// What Undo needs: which pictures went in, their places to put them back in, who had a tag,
+/// and a picture back from the trash.
+#[test]
+fn undo_helpers() {
+    let (_d, conn, p) = three("lib-undo");
+    let id = create_album(&conn, "Trip").unwrap().unwrap();
+    assert_eq!(add_to_album_listed(&conn, id, &[p[0].clone(), p[1].clone()]).unwrap(), &p[..2]);
+    assert_eq!(add_to_album_listed(&conn, id, &[p[1].clone(), p[2].clone()]).unwrap(), &p[2..]);
+    let places = album_places(&conn, id, &p[..2]).unwrap();
+    assert_eq!(places.len(), 2);
+    remove_from_album(&conn, id, &p[..2]).unwrap();
+    assert_eq!(albums(&conn).unwrap()[0].count, 1);
+    put_back_in_album(&conn, id, &places).unwrap();
+    assert_eq!(album_places(&conn, id, &p[..2]).unwrap(), places);
+    add_tag(&conn, &p[..1], "Cat").unwrap();
+    assert_eq!(with_tag(&conn, &p, " Cat ").unwrap(), &p[..1]);
+    mark_missing(&conn, &p[..1]).unwrap();
+    assert_eq!(pictures_in(&conn, &View::All, Sort::default()).unwrap().len(), 2);
+    came_back(&conn, &p[..1]).unwrap();
+    assert_eq!(pictures_in(&conn, &View::All, Sort::default()).unwrap().len(), 3);
+    assert_eq!(marks(&conn, &p[0]).unwrap().unwrap().tags, ["Cat"]);
+}
+
 #[test]
 fn marks_follow_a_move_and_survive_the_trash() {
     let (_d, mut conn, p) = three("lib-marks");

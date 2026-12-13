@@ -67,6 +67,11 @@ pub enum Outcome {
     Done {
         album: String,
         added: usize,
+        /// The album, the pictures that went in (not those there already), and whether the
+        /// album was made for them: for Undo.
+        album_id: i64,
+        new: Vec<PathBuf>,
+        made: bool,
         /// Folders now in the library: the window's scanner watches them from now on.
         roots_added: Vec<PathBuf>,
     },
@@ -216,6 +221,7 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
         }
         library::scan_with(conn, false, &force)?;
     }
+    let made = album.is_none();
     let id = match album {
         Some(a) => a.id,
         None => library::create_album(conn, &album_name)?.ok_or(Error::NameTaken)?,
@@ -225,8 +231,8 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
             library::set_album_folder(conn, id, dir)?;
         }
     }
-    let added = library::add_to_album(conn, id, &paths)?;
-    Ok(Outcome::Done { album: album_name, added, roots_added })
+    let new = library::add_to_album_listed(conn, id, &paths)?;
+    Ok(Outcome::Done { album: album_name, added: new.len(), album_id: id, new, made, roots_added })
 }
 
 /// What `Done` says to the user.
@@ -285,7 +291,8 @@ mod tests {
     fn library_pictures_go_straight_in() {
         let (_d, mut conn, lib, _) = setup("bring-inside");
         let r = run(&mut conn, &plan("Trip", &[lib.join("a.png")], None, None)).unwrap();
-        assert_eq!(r, Outcome::Done { album: "Trip".into(), added: 1, roots_added: vec![] });
+        assert!(matches!(&r, Outcome::Done { album, added: 1, roots_added, made: true, .. }
+            if album == "Trip" && roots_added.is_empty()), "{r:?}");
         assert_eq!(names(&conn, "trip"), ["a.png"]);
         // Again: nothing new.
         let r = run(&mut conn, &plan("trip", &[lib.join("a.png")], None, None)).unwrap();
@@ -347,7 +354,8 @@ mod tests {
         let (_d, mut conn, _, out) = setup("bring-folder");
         picture(&out.join("other.png"), 4);
         let r = run(&mut conn, &plan("Shots", &[out.join("shot.png")], Some(How::AddFolder), None)).unwrap();
-        assert_eq!(r, Outcome::Done { album: "Shots".into(), added: 1, roots_added: vec![out.clone()] });
+        assert!(matches!(&r, Outcome::Done { album, added: 1, roots_added, .. }
+            if album == "Shots" && roots_added == &vec![out.clone()]), "{r:?}");
         assert!(library::roots(&conn).unwrap().contains(&out));
         assert!(library::known(&conn, &out.join("other.png")).unwrap());
         assert_eq!(names(&conn, "Shots"), ["shot.png"]);

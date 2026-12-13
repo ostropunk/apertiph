@@ -84,6 +84,11 @@ the library: Snaps then is just a viewer.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
   comes back.
+- **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
+  (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
+  Files can change outside Snaps, so file operations aren't kept past the session. Later edit
+  modes (developing RAW, quick edits) keep their edits in the library, not in the file, like
+  darktable: their history survives a restart, and the original is always there.
 - **Rotating the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it rotated. JPEG
   through libjpeg-turbo's lossless transform (trimming a partial block strip if it must), PNG,
   lossless WebP and BMP by saving their pixels rotated with their other data kept, lossy WebP and

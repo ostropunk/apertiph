@@ -6,6 +6,15 @@ use crate::{thumbs, turn};
 impl Organiser {
     /// Turns `files` by `by` quarter turns clockwise. `viewer`: see `Change::Turned`.
     pub fn turn(self: &Rc<Self>, files: Vec<PathBuf>, by: u32, viewer: Option<u64>) {
+        self.turn_with(files, by, viewer, None);
+    }
+
+    /// Undo: turns back, saying `undone` instead of what was turned (and keeping nothing).
+    pub(super) fn turn_quietly(self: &Rc<Self>, files: Vec<PathBuf>, by: u32, undone: String) {
+        self.turn_with(files, by, None, Some(undone));
+    }
+
+    fn turn_with(self: &Rc<Self>, files: Vec<PathBuf>, by: u32, viewer: Option<u64>, undone: Option<String>) {
         let by = by % 4;
         if by == 0 || files.is_empty() {
             return;
@@ -30,7 +39,7 @@ impl Organiser {
                 files.into_iter().map(|p| (p, Err(turn::Error::Picture("Snaps stumbled".into())))).collect()
             });
             if let Some(o) = weak.upgrade() {
-                o.turned(results, by, viewer);
+                o.turned(results, by, viewer, undone);
             }
         });
     }
@@ -40,6 +49,7 @@ impl Organiser {
         results: Vec<(PathBuf, Result<turn::How, turn::Error>)>,
         by: u32,
         viewer: Option<u64>,
+        undone: Option<String>,
     ) {
         let mut done = vec![];
         let mut failed = vec![];
@@ -76,43 +86,16 @@ impl Organiser {
             _ if one => text.push_str(", by its orientation tag (some apps ignore it)"),
             n => text.push_str(&format!(", {n} by orientation tag only (some apps ignore it)")),
         }
-        match (done.is_empty(), first_error) {
-            (true, Some(e)) => self.tell(&e),
-            (false, Some(e)) => {
-                self.tell_undo(&format!("{text}. {e}"), done.clone(), by);
+        match (done.is_empty(), first_error, undone) {
+            (true, Some(e), _) => self.tell(&e),
+            (false, Some(e), Some(u)) => self.tell(&format!("{u}. {e}")),
+            (false, None, Some(u)) => self.tell(&u),
+            (false, Some(e), None) => {
+                self.tell_done(&format!("{text}. {e}"), undo::Step::Rotate { files: done.clone(), by });
             }
-            (false, None) => self.tell_undo(&text, done.clone(), by),
-            (true, None) => {}
-        }
-        if !done.is_empty() {
-            *self.last_turn.borrow_mut() = Some((done.clone(), by));
+            (false, None, None) => self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by }),
+            (true, None, _) => {}
         }
         self.changed(Change::Turned { done, failed, by, viewer });
-    }
-
-    /// Turns back what was turned last.
-    pub fn undo_turn(self: &Rc<Self>) {
-        match self.last_turn.borrow_mut().take() {
-            Some((files, by)) => self.turn(files, 4 - by, None),
-            None => self.tell("Nothing to undo"),
-        }
-    }
-
-    /// Says what was turned, with Undo: turning it back.
-    fn tell_undo(self: &Rc<Self>, text: &str, done: Vec<PathBuf>, by: u32) {
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(text))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
-        let weak = Rc::downgrade(self);
-        toast.connect_button_clicked(move |_| {
-            if let Some(o) = weak.upgrade() {
-                o.last_turn.borrow_mut().take();
-                o.turn(done.clone(), 4 - by, None);
-            }
-        });
-        self.toast(toast);
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 }

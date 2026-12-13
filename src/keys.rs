@@ -81,7 +81,7 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "Add to album", "pic.add-to-album", &["<Ctrl>l"], "<Ctrl>l"),
     key(ORGANISING, "Rotate right (the file)", "pic.turn-right", &["r"], "r"),
     key(ORGANISING, "Rotate left (the file)", "pic.turn-left", &["<Shift>r"], "<Shift>r"),
-    key(ORGANISING, "Undo rotating", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
+    key(ORGANISING, "Undo", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
     key(ORGANISING, "Rename", "pic.rename", &["F2"], "F2"),
     key(ORGANISING, "Copy to folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
     key(ORGANISING, "Move to folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),

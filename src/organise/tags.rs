@@ -3,6 +3,14 @@
 use super::*;
 
 impl Organiser {
+    /// Tagging `targets` with `name`: those without it get it (None: all have it already).
+    fn tag_step(&self, targets: &[PathBuf], name: &str) -> Option<undo::Step> {
+        let name = library::clean_name(name)?;
+        let had = library::with_tag(&self.conn, targets, &name).unwrap_or_default();
+        let paths: Vec<PathBuf> = targets.iter().filter(|p| !had.contains(p)).cloned().collect();
+        (!paths.is_empty()).then_some(undo::Step::Tagged { name, paths })
+    }
+
     pub(super) fn tags_dialog(self: &Rc<Self>, targets: Vec<PathBuf>) {
         let title = if targets.len() == 1 {
             format!("Tags of “{}”", name_of(&targets[0]))
@@ -57,8 +65,11 @@ impl Organiser {
                 let (w, f, t, tag) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), tag.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
+                    let had = library::with_tag(&o.conn, &t, &tag).unwrap_or_default();
+                    let step =
+                        (!had.is_empty()).then(|| undo::Step::Untagged { name: tag.clone(), paths: had });
                     let r = library::remove_tag(&o.conn, &t, &tag);
-                    o.report(r, &t, |_| format!("Tag “{tag}” removed"));
+                    o.report(r, &t, step, |_| format!("Tag “{tag}” removed"));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -92,8 +103,9 @@ impl Organiser {
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
+                    let step = o.tag_step(&tg, &name);
                     let r = library::add_tag(&o.conn, &tg, &name);
-                    o.report(r, &tg, |k| format!("Tagged “{name}”: {}", count(k)));
+                    o.report(r, &tg, step, |k| format!("Tagged “{name}”: {}", count(k)));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -112,8 +124,9 @@ impl Organiser {
             if library::clean_name(&text).is_none() {
                 return;
             }
+            let step = o.tag_step(&targets, &text);
             let r = library::add_tag(&o.conn, &targets, &text);
-            o.report(r, &targets, |k| {
+            o.report(r, &targets, step, |k| {
                 format!("Tagged “{}”: {}", library::clean_name(&text).unwrap_or_default(), count(k))
             });
             e.set_text("");

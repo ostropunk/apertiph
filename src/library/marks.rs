@@ -190,17 +190,78 @@ pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 }
 
 /// Puts pictures at the end of an album (those already in it stay where they are).
+#[cfg(test)]
 pub fn add_to_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
-    let ids = ids(conn, paths)?;
-    let mut added = 0;
-    for id in &ids {
-        added += conn.execute(
+    Ok(add_to_album_listed(conn, album, paths)?.len())
+}
+
+/// Puts pictures at the end of an album, saying which went in (those already in it stay where
+/// they are, and aren't listed).
+pub fn add_to_album_listed(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<PathBuf>> {
+    let mut added = vec![];
+    for p in paths {
+        let Some(id) = ids(conn, std::slice::from_ref(p))?.first().copied() else { continue };
+        let n = conn.execute(
             "INSERT OR IGNORE INTO album_pictures (album, picture, position)
              VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM album_pictures WHERE album = ?1))",
             params![album, id],
         )?;
+        if n > 0 {
+            added.push(p.clone());
+        }
     }
     Ok(added)
+}
+
+/// Where these pictures are in an album (for putting them back after taking them out).
+pub fn album_places(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<(PathBuf, i64)>> {
+    let mut st = conn.prepare_cached(
+        "SELECT ap.position FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+         WHERE ap.album = ?1 AND p.path = ?2",
+    )?;
+    let mut out = vec![];
+    for p in paths {
+        if let Some(pos) = st.query_row(params![album, p.to_string_lossy()], |r| r.get(0)).optional()? {
+            out.push((p.clone(), pos));
+        }
+    }
+    Ok(out)
+}
+
+/// Puts pictures back into an album where they were.
+pub fn put_back_in_album(conn: &Connection, album: i64, places: &[(PathBuf, i64)]) -> rusqlite::Result<()> {
+    for (p, pos) in places {
+        if let Some(id) = ids(conn, std::slice::from_ref(p))?.first() {
+            conn.execute(
+                "INSERT OR IGNORE INTO album_pictures (album, picture, position) VALUES (?1, ?2, ?3)",
+                params![album, id, pos],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Pictures back from the trash: not missing any more (their marks still there).
+pub fn came_back(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
+    for id in ids(conn, paths)? {
+        conn.execute("UPDATE pictures SET missing_since = NULL WHERE id = ?1", [id])?;
+    }
+    Ok(())
+}
+
+/// Which of these pictures have this tag.
+pub fn with_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<Vec<PathBuf>> {
+    let mut st = conn.prepare_cached(
+        "SELECT 1 FROM picture_tags pt JOIN pictures p ON p.id = pt.picture JOIN tags t ON t.id = pt.tag
+         WHERE p.path = ?1 AND t.name = ?2",
+    )?;
+    let mut out = vec![];
+    for p in paths {
+        if st.exists(params![p.to_string_lossy(), name.trim()])? {
+            out.push(p.clone());
+        }
+    }
+    Ok(out)
 }
 
 pub fn remove_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {

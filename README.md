@@ -44,7 +44,7 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | Ctrl+1 … Ctrl+5 / Ctrl+0 | rate 1–5 stars / no rating |
 | Ctrl+d | favourite (again: not a favourite) |
 | r / Shift+r | rotate the file right / left |
-| Ctrl+z | undo the last rotation |
+| Ctrl+z | undo the latest change (rotating, ratings, tags, albums, renaming, moving, copying, the trash) |
 | Menu / Shift+F10 | the picture menu |
 | Ctrl+t | tags |
 | Ctrl+l | add to an album |

@@ -1,6 +1,7 @@
 //! The file actions, only when asked: rename, copy or move to a folder, move to the trash.
 
 use super::*;
+use undo::Step;
 
 impl Organiser {
     pub(super) fn rename_dialog(self: &Rc<Self>, path: &Path) {
@@ -24,7 +25,7 @@ impl Organiser {
             match std::fs::rename(&path, &to) {
                 Ok(()) => {
                     let _ = library::moved(&o.conn, &path, &to);
-                    o.tell(&format!("Renamed to “{name}”"));
+                    o.tell_done(&format!("Renamed to “{name}”"), Step::Moved(vec![(path.clone(), to.clone())]));
                     o.changed(Change::Files { moved: vec![(path.clone(), to)], removed: vec![] });
                 }
                 Err(e) => o.tell(&format!("Couldn't rename it: {e}")),
@@ -74,6 +75,7 @@ impl Organiser {
             .unwrap_or_default();
             let roots = library::roots(&o.conn).unwrap_or_default();
             let mut moved = vec![];
+            let mut copies = vec![];
             let mut errors = vec![];
             for (from, to, r) in results {
                 match r {
@@ -86,20 +88,20 @@ impl Organiser {
                         }
                         moved.push((from, to));
                     }
-                    Ok(()) => moved.push((from, to)),
+                    Ok(()) => copies.push(to),
                     Err(e) => errors.push(e),
                 }
             }
             let folder = name_of(&dest);
-            let done = moved.len();
-            if let Some(e) = errors.first() {
-                o.tell(&format!("{} of {} done; {e}", done, done + errors.len()));
-            } else {
-                o.tell(&format!(
-                    "{} {} “{folder}”",
-                    count(done),
-                    if moving { "moved to" } else { "copied to" }
-                ));
+            let done = moved.len() + copies.len();
+            let text = match errors.first() {
+                Some(e) => format!("{} of {} done; {e}", done, done + errors.len()),
+                None => format!("{} {} “{folder}”", count(done), if moving { "moved to" } else { "copied to" }),
+            };
+            match done {
+                0 => o.tell(&text),
+                _ if moving => o.tell_done(&text, Step::Moved(moved.clone())),
+                _ => o.tell_done(&text, Step::Copied(copies)),
             }
             if moving {
                 o.changed(Change::Files { moved, removed: vec![] });
@@ -137,9 +139,14 @@ impl Organiser {
                     }
                 }
                 let _ = library::mark_missing(&o.conn, &removed);
-                match error {
-                    Some(e) => o.tell(&format!("{} in the trash; {e}", count(removed.len()))),
-                    None => o.tell(&format!("{} in the trash", count(removed.len()))),
+                let text = match &error {
+                    Some(e) => format!("{} in the trash; {e}", count(removed.len())),
+                    None => format!("{} in the trash", count(removed.len())),
+                };
+                if removed.is_empty() {
+                    o.tell(&text);
+                } else {
+                    o.tell_done(&text, Step::Trashed(removed.clone()));
                 }
                 o.changed(Change::Files { moved: vec![], removed });
             });
