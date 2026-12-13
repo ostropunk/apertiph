@@ -166,6 +166,8 @@ impl Viewer {
     fn show_page(self: &Rc<Self>) {
         if self.nav.visible_page().as_ref() != Some(&self.page) {
             self.nav.push(&self.page);
+            // Its controls show at first, then fade.
+            self.greet_controls();
         }
         // The viewer's keys work while the focus is in it: bring it here once the page is up.
         self.wants_focus.set(true);
@@ -295,7 +297,7 @@ impl Viewer {
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
-    fn show_error_page(&self, title: &str, detail: &str) {
+    fn show_error_page(self: &Rc<Self>, title: &str, detail: &str) {
         self.shown.set(self.shown.get() + 1);
         self.title.set_title("Snaps");
         self.title.set_subtitle("");
@@ -359,7 +361,7 @@ impl Viewer {
     }
 
     /// Zoom and turn only make sense with a picture on screen.
-    fn set_picture_actions(&self, on: bool) {
+    fn set_picture_actions(self: &Rc<Self>, on: bool) {
         for name in ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle"] {
             if let Some(a) =
                 self.actions.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
@@ -372,7 +374,7 @@ impl Viewer {
 
     /// Only what can be done shows: stepping and the slideshow with more than one picture,
     /// zoom and rotating with one shown, the rest with one open.
-    fn update_chrome(&self, shown: bool) {
+    fn update_chrome(self: &Rc<Self>, shown: bool) {
         // A picture that takes a moment: what was there stays meanwhile (no flicker).
         if self.stack.visible_child_name().as_deref() == Some("loading") {
             return;
@@ -380,7 +382,6 @@ impl Viewer {
         let file = self.current().is_some();
         let many = self.files.borrow().len() > 1;
         let h = &self.header;
-        h.steps.set_visible(many);
         h.zoom.set_visible(shown);
         h.fullscreen.set_visible(file);
         h.info.set_visible(file);
@@ -390,7 +391,7 @@ impl Viewer {
         if self.menu_state.replace((file, shown, many)) != (file, shown, many) {
             h.menu.set_menu_model(Some(&build::menu(file, shown, many)));
         }
-        self.update_bar(shown, many);
+        self.update_bar(shown, many, file);
     }
 
     // --- moving --------------------------------------------------------------------------

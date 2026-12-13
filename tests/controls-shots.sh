@@ -1,10 +1,12 @@
 #!/bin/sh
 # The controls over the picture and the picture menus, in a running Wayland session with its own home:
 #   controls-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
-# The viewer's bar fading in on a pointer move and out after a rest; its Rotate right and play
-# buttons (found by tests/a11y.py); the picture menu on a right click and the Menu key in the
-# viewer and the grid; the grid's Rotate buttons, and nothing that can't be done showing. Needs grim, wtype, ydotool, magick,
-# python-gobject; moves the pointer, so run it in a test machine. Lines starting with FAIL are failed checks.
+# The viewer's bar (showing when the viewer opens, fading, back with the pointer near it, each
+# control once), its buttons (pressed through tests/a11y.py), a click stepping on and a double
+# click zooming; the picture menu on a right click and the Menu key in the viewer and the grid;
+# the grid's Rotate buttons, and nothing that can't be done showing. Needs grim, wtype, ydotool,
+# magick, python-gobject; moves the pointer, so run it in a test machine. Lines starting with FAIL
+# are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(realpath "$(dirname "$0")")
 mkdir -p "$O"; rm -f "$O"/snaps-7*.png; : >"$O/snaps.log"
 H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
@@ -65,31 +67,52 @@ shot 72-grid-menu-key 0.3
 python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "grid: no picture menu on the Menu key"
 k -k Escape
 
-# The viewer.
-k -k Home; k -k Return; sleep 2
-to 640 400; nudge
-shot 73-viewer-bar 0.2
-xy=$(where "Rotate right (R)")
-[ -n "$xy" ] || fail "viewer: no bar after a pointer move"
+# The viewer: the bar shows when it opens, then fades (the log says which: it fades by its
+# opacity, so the screen reader sees it either way).
+state() { grep -o 'controls [a-z]*' "$O/snaps.log" | tail -1 | cut -d' ' -f2; }
+title() { python3 "$T/a11y.py" | grep -o "frame: '[^']*'" | head -1; }
+# The middle of the bar's place: the window's bottom middle, 42 px up.
+bar_xy() {
+    hyprctl clients -j | python3 -c "import json,sys
+c=[c for c in json.load(sys.stdin) if c['class']=='io.github.ostropunk.Snaps'][0]
+print(c['at'][0]+c['size'][0]//2, c['at'][1]+c['size'][1]-42)"
+}
+k -k Home; k -k Return; sleep 1
+want "$(state)" shown "viewer: the bar shows when it opens"
+shot 73-viewer-bar 0.1
 sleep 3.5
+want "$(state)" hidden "viewer: the bar fades after a while"
 shot 74-viewer-rested 0.1
-[ -z "$(where "Rotate right (R)")" ] || fail "viewer: the bar is still there after a rest"
+# Only the title in the header: each control once, on the bar.
+want "$(python3 "$T/a11y.py" | grep -c "button: 'Next picture'")" 1 "viewer: Next picture more than once"
+want "$(python3 "$T/a11y.py" | grep -c "button: 'Zoom in'")" 1 "viewer: Zoom in more than once"
+# A move over the middle doesn't bring the bar; the pointer near it does, and it stays there.
+to 640 300; nudge
+want "$(state)" hidden "viewer: the bar came on a move over the middle"
+set -- $(bar_xy); to "$1" "$2"; sleep 0.5
+want "$(state)" shown "viewer: the bar didn't come with the pointer near it"
+shot 74b-pointer-on-bar 0.1
+sleep 3.5
+want "$(state)" shown "viewer: the bar went while the pointer was on it"
 # Rotate right from the bar: the picture turns back to how it was.
-to 640 400; nudge
 xy=$(where "Rotate right (R)")
 press "Rotate right (R)"; press "Rotate right (R)"; press "Rotate right (R)"; sleep 2
 want "$(size "$J1")" "$size_before" "viewer: three Rotate rights from the bar (four in all)"
 # Rotating brought up a toast: the bar went up above it.
-to 640 400; nudge
 xy2=$(where "Rotate right (R)"); shot 74c-above-toast 0.1
 [ -n "$xy" ] && [ -n "$xy2" ] && [ "${xy2#* }" -lt $((${xy#* } - 40)) ] || fail "viewer: the bar didn't make room for the toast ($xy, then $xy2)"
-# The bar stays while the pointer rests on it (once the toast has gone: back down).
-sleep 6; to 640 400; nudge
-xy=$(where "Rotate right (R)")
-set -- $xy; to "$1" $(($2 + 18)); sleep 3.5
-[ -n "$(where "Rotate right (R)")" ] || fail "viewer: the bar went while the pointer was on it"
+want "$(state)" shown "viewer: the bar went away from the pointer when the toast lifted it"
+sleep 5.5
+# A click on the picture: the next one; a double click zooms instead.
+to 640 300; t1=$(title); left_click; sleep 1
+t2=$(title); [ "$t1" != "$t2" ] || fail "viewer: a click didn't step on ($t1)"
+ydotool click -r 2 -D 60 0xC0 >/dev/null; sleep 1.2
+want "$(title)" "$t2" "viewer: a double click stepped on"
+shot 74d-double-click 0.1
+ydotool click -r 2 -D 60 0xC0 >/dev/null; sleep 1   # back to fit
+k -k BackSpace; sleep 1
 # Right click on the picture: the menu.
-to 500 400; right_click
+to 500 300; right_click
 shot 75-viewer-menu 0.3
 python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "viewer: no picture menu on a right click"
 k -k Escape
@@ -97,15 +120,10 @@ k -k Menu
 python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "viewer: no picture menu on the Menu key"
 k -k Escape
 # Play: a slideshow (full screen), the button now pauses, Stop ends it.
-to 640 400; nudge
-xy=$(where "Start slideshow (F5)")
-[ -n "$xy" ] || fail "viewer: no Start slideshow button"
 press "Start slideshow (F5)"; sleep 1.5
-nudge
-shot 76-slideshow-bar 0.2
 [ -n "$(where "Pause slideshow (Space)")" ] || fail "slideshow: the play button doesn't say Pause"
-xy=$(where "Stop slideshow (Escape)")
-[ -n "$xy" ] || fail "slideshow: no Stop button"
+set -- $(bar_xy); to "$1" "$2"; sleep 0.5
+shot 76-slideshow-bar 0.2
 press "Stop slideshow (Escape)"; sleep 1.5
 shot 77-stopped 0.3
 [ -z "$(where "Stop slideshow (Escape)")" ] || fail "slideshow: Stop still there after stopping"
@@ -113,7 +131,6 @@ shot 77-stopped 0.3
 k -k Escape; sleep 0.5
 mkdir -p "$H/one"; cp "$J4" "$H/one/alone.jpg"
 start "$H/one/alone.jpg"; sleep 2
-to 640 400; nudge
 shot 78-alone 0.2
 [ -n "$(where "Rotate right (R)")" ] || fail "alone: no Rotate right on the bar"
 for b in "Next picture" "Previous picture" "Start slideshow (F5)"; do

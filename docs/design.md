@@ -34,9 +34,13 @@ One picture, filling the window.
 - Next/previous within the folder or album it was opened from (arrows, space, backspace).
 - Zoom: fit, 1:1, in/out with keys, pinch and wheel; pan by dragging or arrow keys while zoomed.
 - Rotate the picture (the file, see Organising) and full screen.
-- A see-through bar along the bottom (previous, start/pause the slideshow, stop it, next, rotate
-  left/right): it fades in when the pointer moves over the picture and out 2.5 s after it rests,
-  stays while the pointer or the focus is on it, and moves up above a toast.
+- One see-through bar along the bottom holds every control (previous, the slideshow, next,
+  rotate, zoom, full screen, information, ☰); the header bar only the title, nothing twice
+  (user, 2026-12-13). It shows when the viewer opens and fades after 2.5 s; it comes back with
+  the pointer near the bottom (not on any move), or the focus in it (it fades by opacity, so Tab
+  reaches it), and stays while either is there or its menu is open. A toast lifts it.
+- A click on the picture steps to the next one (not while zoomed in, where dragging pans; a
+  double click zooms instead).
 - The picture menu on a right click, a long press, or Menu / Shift+F10, in the viewer and on a
   grid picture (which is chosen first unless it already is).
 - An info panel (key `i`): file name, size, dimensions, date taken, camera, place if the file has

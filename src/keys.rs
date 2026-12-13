@@ -68,7 +68,7 @@ pub const KEYS: &[Key] = &[
     listed(LIBRARY, "Choose all", "<Ctrl>a"),
     listed(LIBRARY, "To the sidebar and the header bar", "Tab <Shift>Tab"),
 
-    listed(ORGANISING, "Picture menu", "Menu <Shift>F10"),
+    listed(ORGANISING, "Picture menu (where the pointer or focus is)", "Menu <Shift>F10"),
     listed(ORGANISING, "Rate 1 to 5 stars", "<Ctrl>1 <Ctrl>5"),
     bound("pic.rate-1", &["<Ctrl>1"]),
     bound("pic.rate-2", &["<Ctrl>2"]),
@@ -87,8 +87,8 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "Move to folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
     key(ORGANISING, "Move to trash", "pic.trash", &["Delete"], "Delete"),
     key(ORGANISING, "Send to (the phone, the clipboard …)", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
-    listed(ORGANISING, "Picture menu", "F10"),
 
+    listed(WINDOW, "The menu (☰)", "F10"),
     key(WINDOW, "Open picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
     key(WINDOW, "Open folder", "win.open-folder", &["<Ctrl><Shift>o"], "<Ctrl><Shift>o"),
     key(WINDOW, "Full screen", "viewer.fullscreen", &["F11", "f"], "f"),

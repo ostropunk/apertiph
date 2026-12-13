@@ -16,9 +16,11 @@ list on the left holds: **Library** (All Pictures, Favourites, Recently Added, R
 **Albums**, **Folders** (the folder tree) or **Dates** (years and months); each tab remembers what
 it showed, and Snaps opens on the tab used last. The list chooses what the grid shows, newest first (by the date the picture was
 taken, else the file's date); ☰ → Sort By sorts by date taken, file name, rating or date added,
-with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. In the viewer, moving the pointer brings up a see-through bar
-along the bottom: previous, the slideshow (start, pause, stop), next, and rotate left / right; it
-fades out when the pointer rests. Removing
+with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. The viewer's controls are on one see-through bar
+along the bottom (previous, the slideshow, next, rotate, zoom, full screen, information, ☰); the
+header holds only the title. The bar shows when a picture opens, then fades; move the pointer to
+the bottom (or Tab into it) to bring it back. A click on the picture goes to the next one; a
+double click zooms. Removing
 a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then

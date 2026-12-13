@@ -23,7 +23,6 @@ pub(super) struct Widgets {
 
 /// The header bar's parts that show only when they can do something.
 pub(super) struct Header {
-    pub steps: gtk::Box,
     pub zoom: gtk::Box,
     pub fullscreen: gtk::Button,
     pub info: gtk::ToggleButton,
@@ -46,11 +45,8 @@ pub(super) fn menu(file: bool, shown: bool, many: bool) -> gio::Menu {
 
 pub(super) fn widgets() -> Widgets {
     let title = adw::WindowTitle::new("Snaps", "");
+    // Only the title: everything else is on the bar over the picture (controls).
     let header = adw::HeaderBar::builder().title_widget(&title).build();
-    let steps = gtk::Box::builder().css_classes(["linked"]).build();
-    steps.append(&icon_button("go-previous-symbolic", "Previous picture", "viewer.previous"));
-    steps.append(&icon_button("go-next-symbolic", "Next picture", "viewer.next"));
-    header.pack_start(&steps);
 
     let info_toggle = gtk::ToggleButton::builder()
         .icon_name("snaps-info-symbolic")
@@ -65,10 +61,7 @@ pub(super) fn widgets() -> Widgets {
         .primary(true)
         .build();
     menu_button.update_property(&[gtk::accessible::Property::Label("Menu")]);
-    header.pack_end(&menu_button);
-    header.pack_end(&info_toggle);
     let fullscreen = icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen");
-    header.pack_end(&fullscreen);
     let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
     let zoom_button = gtk::Button::builder()
         .label("100%")
@@ -79,7 +72,6 @@ pub(super) fn widgets() -> Widgets {
     zoom_box.append(&icon_button("zoom-out-symbolic", "Zoom out", "viewer.zoom-out"));
     zoom_box.append(&zoom_button);
     zoom_box.append(&icon_button("zoom-in-symbolic", "Zoom in", "viewer.zoom-in"));
-    header.pack_end(&zoom_box);
 
     let canvas = Canvas::default();
     canvas.set_focusable(true);
@@ -119,7 +111,9 @@ pub(super) fn widgets() -> Widgets {
         .build();
     let info_scroller =
         gtk::ScrolledWindow::builder().child(&info_box).hscrollbar_policy(gtk::PolicyType::Never).build();
-    let (overlay, controls) = controls::build(&stack);
+    let more: [gtk::Widget; 4] =
+        [zoom_box.clone().upcast(), fullscreen.clone().upcast(), info_toggle.clone().upcast(), menu_button.clone().upcast()];
+    let (overlay, controls) = controls::build(&stack, &more);
     let split = adw::OverlaySplitView::builder()
         .content(&overlay)
         .sidebar(&info_scroller)
@@ -152,7 +146,7 @@ pub(super) fn widgets() -> Widgets {
         actions,
         overlay,
         controls,
-        header: Header { steps, zoom: zoom_box, fullscreen, info: info_toggle, menu: menu_button },
+        header: Header { zoom: zoom_box, fullscreen, info: info_toggle, menu: menu_button },
     }
 }
 
