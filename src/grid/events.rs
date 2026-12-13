@@ -122,6 +122,17 @@ impl LibraryView {
                 return glib::Propagation::Proceed;
             }
             let Some(row) = focused_row(&list) else { return glib::Propagation::Proceed };
+            let menu_key = (key == Key::Menu && mods.is_empty())
+                || (key == Key::F10 && mods == gtk::gdk::ModifierType::SHIFT_MASK);
+            if menu_key {
+                // On the list (a row's widgets are reused), at the focused row's middle.
+                let focus = list.root().and_then(|r| gtk::prelude::RootExt::focus(&r));
+                let at = focus.and_then(|f| f.compute_bounds(&list)).map(|b| b.center());
+                if let (Some(menu), Some(at)) = (place_menu(row.upcast_ref()), at) {
+                    crate::organise::popup_menu(&list, &menu, at.x() as f64, at.y() as f64);
+                }
+                return glib::Propagation::Stop;
+            }
             let open = row.is_expandable() && row.is_expanded();
             match key {
                 Key::Right | Key::KP_Right if row.is_expandable() && !open => row.set_expanded(true),
@@ -144,6 +155,24 @@ impl LibraryView {
             glib::Propagation::Stop
         });
         self.sidebar_list.add_controller(keys);
+        // A right click or a long press on a row: what can be done with it (a folder: an album).
+        let list = self.sidebar_list.clone();
+        let menu_at = move |x: f64, y: f64| {
+            let Some(row) = list.pick(x, y, gtk::PickFlags::DEFAULT).and_then(|w| row_of(&w, &list)) else {
+                return;
+            };
+            if let Some(menu) = place_menu(row.upcast_ref()) {
+                crate::organise::popup_menu(&list, &menu, x, y);
+            }
+        };
+        let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+        let m = menu_at.clone();
+        click.connect_pressed(move |_, _, x, y| m(x, y));
+        self.sidebar_list.add_controller(click);
+        let press = gtk::GestureLongPress::new();
+        press.set_touch_only(true);
+        press.connect_pressed(move |_, x, y| menu_at(x, y));
+        self.sidebar_list.add_controller(press);
         let weak = Rc::downgrade(self);
         self.organiser.connect_changed(move |change: &Change| {
             let Some(v) = weak.upgrade() else { return };
@@ -160,10 +189,24 @@ impl LibraryView {
 /// The sidebar row with the keyboard focus.
 fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
     let focus = list.root()?.focus()?;
-    if !focus.is_ancestor(list) {
+    row_of(&focus, list)
+}
+
+/// The menu for a sidebar row, if anything can be done with it: a folder with pictures can
+/// become an album.
+fn place_menu(row: &glib::Object) -> Option<gio::Menu> {
+    match place_of(row)? {
+        Place::Folder { node, .. } if node.count > 0 => Some(build::folder_menu(&node.path)),
+        _ => None,
+    }
+}
+
+/// The sidebar row a widget in it belongs to.
+fn row_of(widget: &gtk::Widget, list: &gtk::ListView) -> Option<gtk::TreeListRow> {
+    if !widget.is_ancestor(list) {
         return None;
     }
-    let mut w = Some(focus);
+    let mut w = Some(widget.clone());
     while let Some(widget) = w {
         if let Some(e) = widget.downcast_ref::<gtk::TreeExpander>() {
             return e.list_row();

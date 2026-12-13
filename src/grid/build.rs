@@ -128,7 +128,7 @@ pub(super) fn widgets() -> Widgets {
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text(t!("common.menu"))
-        .menu_model(&content_menu(false, false, false))
+        .menu_model(&content_menu(false, false, false, None))
         .primary(true)
         .build();
     menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
@@ -190,6 +190,18 @@ pub(super) fn widgets() -> Widgets {
         menu_button,
         rotate,
     }
+}
+
+/// What can be done with a folder: an album from its pictures.
+pub(super) fn folder_menu(folder: &Path) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let item = gio::MenuItem::new(Some(&t!("menu.folder_to_album")), None);
+    item.set_action_and_target_value(
+        Some("library.folder-to-album"),
+        Some(&folder.to_string_lossy().to_variant()),
+    );
+    menu.append_item(&item);
+    menu
 }
 
 /// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
@@ -285,9 +297,13 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 }
 
 /// The grid's ☰ menu, holding only what can be done now: the picture menu with pictures chosen,
-/// the album's in an album, sorting, the slideshow and Select All with pictures shown; and the rest.
-pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool) -> gio::Menu {
+/// the album's in an album, an album from a folder with pictures, sorting, the slideshow and
+/// Select All with pictures shown; and the rest.
+pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool, folder: Option<&Path>) -> gio::Menu {
     let menu = if chosen { organise::picture_menu(in_album, true) } else { gio::Menu::new() };
+    if let Some(f) = folder.filter(|_| pictures) {
+        menu.append_section(None, &folder_menu(f));
+    }
     if in_album {
         let album_section = gio::Menu::new();
         album_section.append(Some(&t!("menu.rename_album")), Some("library.rename-album"));

@@ -58,6 +58,24 @@ impl LibraryView {
                 }
             });
         }));
+        // An album from a folder's pictures (the folder's path the target: the ☰ menu's is the
+        // folder shown, the sidebar's the folder right-clicked).
+        let from_folder = gio::SimpleAction::new("folder-to-album", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        from_folder.connect_activate(move |_, p| {
+            let Some(v) = weak.upgrade() else { return };
+            let Some(folder) = p.and_then(|p| p.get::<String>()).map(PathBuf::from) else { return };
+            let paths: Vec<PathBuf> = library::pictures_in(&v.conn, &View::Folder(folder.clone()), v.sort.get())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.path)
+                .collect();
+            if paths.is_empty() {
+                return v.organiser.tell(&t!("empty.folder", name = folder.display()));
+            }
+            v.organiser.album_from_folder(&folder, paths);
+        });
+        group.add_action(&from_folder);
         group.add_action(&simple("select-all", |v| {
             v.grid_sel.select_all();
         }));
@@ -302,10 +320,15 @@ impl LibraryView {
     pub(super) fn update_controls(&self) {
         let chosen = !self.grid_sel.selection().is_empty();
         let pictures = self.pictures.n_items() > 0;
-        let (was_chosen, was_album, had_pictures) = self.menu_state.get();
-        if (chosen, self.in_album(), pictures) != (was_chosen, was_album, had_pictures) {
-            self.menu_state.set((chosen, self.in_album(), pictures));
-            self.menu_button.set_menu_model(Some(&build::content_menu(chosen, self.in_album(), pictures)));
+        let folder = match &self.current.borrow().0 {
+            View::Folder(f) => Some(f.clone()),
+            _ => None,
+        };
+        let state = (chosen, self.in_album(), pictures, folder);
+        if *self.menu_state.borrow() != state {
+            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_deref());
+            self.menu_button.set_menu_model(Some(&menu));
+            *self.menu_state.borrow_mut() = state;
         }
         self.rotate.set_reveal_child(chosen);
     }

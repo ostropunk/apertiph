@@ -203,4 +203,27 @@ impl Organiser {
         dialog.present(Some(&self.window));
         entry.grab_focus();
     }
+
+    /// A new album holding `paths` (a folder's pictures, in the order shown), named by the user
+    /// (the folder's name to start with); Undo takes it away again.
+    pub fn album_from_folder(self: &Rc<Self>, folder: &Path, paths: Vec<PathBuf>) {
+        let start = name_of(folder);
+        let weak = Rc::downgrade(self);
+        self.ask_name(&t!("albums.from_folder_title", name = start), &t!("albums.make"), &start, move |name| {
+            let Some(o) = weak.upgrade() else { return };
+            let id = match library::create_album(&o.conn, &name) {
+                Ok(Some(id)) => id,
+                Ok(None) => return o.tell(&t!("albums.name_taken_short")),
+                Err(e) => return o.tell(&t!("albums.couldnt_make", error = e)),
+            };
+            match library::add_to_album_listed(&o.conn, id, &paths) {
+                Ok(added) => {
+                    let text = t!("albums.from_folder_done", name = name, pictures = count(added.len()));
+                    o.tell_done(&text, undo::Step::IntoAlbum { album: id, paths: added, made: true });
+                    o.changed(Change::Marks);
+                }
+                Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
+            }
+        });
+    }
 }

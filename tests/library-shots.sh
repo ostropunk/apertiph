@@ -95,6 +95,27 @@ f=$(focus); echo "Shift+Tab from a picture: $f"
 echo "$f" | grep -q "button: .Menu." || fail "Shift+Tab from the grid didn't reach the menu"
 wtype -k Tab; focus >/dev/null
 
+# An album from a folder: the Menu key on 2024 in the sidebar, Make Album from Folder, its name
+# as offered; then Undo in the toast takes it away.
+wtype -M alt 3 -m alt; sleep 1
+wtype -k Tab; sleep 0.3; wtype -k Tab; sleep 0.3
+for i in 1 2 3 4 5 6; do
+    python3 "$T/a11y.py" --focus | tail -1 | grep -q "'2024" && break
+    wtype -k Down; sleep 0.3
+done
+wtype -k Menu; sleep 0.8
+python3 "$T/a11y.py" | grep -q "Make Album from Folder" || fail "sidebar: no Make Album from Folder on the Menu key"
+python3 "$T/a11y.py" --press "Make Album from Folder…" || fail "sidebar: couldn't press Make Album from Folder"
+sleep 0.8; shot 11e-album-name 0.2
+wtype -k Return; sleep 1
+python3 "$T/a11y.py" | grep -q "Album “2024” made: 2 pictures" || fail "album from folder: no toast"
+shot 11f-album-made 0.2
+wtype -M alt 2 -m alt; sleep 1
+python3 "$T/a11y.py" | grep -q "2024, 2 pictures" || fail "album from folder: no album 2024 with 2 pictures"
+python3 "$T/a11y.py" --press "Undo" || fail "album from folder: no Undo"
+sleep 1
+python3 "$T/a11y.py" | grep -q "'2024, 2 pictures'" && fail "album from folder: Undo left the album"
+wtype -M alt 1 -m alt; sleep 4       # the toasts gone
 cp "$P"/03-* "$H/Pictures/2024/arrived-while-open.jpg"; shot 14-watched 3
 python3 "$T/a11y.py" | grep -q "All Pictures, 10 pictures" || fail "a new picture wasn't noticed"
 
