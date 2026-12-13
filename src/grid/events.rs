@@ -111,6 +111,39 @@ impl LibraryView {
                 }
             }
         });
+        // Right opens a folder (or goes into it, open already), Left closes it (or goes up to
+        // the one it's in); plus and minus open and close.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let list = self.sidebar_list.clone();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            use gtk::gdk::Key;
+            if mods.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            let Some(row) = focused_row(&list) else { return glib::Propagation::Proceed };
+            let open = row.is_expandable() && row.is_expanded();
+            match key {
+                Key::Right | Key::KP_Right if row.is_expandable() && !open => row.set_expanded(true),
+                Key::Right | Key::KP_Right if open => focus_row(&list, row.position() + 1),
+                Key::plus | Key::KP_Add if row.is_expandable() => row.set_expanded(true),
+                Key::Left | Key::KP_Left if open => row.set_expanded(false),
+                Key::Left | Key::KP_Left => match row.parent() {
+                    Some(up) => focus_row(&list, up.position()),
+                    None => return glib::Propagation::Proceed,
+                },
+                Key::minus | Key::KP_Subtract if open => row.set_expanded(false),
+                Key::minus | Key::KP_Subtract => {
+                    if let Some(up) = row.parent() {
+                        up.set_expanded(false);
+                        focus_row(&list, up.position());
+                    }
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.sidebar_list.add_controller(keys);
         let weak = Rc::downgrade(self);
         self.organiser.connect_changed(move |change: &Change| {
             let Some(v) = weak.upgrade() else { return };
@@ -122,4 +155,28 @@ impl LibraryView {
             v.refresh();
         });
     }
+}
+
+/// The sidebar row with the keyboard focus.
+fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
+    let focus = list.root()?.focus()?;
+    if !focus.is_ancestor(list) {
+        return None;
+    }
+    let mut w = Some(focus);
+    while let Some(widget) = w {
+        if let Some(e) = widget.downcast_ref::<gtk::TreeExpander>() {
+            return e.list_row();
+        }
+        if let Some(e) = widget.first_child().and_downcast::<gtk::TreeExpander>() {
+            return e.list_row();
+        }
+        w = widget.parent();
+    }
+    None
+}
+
+/// Moves the focus to a sidebar row (without choosing it).
+fn focus_row(list: &gtk::ListView, pos: u32) {
+    list.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
 }

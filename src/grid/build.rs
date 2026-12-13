@@ -122,6 +122,7 @@ pub(super) fn widgets() -> Widgets {
     let title = adw::WindowTitle::new("All Pictures", "");
     // The tabs in the middle of the header bar; what is shown, with its count, above the sidebar.
     let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
+    tab_hints(&switcher);
     let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
     side_header.set_title_widget(Some(&title));
     let menu_button = gtk::MenuButton::builder()
@@ -188,6 +189,27 @@ pub(super) fn widgets() -> Widgets {
         side_page,
         menu_button,
         rotate,
+    }
+}
+
+/// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
+fn tab_hints(switcher: &adw::ViewSwitcher) {
+    let mut buttons = vec![];
+    let mut stack = vec![switcher.clone().upcast::<gtk::Widget>()];
+    while let Some(w) = stack.pop() {
+        if w.is::<gtk::ToggleButton>() {
+            buttons.push(w);
+            continue;
+        }
+        let mut c = w.last_child();
+        while let Some(child) = c {
+            c = child.prev_sibling();
+            stack.push(child);
+        }
+    }
+    for (i, (b, tab)) in buttons.iter().zip(Tab::ALL).enumerate() {
+        b.set_tooltip_text(Some(&format!("{} (Alt+{})", tab.title(), i + 1)));
+        b.update_property(&[gtk::accessible::Property::KeyShortcuts(&format!("Alt+{}", i + 1))]);
     }
 }
 

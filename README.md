@@ -74,6 +74,7 @@ its first picture. Pictures can also be dropped onto the window.
 | ? | all keys |
 | Escape, Alt+Left | back to the library |
 | Alt+1 … Alt+4 (library) | tabs: Library, Albums, Folders, Dates |
+| Right / Left (sidebar) | open a folder or go into it / close it or go up (also + and −) |
 | Tab / Shift+Tab (library) | out of the grid or the sidebar, to the other parts (arrows move in them) |
 | q, Ctrl+w | close |
 

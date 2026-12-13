@@ -55,6 +55,20 @@ if "--press" in sys.argv:
             press(o.get_child_at_index(i), depth + 1)
     press(app)
     sys.exit(0 if done else 1)
+if "--grab" in sys.argv:
+    # Gives the keyboard focus to the first shown part with this name.
+    want = sys.argv[sys.argv.index("--grab") + 1]
+    done = []
+    def grab(o, depth=0):
+        if o is None or depth > 40 or done: return
+        if o.get_name() == want and o.get_state_set().contains(Atspi.StateType.SHOWING):
+            c = o.get_component_iface()
+            if c and c.grab_focus():
+                done.append(1); return
+        for i in range(o.get_child_count()):
+            grab(o.get_child_at_index(i), depth + 1)
+    grab(app)
+    sys.exit(0 if done else 1)
 if "--where" in sys.argv:
     # The screen middle (x y) of the first shown part with this name: its place in the window
     # (AT-SPI on Wayland knows no more) plus the window's place (Hyprland's).

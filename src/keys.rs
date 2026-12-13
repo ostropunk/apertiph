@@ -63,6 +63,8 @@ pub const KEYS: &[Key] = &[
     bound("library.tab-folders", &["<Alt>3"]),
     bound("library.tab-dates", &["<Alt>4"]),
     listed(LIBRARY, "Open the picture", "Return"),
+    listed(LIBRARY, "Sidebar: open a folder, or into it", "Right plus"),
+    listed(LIBRARY, "Sidebar: close a folder, or up to the one it's in", "Left minus"),
     listed(LIBRARY, "Back to the library", "Escape <Alt>Left"),
     listed(LIBRARY, "Choose more pictures", "<Ctrl>space <Shift>Right"),
     listed(LIBRARY, "Choose all", "<Ctrl>a"),

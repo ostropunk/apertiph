@@ -32,6 +32,38 @@ python3 "$T/a11y.py" >"$O/a11y-library-folders.txt"
 grep -q "2024, 2 pictures" "$O/a11y-library-folders.txt" || fail "Folders tab: no '2024, 2 pictures'"
 grep -q "All Pictures" "$O/a11y-library-folders.txt" && fail "Folders tab still lists All Pictures"
 shot 11b-folders-tab 0.3
+# The folder tree from the keyboard: Right opens 2024 (summer shows), Left closes it, Left again
+# goes up to the folder it's in.
+summer() { python3 "$T/a11y.py" | grep -c "'summer, 2 pictures'"; }
+# (Tab from the grid: the sidebar's header button, again: the sidebar; Down to 2024.)
+wtype -k Right; sleep 0.3; wtype -k Tab; sleep 0.3; wtype -k Tab; sleep 0.3
+for i in 1 2 3 4 5 6; do
+    python3 "$T/a11y.py" --focus | tail -1 | grep -q "'2024" && break
+    wtype -k Down; sleep 0.3
+done
+python3 "$T/a11y.py" --focus | tail -1 | grep -q "'2024" || fail "sidebar: couldn't get to 2024 ($(python3 "$T/a11y.py" --focus | tail -1))"
+wtype -k Right; sleep 0.5
+[ "$(summer)" = 1 ] || fail "sidebar: Right didn't open 2024"
+shot 11c-folder-open 0.3
+wtype -k Left; sleep 0.5
+[ "$(summer)" = 0 ] || fail "sidebar: Left didn't close 2024"
+wtype -k plus; sleep 0.5
+[ "$(summer)" = 1 ] || fail "sidebar: + didn't open 2024"
+wtype -k Right -k Left; sleep 0.5      # into summer, and Left: back up to 2024 (still open)
+python3 "$T/a11y.py" --focus | tail -1 | grep -q "'2024" || fail "sidebar: Left from summer didn't go up to 2024"
+wtype -k minus; sleep 0.5
+[ "$(summer)" = 0 ] || fail "sidebar: - didn't close 2024"
+# The tabs' tooltips say their keys.
+xy=$(python3 "$T/a11y.py" --where Albums) && {
+    hyprctl -q dispatch "hl.dsp.cursor.move({x = ${xy% *}, y = ${xy#* }})"
+    pgrep -x ydotoold >/dev/null || { sudo setsid -f ydotoold --socket-path=/tmp/ydotool.sock --socket-perm=0666 >/dev/null 2>&1; sleep 1; }
+    YDOTOOL_SOCKET=/tmp/ydotool.sock ydotool mousemove -x 1 -y 0 >/dev/null
+    shot 11d-tab-tooltip 1.5
+}
+for i in 1 2 3 4 5 6 7 8; do       # back into the grid
+    python3 "$T/a11y.py" --focus | tail -1 | grep -q "table cell" && break
+    wtype -k Tab; sleep 0.3
+done
 wtype -M alt 1 -m alt; sleep 1               # back to Library: All Pictures again
 python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "Alt+1: not back on the Library tab"
 n=$(ls "$H/cache/thumbnails/large" 2>/dev/null | wc -l)
