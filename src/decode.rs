@@ -89,14 +89,17 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format })
 }
 
-/// The format's name by the file's name alone ("HEIC", "RAW (NEF)", "GIF"…), or None.
+/// The format's name by the file's name, else its first bytes ("HEIC", "RAW (NEF)", "GIF"…), or None.
 pub fn name_by_path(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let by_content = || crate::folder::format_by_content(path).map(format_name);
+    let Some(ext) = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase) else {
+        return by_content();
+    };
     match ext.as_str() {
         "heic" | "heif" | "hif" => Some("HEIC"),
         "avif" => Some("AVIF"),
         _ if crate::raw::is_raw(path) => Some(raw_name(path)),
-        _ => ImageFormat::from_path(path).ok().map(format_name),
+        _ => ImageFormat::from_path(path).ok().map(format_name).or_else(by_content),
     }
 }
 

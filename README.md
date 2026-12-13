@@ -112,7 +112,8 @@ Wallpaper for one picture: the wallpaper of the bar's current theme). Another
 hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/settings.toml`
 (`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
 
-Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
+Pictures are known by their ending, else by their first bytes (a download that lost its `.jpg`
+is still found). Formats: JPEG, PNG (also animated), WebP (also animated), GIF (also animated), BMP, TIFF, ICO,
 TGA, QOI, PNM, HEIC and AVIF (through libheif), and camera RAW (CR2, CR3, NEF, ARW, DNG, RAF, ORF,
 RW2, PEF and more), shown by the preview the camera put in the file (through LibRaw); developing
 the raw data is left to a raw developer such as darktable. The info panel and the Dates tab read

@@ -52,11 +52,13 @@ pub enum How {
     Tag,
 }
 
-/// Whether Snaps can turn the file (by its name; the file itself is checked when turning).
+/// Whether Snaps can turn the file (by its name, else its first bytes; the whole file is checked
+/// when turning).
 pub fn can_turn(path: &Path) -> bool {
+    let format = ImageFormat::from_path(path).ok().or_else(|| crate::folder::format_by_content(path));
     matches!(
-        ImageFormat::from_path(path),
-        Ok(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Bmp | ImageFormat::Tiff)
+        format,
+        Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Bmp | ImageFormat::Tiff)
     )
 }
 

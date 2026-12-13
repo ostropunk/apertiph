@@ -58,6 +58,11 @@ pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
     if version < 4 {
         added_by_arrival(conn)?;
     }
+    if version < 5 {
+        // Version 5: pictures are known by their first bytes too, not only their name: every
+        // folder is looked into again once (a folder is otherwise only when its date changes).
+        conn.execute_batch("BEGIN; UPDATE folders SET mtime = 0; PRAGMA user_version = 5; COMMIT;")?;
+    }
     Ok(())
 }
 

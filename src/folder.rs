@@ -10,11 +10,26 @@ pub const EXTENSIONS: &[&str] = &[
     "ppm", "pgm", "pbm", "pam", "pnm", "heic", "heif", "hif", "avif",
 ];
 
+/// A picture by its name, else (a name without a picture's ending, as a download's can be) by
+/// its first bytes.
 pub fn is_picture(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
         || crate::raw::is_raw(path)
+        || format_by_content(path).is_some()
+        || crate::heif::kind(path).is_some()
+}
+
+/// The format a file's first bytes say, if it is one Snaps reads (by the image crate: HEIC and
+/// AVIF are `heif::kind`).
+pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
+    use image::ImageFormat as F;
+    use std::io::Read;
+    let mut head = [0u8; 32];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let f = image::guess_format(&head[..n]).ok()?;
+    matches!(f, F::Jpeg | F::Png | F::WebP | F::Gif | F::Bmp | F::Tiff | F::Ico | F::Qoi | F::Pnm).then_some(f)
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -140,6 +155,25 @@ mod tests {
         std::fs::create_dir(d.path().join("sub.png")).unwrap();
         let names: Vec<String> = pictures_in(d.path()).unwrap().iter().map(|p| name_of(p)).collect();
         assert_eq!(names, ["b9.png", "b10.JPG", "c.webp"]);
+    }
+
+    /// A picture whose name lost its ending (a download's `…&utm_content=original`) is found by
+    /// its first bytes; other files without one aren't.
+    #[test]
+    fn finds_pictures_by_content() {
+        let d = TempDir::new("by-content");
+        let mut jpeg = vec![];
+        image::RgbImage::new(4, 4)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        std::fs::write(d.path().join("tree.org&utm_content=original"), &jpeg).unwrap();
+        std::fs::write(d.path().join("README"), b"just words").unwrap();
+        std::fs::write(d.path().join("clip.mp4"), b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom").unwrap();
+        let names: Vec<String> = pictures_in(d.path()).unwrap().iter().map(|p| name_of(p)).collect();
+        assert_eq!(names, ["tree.org&utm_content=original"]);
+        let p = d.path().join("tree.org&utm_content=original");
+        assert_eq!(crate::decode::name_by_path(&p), Some("JPEG"));
+        assert!(crate::turn::can_turn(&p));
     }
 
     #[test]
