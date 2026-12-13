@@ -68,6 +68,7 @@ pub const KEYS: &[Key] = &[
     listed(LIBRARY, "Choose all", "<Ctrl>a"),
     listed(LIBRARY, "To the sidebar and the header bar", "Tab <Shift>Tab"),
 
+    listed(ORGANISING, "Picture menu", "Menu <Shift>F10"),
     listed(ORGANISING, "Rate 1 to 5 stars", "<Ctrl>1 <Ctrl>5"),
     bound("pic.rate-1", &["<Ctrl>1"]),
     bound("pic.rate-2", &["<Ctrl>2"]),

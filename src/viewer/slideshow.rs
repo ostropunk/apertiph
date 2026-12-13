@@ -32,6 +32,7 @@ impl Viewer {
         self.slideshow.set(Some(secs.max(1)));
         self.window.fullscreen();
         self.schedule_slide();
+        self.update_play();
         let n = self.files.borrow().len();
         self.announce(&format!(
             "Slideshow of {n} pictures, every {secs} seconds. Space pauses, Escape stops."
@@ -48,12 +49,14 @@ impl Viewer {
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
         }
+        self.update_play();
         self.announce("Slideshow stopped");
     }
 
     pub(super) fn toggle_pause(self: &Rc<Self>) {
         if let Some(t) = self.slideshow_timer.take() {
             t.remove();
+            self.update_play();
             self.announce("Slideshow paused");
         } else {
             self.schedule_slide();
@@ -80,5 +83,6 @@ impl Viewer {
             v.show_current();
         });
         *self.slideshow_timer.borrow_mut() = Some(id);
+        self.update_play();
     }
 }

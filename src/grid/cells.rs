@@ -4,7 +4,8 @@ use super::*;
 
 impl LibraryView {
     pub(super) fn setup_grid_factory(self: &Rc<Self>, factory: &gtk::SignalListItemFactory) {
-        factory.connect_setup(|_, item| {
+        let weak = Rc::downgrade(self);
+        factory.connect_setup(move |_, item| {
             let item = item.downcast_ref::<gtk::ListItem>().unwrap();
             let picture = gtk::Picture::builder()
                 .content_fit(gtk::ContentFit::Contain)
@@ -27,6 +28,25 @@ impl LibraryView {
             b.append(&picture);
             b.append(&label);
             b.append(&marks);
+            // The picture menu on a right click or a long press: for this picture, chosen first
+            // unless it's one of those chosen already.
+            let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+            let (w, it, bx) = (weak.clone(), item.downgrade(), b.downgrade());
+            click.connect_pressed(move |g, _, x, y| {
+                g.set_state(gtk::EventSequenceState::Claimed);
+                if let (Some(v), Some(it), Some(bx)) = (w.upgrade(), it.upgrade(), bx.upgrade()) {
+                    v.menu_on(&it, &bx, x, y);
+                }
+            });
+            b.add_controller(click);
+            let press = gtk::GestureLongPress::builder().touch_only(true).build();
+            let (w, it, bx) = (weak.clone(), item.downgrade(), b.downgrade());
+            press.connect_pressed(move |_, x, y| {
+                if let (Some(v), Some(it), Some(bx)) = (w.upgrade(), it.upgrade(), bx.upgrade()) {
+                    v.menu_on(&it, &bx, x, y);
+                }
+            });
+            b.add_controller(press);
             item.set_child(Some(&b));
         });
         let weak = Rc::downgrade(self);
@@ -102,6 +122,29 @@ impl LibraryView {
                 f(files, pos as usize);
             }
         });
+    }
+
+    /// The picture menu over a cell, at (x, y) in `cell`.
+    fn menu_on(&self, item: &gtk::ListItem, cell: &gtk::Box, x: f64, y: f64) {
+        let pos = item.position();
+        if pos == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        if !self.grid_sel.is_selected(pos) {
+            self.grid_sel.select_item(pos, true);
+        }
+        crate::organise::popup_menu(cell, &crate::organise::picture_menu(true), x, y);
+    }
+
+    /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
+    pub(super) fn menu_from_keys(&self) -> bool {
+        let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) else { return false };
+        if !focus.is_ancestor(&self.grid) || self.grid_sel.selection().is_empty() {
+            return false;
+        }
+        let (w, h) = (focus.width() as f64, focus.height() as f64);
+        crate::organise::popup_menu(&focus, &crate::organise::picture_menu(true), w / 2.0, h / 2.0);
+        true
     }
 
     /// What the grid shows for a picture it can't make a thumbnail of.

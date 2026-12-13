@@ -112,7 +112,7 @@ impl Organiser {
                 o.turn(done.clone(), 4 - by, None);
             }
         });
-        self.toasts.add_toast(toast);
+        self.toast(toast);
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 }

@@ -40,6 +40,44 @@ if "--selected" in sys.argv:
     count(app)
     print(f"selected: {n[0]}")
     sys.exit(0)
+if "--press" in sys.argv:
+    # Presses the first shown button with this name, as a screen reader would (its action).
+    want = sys.argv[sys.argv.index("--press") + 1]
+    done = []
+    def press(o, depth=0):
+        if o is None or depth > 40 or done: return
+        st = o.get_state_set()
+        if o.get_name() == want and st.contains(Atspi.StateType.SHOWING):
+            act = o.get_action_iface()
+            if act and act.get_n_actions() > 0:
+                act.do_action(0); done.append(1); return
+        for i in range(o.get_child_count()):
+            press(o.get_child_at_index(i), depth + 1)
+    press(app)
+    sys.exit(0 if done else 1)
+if "--where" in sys.argv:
+    # The screen middle (x y) of the first shown part with this name: its place in the window
+    # (AT-SPI on Wayland knows no more) plus the window's place (Hyprland's).
+    import json, subprocess
+    want = sys.argv[sys.argv.index("--where") + 1]
+    found = []
+    def look(o, depth=0):
+        if o is None or depth > 40 or found: return
+        st = o.get_state_set()
+        if o.get_name() == want and st.contains(Atspi.StateType.SHOWING) and st.contains(Atspi.StateType.VISIBLE):
+            e = o.get_extents(Atspi.CoordType.WINDOW)
+            if e.width > 0 and e.height > 0:
+                found.append((e.x + e.width // 2, e.y + e.height // 2))
+                return
+        for i in range(o.get_child_count()):
+            look(o.get_child_at_index(i), depth + 1)
+    look(app)
+    if not found: sys.exit(1)
+    wins = [c for c in json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
+            if c.get("class") == "io.github.ostropunk.Snaps"]
+    wx, wy = (wins[0]["at"] if wins else (0, 0))
+    print(f"{found[0][0] + wx} {found[0][1] + wy}")
+    sys.exit(0)
 if "--focus" in sys.argv:
     # Only what has the keyboard focus.
     def find(o, depth=0):

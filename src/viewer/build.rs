@@ -16,6 +16,8 @@ pub(super) struct Widgets {
     pub info_box: gtk::Box,
     pub zoom_button: gtk::Button,
     pub actions: gio::SimpleActionGroup,
+    pub overlay: gtk::Overlay,
+    pub controls: controls::Controls,
 }
 
 pub(super) fn widgets() -> Widgets {
@@ -98,8 +100,9 @@ pub(super) fn widgets() -> Widgets {
         .build();
     let info_scroller =
         gtk::ScrolledWindow::builder().child(&info_box).hscrollbar_policy(gtk::PolicyType::Never).build();
+    let (overlay, controls) = controls::build(&stack);
     let split = adw::OverlaySplitView::builder()
-        .content(&stack)
+        .content(&overlay)
         .sidebar(&info_scroller)
         .sidebar_position(gtk::PackType::End)
         .show_sidebar(false)
@@ -128,6 +131,8 @@ pub(super) fn widgets() -> Widgets {
         info_box,
         zoom_button,
         actions,
+        overlay,
+        controls,
     }
 }
 

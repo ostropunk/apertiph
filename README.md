@@ -16,16 +16,20 @@ list on the left holds: **Library** (All Pictures, Favourites, Recently Added, R
 **Albums**, **Folders** (the folder tree) or **Dates** (years and months); each tab remembers what
 it showed, and Snaps opens on the tab used last. The list chooses what the grid shows, newest first (by the date the picture was
 taken, else the file's date); ☰ → Sort By sorts by date taken, file name, rating or date added,
-with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. Removing
+with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. In the viewer, moving the pointer brings up a see-through bar
+along the bottom: previous, the slideshow (start, pause, stop), next, and turn left / right; it
+fades out when the pointer rests. Removing
 a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
-use the picture menu (☰ or F10) or its keys. Ratings, favourites, tags and albums live in the
+use the picture menu (☰ or F10; or right-click a picture, long-press it, or press Menu or
+Shift+F10) or its keys. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Turn, copy, move, rename and trash do change files, and only
 when you ask. + makes a new album.
 
 **Turning** (r, Shift+r) turns the file itself, so every app shows it turned: in the viewer the
-picture turns at once and its file once you stop pressing; in the grid, the chosen pictures. A
+picture turns at once and its file once you stop pressing; in the grid, the chosen pictures (also
+the two turn buttons at the left of the header bar). A
 camera's orientation tag counts: a picture turns from the way it is shown. Nothing is lost:
 JPEG is turned losslessly (libjpeg-turbo moves its blocks; a picture whose size isn't a whole
 number of blocks loses a strip of a few pixels at one edge, and Snaps says so); PNG, lossless
@@ -39,6 +43,7 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | Ctrl+d | favourite (again: not a favourite) |
 | r / Shift+r | turn the file right / left |
 | Ctrl+z | undo the last turn |
+| Menu / Shift+F10 | the picture menu |
 | Ctrl+t | tags |
 | Ctrl+l | add to an album |
 | F2 | rename |
@@ -165,7 +170,12 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   lines for what didn't work; `tests/organise-shots.sh target/release/snaps DIR OUT` rates, tags,
   makes an album, renames, copies, moves and trashes, checking the library file and the disk (it
   also needs ydotool); `tests/turn-shots.sh target/release/snaps DIR OUT` turns pictures in the
-  grid and the viewer and undoes, checking the files with ImageMagick; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
+  grid and the viewer and undoes, checking the files with ImageMagick; `tests/controls-shots.sh
+  target/release/snaps DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
+  room for a toast), the picture menu on a right click and the Menu key, and the grid's turn
+  buttons (it moves the pointer with Hyprland and ydotool);
+  `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
+  XMP sidecars, and exports and imports; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
   line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.

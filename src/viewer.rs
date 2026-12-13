@@ -3,6 +3,7 @@
 //! `loading`, `zooming`, `slideshow`, `info_panel`, `input`.
 
 mod build;
+mod controls;
 mod info_panel;
 mod input;
 mod loading;
@@ -74,6 +75,9 @@ pub struct Viewer {
     on_current: RefCell<Vec<CurrentFn>>,
     /// Turning the picture on screen (see `turning`).
     turns: turning::Turns,
+    /// The bar over the picture (see `controls`).
+    overlay: gtk::Overlay,
+    controls: controls::Controls,
 }
 
 fn file_name(path: &Path) -> String {
@@ -99,6 +103,8 @@ impl Viewer {
             info_box,
             zoom_button,
             actions,
+            overlay,
+            controls,
         } = build::widgets();
 
         let viewer = Rc::new(Viewer {
@@ -130,9 +136,12 @@ impl Viewer {
             slideshow_timer: RefCell::default(),
             on_current: RefCell::default(),
             turns: turning::Turns::default(),
+            overlay,
+            controls,
         });
         viewer.add_actions();
         viewer.add_picture_actions();
+        viewer.connect_controls();
         // When the page has slid in, the focus may have gone elsewhere (the grid that had it
         // was hidden, and GTK moved it on, to a toast for one): into the page, where its keys work.
         let weak = Rc::downgrade(&viewer);

@@ -131,6 +131,17 @@ pub(super) fn widgets() -> Widgets {
         .build();
     menu_button.update_property(&[gtk::accessible::Property::Label("Picture menu")]);
     content_header.pack_end(&menu_button);
+    // Turning the chosen pictures, in sight.
+    let turns = gtk::Box::builder().css_classes(["linked"]).build();
+    for (icon, label, action) in [
+        ("snaps-turn-left-symbolic", "Turn left (Shift+R)", "pic.turn-left"),
+        ("snaps-turn-right-symbolic", "Turn right (R)", "pic.turn-right"),
+    ] {
+        let b = gtk::Button::builder().icon_name(icon).tooltip_text(label).action_name(action).build();
+        b.update_property(&[gtk::accessible::Property::Label(label)]);
+        turns.append(&b);
+    }
+    content_header.pack_start(&turns);
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));

@@ -168,6 +168,16 @@ impl LibraryView {
         self.page.insert_action_group("pic", Some(&pic));
         *self.pic_actions.borrow_mut() = Some(pic);
         self.page.add_controller(crate::keys::page_keys("pic."));
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(v) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let mods = state & gtk::accelerator_get_default_mod_mask();
+            let asked = (key == gdk::Key::Menu && mods.is_empty())
+                || (key == gdk::Key::F10 && mods == gdk::ModifierType::SHIFT_MASK);
+            if asked && v.menu_from_keys() { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        self.page.add_controller(keys);
     }
 
     fn set_sort(&self, sort: library::Sort) {

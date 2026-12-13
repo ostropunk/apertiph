@@ -7,12 +7,12 @@ mod send;
 mod tags;
 mod turning;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use rusqlite::Connection;
 
 use crate::library;
@@ -81,6 +81,23 @@ pub fn picture_menu(in_album: bool) -> gio::Menu {
     menu
 }
 
+/// A menu at a point of `parent` (a right click, a long press, the Menu key); its actions are
+/// looked up from `parent` up, so the page's `pic` actions work.
+pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f64) -> gtk::PopoverMenu {
+    let popover = gtk::PopoverMenu::from_model(Some(menu));
+    popover.set_parent(parent);
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    // Gone once closed (after the chosen action has run).
+    popover.connect_closed(|p| {
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    popover.popup();
+    popover
+}
+
 /// The menu's Open items, for both pages' menus.
 pub fn open_menu() -> gio::Menu {
     let open = gio::Menu::new();
@@ -91,6 +108,7 @@ pub fn open_menu() -> gio::Menu {
 
 type Targets = Box<dyn Fn() -> Vec<PathBuf>>;
 type Listener = Box<dyn Fn(&Change)>;
+type ToastFn = Box<dyn Fn(bool)>;
 type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
 type Refill = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
@@ -101,6 +119,10 @@ pub struct Organiser {
     listeners: RefCell<Vec<Listener>>,
     /// The last turn, for Undo: the files and how far.
     last_turn: RefCell<Option<(Vec<PathBuf>, u32)>>,
+    /// Toasts shown or waiting, and who wants to know when there are some (the viewer's bar
+    /// makes room for them).
+    toasts_up: Rc<Cell<usize>>,
+    on_toasts: Rc<RefCell<Vec<ToastFn>>>,
 }
 
 fn name_of(p: &Path) -> String {
@@ -123,6 +145,8 @@ impl Organiser {
             toasts: toasts.clone(),
             listeners: RefCell::default(),
             last_turn: RefCell::default(),
+            toasts_up: Rc::default(),
+            on_toasts: Rc::default(),
         })
     }
 
@@ -134,6 +158,27 @@ impl Organiser {
         for l in self.listeners.borrow().iter() {
             l(&c);
         }
+    }
+
+    /// Told whenever toasts come up (true) or the last one goes (false).
+    pub fn connect_toasts(&self, f: impl Fn(bool) + 'static) {
+        self.on_toasts.borrow_mut().push(Box::new(f));
+    }
+
+    /// Shows a toast, counting it while it's up.
+    fn toast(&self, toast: adw::Toast) {
+        let (up, on) = (self.toasts_up.clone(), self.on_toasts.clone());
+        up.set(up.get() + 1);
+        if up.get() == 1 {
+            on.borrow().iter().for_each(|f| f(true));
+        }
+        toast.connect_dismissed(move |_| {
+            up.set(up.get().saturating_sub(1));
+            if up.get() == 0 {
+                on.borrow().iter().for_each(|f| f(false));
+            }
+        });
+        self.toasts.add_toast(toast);
     }
 
     /// The library's marks changed elsewhere (an import): the pages catch up.
@@ -148,7 +193,7 @@ impl Organiser {
 
     /// Says something: a toast on screen, and the same words to a screen reader.
     pub fn tell(&self, text: &str) {
-        self.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
+        self.toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 

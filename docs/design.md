@@ -30,6 +30,11 @@ One picture, filling the window.
 - Next/previous within the folder or album it was opened from (arrows, space, backspace).
 - Zoom: fit, 1:1, in/out with keys, pinch and wheel; pan by dragging or arrow keys while zoomed.
 - Turn the picture (the file, see Organising) and full screen.
+- A see-through bar along the bottom (previous, start/pause the slideshow, stop it, next, turn
+  left/right): it fades in when the pointer moves over the picture and out 2.5 s after it rests,
+  stays while the pointer or the focus is on it, and moves up above a toast.
+- The picture menu on a right click, a long press, or Menu / Shift+F10, in the viewer and on a
+  grid picture (which is chosen first unless it already is).
 - An info panel (key `i`): file name, size, dimensions, date taken, camera, place if the file has
   one, tags and rating.
 - Slideshow (F5, also from the grid: its pictures, from the chosen one): full screen, round and

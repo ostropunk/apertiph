@@ -52,6 +52,13 @@ impl Viewer {
                 | gdk::ModifierType::SUPER_MASK
                 | gdk::ModifierType::META_MASK;
             let plain = !state.intersects(mods);
+            // The picture menu from the keyboard: Menu, Shift+F10.
+            let menu_key = (key == gdk::Key::Menu && plain)
+                || (key == gdk::Key::F10 && state.intersection(mods) == gdk::ModifierType::SHIFT_MASK);
+            if menu_key && !in_sidebar && v.stack.visible_child_name().as_deref() == Some("picture") {
+                v.picture_menu_from_keys();
+                return glib::Propagation::Stop;
+            }
             if v.slideshow_running() && plain && !in_sidebar {
                 if key == gdk::Key::Escape {
                     v.stop_slideshow();
