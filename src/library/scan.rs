@@ -119,6 +119,7 @@ struct NewFile {
     folder: String,
     size: u64,
     mtime: i64,
+    arrived: i64,
 }
 
 /// Brings the library up to date with the folders. Only folders whose own date changed are
@@ -215,7 +216,7 @@ pub fn scan_with(
                 tx.execute(
                     "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint, added)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, now()],
+                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, nf.arrived],
                 )?;
                 report.added += 1;
             }
@@ -263,7 +264,13 @@ fn scan_folder(
                 )?;
                 report.updated += 1;
             }
-            None => new_files.push(NewFile { path: ps.to_string(), folder: dir.to_string(), size, mtime }),
+            None => new_files.push(NewFile {
+                path: ps.to_string(),
+                folder: dir.to_string(),
+                size,
+                mtime,
+                arrived: super::arrived_of(&meta),
+            }),
         }
     }
     for (path, &(_, _, missing)) in &known {

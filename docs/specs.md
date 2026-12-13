@@ -94,7 +94,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | Table | Holds |
 |---|---|
 | `roots` | the folders added to the library |
-| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` |
+| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
 

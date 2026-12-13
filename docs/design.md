@@ -66,7 +66,7 @@ Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 ove
 sidebar) choose what the sidebar lists; the chosen place's name and count sit above the sidebar.
 Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
 
-- **Library:** All Pictures, favourites, recently added (last 30 days), by rating ("3 stars and
+- **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.
 - **Albums:** the gathered albums, made in Snaps.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.

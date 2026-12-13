@@ -232,12 +232,35 @@ fn an_old_library_is_brought_up_to_date() {
         c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((added, rating), (42, 0));
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 3);
+    assert_eq!(v, 4);
     let folder: Option<String> =
         c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
     assert_eq!(folder, None); // the column is there
     drop(c);
     open(&db).unwrap(); // opening again changes nothing
+}
+
+/// Version 4: a picture first seen now, but on the disk since before, was added then.
+#[test]
+fn added_is_when_the_file_arrived() {
+    let d = TempDir::new("lib-arrived");
+    let pic = d.path().join("a.png");
+    std::fs::write(&pic, b"x").unwrap();
+    let arrived = super::arrived_of(&std::fs::metadata(&pic).unwrap());
+    assert!(arrived <= now());
+    let db = d.path().join("v3.db");
+    {
+        let c = open(&db).unwrap();
+        c.execute(
+            "INSERT INTO pictures (path, folder, size, mtime, fingerprint, added) VALUES (?1, '/x', 1, 1, 'f', ?2)",
+            rusqlite::params![pic.to_string_lossy(), now() + 1000],
+        )
+        .unwrap();
+        c.execute_batch("PRAGMA user_version = 3;").unwrap();
+    }
+    let c = open(&db).unwrap();
+    let added: i64 = c.query_row("SELECT added FROM pictures", [], |r| r.get(0)).unwrap();
+    assert_eq!(added, arrived);
 }
 
 #[test]

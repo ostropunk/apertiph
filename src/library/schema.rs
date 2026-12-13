@@ -55,5 +55,27 @@ pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
     if version < 3 {
         conn.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))?;
     }
+    if version < 4 {
+        added_by_arrival(conn)?;
+    }
     Ok(())
+}
+
+/// Version 4: `added` is when the file came to the computer (`arrived_of`), not when Snaps first
+/// saw it: pictures from a folder added to the library aren't all "Recently Added".
+fn added_by_arrival(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("BEGIN")?;
+    let rows: Vec<(i64, String)> = {
+        let mut st = conn.prepare("SELECT id, path FROM pictures")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+    };
+    for (id, path) in rows {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            conn.execute(
+                "UPDATE pictures SET added = MIN(COALESCE(added, ?2), ?2) WHERE id = ?1",
+                rusqlite::params![id, super::arrived_of(&meta)],
+            )?;
+        }
+    }
+    conn.execute_batch("PRAGMA user_version = 4; COMMIT;")
 }
