@@ -10,7 +10,7 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         add.connect_activate(move |_, _| {
             let Some(v) = weak.upgrade() else { return };
-            let dialog = gtk::FileDialog::builder().title("Add Folder to Library").modal(true).build();
+            let dialog = gtk::FileDialog::builder().title(t!("library.add_folder_title")).modal(true).build();
             glib::spawn_future_local(async move {
                 if let Some(path) =
                     dialog.select_folder_future(Some(&v.window)).await.ok().and_then(|f| f.path())
@@ -46,15 +46,15 @@ impl LibraryView {
         };
         group.add_action(&simple("new-album", |v| {
             let weak = Rc::downgrade(v);
-            v.organiser.ask_name("New Album", "Make", "", move |name| {
+            v.organiser.ask_name(&t!("albums.new_title"), &t!("albums.make"), "", move |name| {
                 let Some(v) = weak.upgrade() else { return };
                 match library::create_album(&v.conn, &name) {
                     Ok(Some(id)) => {
-                        v.organiser.tell(&format!("New album “{name}”: add pictures with Add to Album"));
+                        v.organiser.tell(&t!("albums.made", name = name));
                         v.show_view(View::Album(id), name.clone());
                     }
-                    Ok(None) => v.organiser.tell("An album has that name already"),
-                    Err(e) => v.organiser.tell(&format!("Couldn't make the album: {e}")),
+                    Ok(None) => v.organiser.tell(&t!("albums.name_taken_short")),
+                    Err(e) => v.organiser.tell(&t!("albums.couldnt_make", error = e)),
                 }
             });
         }));
@@ -67,16 +67,16 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             let (View::Album(id), old) = v.current.borrow().clone() else { return };
             let w = Rc::downgrade(&v);
-            v.organiser.ask_name(&format!("Rename “{old}”"), "Rename", &old, move |name| {
+            v.organiser.ask_name(&t!("files.rename_title", name = old), &t!("files.rename"), &old, move |name| {
                 let Some(v) = w.upgrade() else { return };
                 match library::rename_album(&v.conn, id, &name) {
                     Ok(true) => {
                         v.current.borrow_mut().1 = name.clone();
-                        v.organiser.tell(&format!("Album renamed to “{name}”"));
+                        v.organiser.tell(&t!("albums.renamed", name = name));
                         v.refresh();
                     }
-                    Ok(false) => v.organiser.tell("Another album has that name"),
-                    Err(e) => v.organiser.tell(&format!("Couldn't rename it: {e}")),
+                    Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
+                    Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
                 }
             });
         });
@@ -86,10 +86,10 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             let (View::Album(id), name) = v.current.borrow().clone() else { return };
             let dialog = adw::AlertDialog::new(
-                Some(&format!("Delete the album “{name}”?")),
-                Some("Its pictures stay where they are, with their tags and ratings."),
+                Some(&t!("albums.delete_title", name = name)),
+                Some(&t!("albums.delete_body")),
             );
-            dialog.add_responses(&[("cancel", "Cancel"), ("delete", "Delete Album")]);
+            dialog.add_responses(&[("cancel", &t!("common.cancel")), ("delete", &t!("albums.delete"))]);
             dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
             dialog.set_default_response(Some("cancel"));
             dialog.set_close_response("cancel");
@@ -97,8 +97,8 @@ impl LibraryView {
             dialog.connect_response(None, move |_, r| {
                 if let Some(v) = w.upgrade().filter(|_| r == "delete") {
                     let _ = library::delete_album(&v.conn, id);
-                    *v.current.borrow_mut() = (View::All, "All Pictures".into());
-                    v.organiser.tell(&format!("Album “{name}” deleted"));
+                    *v.current.borrow_mut() = (View::All, t!("place.all"));
+                    v.organiser.tell(&t!("albums.deleted", name = name));
                     v.refresh();
                 }
             });
@@ -147,7 +147,7 @@ impl LibraryView {
             a.connect_activate(move |_, _| {
                 if let Some(v) = weak.upgrade() {
                     v.tabs.set_visible_child_name(tab.key());
-                    v.organiser.announce(&format!("{} tab", tab.title()));
+                    v.organiser.announce(&t!("tab.spoken", name = tab.title()));
                 }
             });
             group.add_action(&a);
@@ -199,13 +199,13 @@ impl LibraryView {
 
     pub(super) fn add_root(&self, path: PathBuf) {
         // Afterwards, all pictures: the new ones among them.
-        *self.current.borrow_mut() = (View::All, "All Pictures".into());
+        *self.current.borrow_mut() = (View::All, t!("place.all"));
         self.scanner.send(Command::AddRoot(path));
     }
 
     fn toml_filter() -> gio::ListStore {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Snaps exports (TOML)"));
+        filter.set_name(Some(&t!("transfer.filter")));
         filter.add_suffix("toml");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
@@ -215,8 +215,8 @@ impl LibraryView {
     /// Ratings, favourites, tags and albums into one file.
     fn export_dialog(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::builder()
-            .title("Export Library")
-            .accept_label("Export")
+            .title(t!("transfer.export_title"))
+            .accept_label(t!("transfer.export"))
             .initial_name("snaps-library.toml")
             .filters(&Self::toml_filter())
             .modal(true)
@@ -231,10 +231,10 @@ impl LibraryView {
                 transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
             })
             .await
-            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
                 Ok(text) => v.organiser.tell(&text),
-                Err(e) => v.organiser.tell(&format!("Couldn't export: {e}")),
+                Err(e) => v.organiser.tell(&t!("transfer.couldnt_export", error = e)),
             }
         });
     }
@@ -242,8 +242,8 @@ impl LibraryView {
     /// A file's marks into the library (added; nothing taken away).
     fn import_dialog(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::builder()
-            .title("Import Library")
-            .accept_label("Import")
+            .title(t!("transfer.import_title"))
+            .accept_label(t!("transfer.import"))
             .filters(&Self::toml_filter())
             .modal(true)
             .build();
@@ -257,13 +257,13 @@ impl LibraryView {
                 transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
             })
             .await
-            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
                 Ok(text) => {
                     v.organiser.tell(&text);
                     v.organiser.marks_changed();
                 }
-                Err(e) => v.organiser.tell(&format!("Couldn't import: {e}")),
+                Err(e) => v.organiser.tell(&t!("transfer.couldnt_import", error = e)),
             }
         });
     }
@@ -276,17 +276,17 @@ impl LibraryView {
         let Some(Place::Folder { node, root: true }) = self.selected_place() else { return };
         let name = Place::Folder { node: node.clone(), root: true }.label();
         let dialog = adw::AlertDialog::new(
-            Some(&format!("Remove “{name}” from the library?")),
-            Some("Its pictures stay where they are; Snaps just stops showing them here."),
+            Some(&t!("library.remove_title", name = name)),
+            Some(&t!("library.remove_body")),
         );
-        dialog.add_responses(&[("cancel", "Cancel"), ("remove", "Remove")]);
+        dialog.add_responses(&[("cancel", &t!("common.cancel")), ("remove", &t!("library.remove"))]);
         dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |_, response| {
             if let Some(v) = weak.upgrade().filter(|_| response == "remove") {
-                *v.current.borrow_mut() = (View::All, "All Pictures".into());
+                *v.current.borrow_mut() = (View::All, t!("place.all"));
                 v.scanner.send(Command::RemoveRoot(node.path.clone()));
             }
         });

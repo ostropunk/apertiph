@@ -1,0 +1,444 @@
+# Svenska. Hur man lägger till ett språk: README.md här. Nycklarna och {namnen} är de i en.toml.
+# Ord: picture = bild, library = bibliotek, rate = betygsätta, tag = tagg, rotate = rotera.
+
+[common]
+cancel = "Avbryt"
+choose = "Välj"
+menu = "Meny"
+name = "Namn"
+none_yet = "Inga än"
+
+[count]
+albums = { one = "{count} album", other = "{count} album" }
+pictures = { one = "{count} bild", other = "{count} bilder" }
+
+[menu]
+add_folder = "Lägg till mapp i biblioteket…"
+add_to_album = "Lägg i album…"
+copy_to = "Kopiera till mapp…"
+delete_album = "Ta bort album…"
+export = "Exportera biblioteket…"
+favourite = "Favorit"
+import = "Importera bibliotek…"
+move_to = "Flytta till mapp…"
+new_album = "Nytt album…"
+no_rating = "Inget betyg"
+open_folder = "Öppna mapp…"
+open_picture = "Öppna bild…"
+rating = "Betyg"
+remove_from_album = "Ta ur det här albumet"
+rename = "Byt namn…"
+rename_album = "Byt namn på albumet…"
+reverse = "Omvänd ordning"
+rotate_left = "Rotera åt vänster"
+rotate_right = "Rotera åt höger"
+select_all = "Markera alla"
+send_to = "Skicka till…"
+shortcuts = "Kortkommandon"
+sidecars = "Skriv XMP-sidofiler"
+sort_by = "Sortera efter"
+stars = { one = "{count} stjärna", other = "{count} stjärnor" }
+tags = "Taggar…"
+trash = "Flytta till papperskorgen"
+
+[marks]
+choose_first = "Välj en bild först"
+couldnt_save = "Kunde inte spara det: {error}"
+couldnt_write_sidecar = "Kunde inte skriva XMP-sidofilen: {error}"
+favourites = "Favoriter: {pictures}"
+no_longer_favourites = "Inte längre favoriter: {pictures}"
+not_in_library = "De här bilderna finns inte i biblioteket: lägg till deras mapp först"
+rated = { one = "Betyg {count} stjärna: {pictures}", other = "Betyg {count} stjärnor: {pictures}" }
+rating_removed = "Betyget borttaget från {pictures}"
+taken_out_of_album = "Tagna ur albumet: {pictures}"
+
+[albums]
+add_folders = { one = "Lägg till dess mapp", other = "Lägg till deras mappar" }
+add_title = { one = "Lägg {count} bild i ett album", other = "Lägg {count} bilder i ett album" }
+albums = "Album"
+another_has_name = "Ett annat album heter så"
+cancelled = "Avbrutet: inget lades till"
+change = "Byt…"
+change_folder = "Byt mapp"
+copy = "Kopiera"
+copy_or_move_into = "Kopiera eller flytta till"
+couldnt_make = "Kunde inte skapa albumet: {error}"
+delete = "Ta bort album"
+delete_body = "Bilderna ligger kvar där de är, med sina taggar och betyg."
+delete_title = "Ta bort albumet ”{name}”?"
+deleted = "Albumet ”{name}” är borttaget"
+folder_outside = "”{name}” finns inte i biblioteket: välj en av dess mappar"
+has_to_ask = "Snaps behöver fråga om bilder utanför biblioteket"
+into = "Till"
+made = "Nytt album ”{name}”: lägg i bilder med Lägg i album"
+make = "Skapa"
+move = "Flytta"
+name_taken = "Ett album heter redan så: välj det i listan"
+name_taken_short = "Ett album heter redan så"
+needs_name = "Ett album behöver ett namn"
+new_album = "Nytt album"
+new_title = "Nytt album"
+no_library_folder = "Ingen biblioteksmapp än: lägg till en först"
+no_such = "Inget album heter ”{name}”"
+none_yet = "Inga än: ge ett nytt ett namn ovan"
+outside_body = { one = "Albumet ”{album}” rymmer bara bilder från ditt bibliotek. Kopiera eller flytta den till en biblioteksmapp, eller lägg till mappen den ligger i i biblioteket.", other = "Albumet ”{album}” rymmer bara bilder från ditt bibliotek. Kopiera eller flytta dem till en biblioteksmapp, eller lägg till mapparna de ligger i i biblioteket." }
+outside_many = { one = "{count} bild finns inte i ditt bibliotek", other = "{count} bilder finns inte i ditt bibliotek" }
+outside_one = "”{name}” finns inte i ditt bibliotek"
+renamed = "Albumet heter nu ”{name}”"
+
+[tags]
+add = "Lägg till ”{name}”"
+add_spoken = "Lägg till taggen {name}"
+new_tag = "Ny tagg"
+other = "Andra taggar"
+other_note = "Används på andra bilder"
+remove = "Ta bort ”{name}”"
+remove_spoken = "Ta bort taggen {name}"
+removed = "Taggen ”{name}” borttagen"
+tagged = "Taggade ”{name}”: {pictures}"
+tags = "Taggar"
+title_many = "Taggar för {pictures}"
+title_one = "Taggar för ”{name}”"
+
+[files]
+copied_to = "{pictures} kopierade till ”{folder}”"
+copy_here = "Kopiera hit"
+copy_title = "Kopiera {pictures} till…"
+couldnt_rename = "Kunde inte byta namn: {error}"
+move_here = "Flytta hit"
+move_title = "Flytta {pictures} till…"
+moved_to = "{pictures} flyttade till ”{folder}”"
+no_slash = "Ett namn kan inte innehålla ”/”"
+partly_done = "{done} av {of} klara; {error}"
+rename = "Byt namn"
+rename_title = "Byt namn på ”{name}”"
+renamed = "Heter nu ”{name}”"
+there_already = "”{name}” finns redan där"
+trash_body = { one = "Du kan få tillbaka den från papperskorgen.", other = "Du kan få tillbaka dem från papperskorgen." }
+trash_many = { one = "Flytta {count} bild till papperskorgen?", other = "Flytta {count} bilder till papperskorgen?" }
+trash_one = "Flytta ”{name}” till papperskorgen?"
+trashed = "{pictures} i papperskorgen"
+trashed_error = "{pictures} i papperskorgen; {error}"
+
+[send]
+couldnt = "Kunde inte skicka: {error}"
+failed = "Kunde inte skicka: delningskommandot misslyckades"
+no_command = "Inget att skicka med: ange share-command i settings.toml"
+sent = "Skickad vidare: vart frågas där"
+
+[rotate]
+and = "{text}, {more}"
+back = "Roterad tillbaka"
+couldnt = "Kunde inte rotera ”{name}”: {error}"
+degrees = "Roterad {degrees} grader"
+degrees_screen = "Roterad {degrees} grader, bara på skärmen"
+half_many = { one = "Roterade {count} bild 180°", other = "Roterade {count} bilder 180°" }
+half_one = "Roterade ”{name}” 180°"
+left_button = "Rotera åt vänster (Shift+R)"
+left_many = { one = "Roterade {count} bild åt vänster", other = "Roterade {count} bilder åt vänster" }
+left_one = "Roterade ”{name}” åt vänster"
+right_button = "Rotera åt höger (R)"
+right_many = { one = "Roterade {count} bild åt höger", other = "Roterade {count} bilder åt höger" }
+right_one = "Roterade ”{name}” åt höger"
+tagged_many = { one = "{count} bara med orienteringstaggen (vissa appar struntar i den)", other = "{count} bara med orienteringstaggen (vissa appar struntar i den)" }
+tagged_one = "med sin orienteringstagg (vissa appar struntar i den)"
+this_kind = "den här sortens"
+trimmed_many = { one = "{count} beskuren med några pixlar", other = "{count} beskurna med några pixlar" }
+trimmed_one = "några pixlar beskurna från en kant"
+unsupported = "Rotering stöds inte för {format}-filer: roterad bara på skärmen"
+
+[undo]
+copies_in_trash = "{text} (kopiorna ligger i papperskorgen)"
+couldnt = "Kunde inte ångra det: {error}"
+couldnt_all = "Kunde inte ångra allt: {error}"
+not_in_trash = "”{name}” finns inte i papperskorgen"
+nothing = "Inget att ångra"
+there_again = "”{name}” finns där igen"
+undo = "Ångra"
+undone = "Ångrat: {text}"
+
+[sentence]
+then = "{text}. {more}"
+
+[tab]
+albums = "Album"
+dates = "Datum"
+folders = "Mappar"
+library = "Bibliotek"
+spoken = "Fliken {name}"
+tooltip = "{name} ({key})"
+
+[place]
+all = "Alla bilder"
+favourites = "Favoriter"
+ratings = "Betyg"
+recent = "Nyligen tillagda"
+stars_and_up = { one = "{count} stjärna och uppåt", other = "{count} stjärnor och uppåt" }
+
+[empty]
+album = "”{name}” är tomt"
+album_note = "Välj bilder någon annanstans, sedan Lägg i album i bildmenyn (Ctrl+L)."
+folder = "Inga bilder i ”{name}”"
+folder_note = "Dess undermappar kan ha några: de finns i listan till vänster."
+here = "Inga bilder här"
+no_albums = "Inga album än"
+no_albums_note = "Välj bilder, sedan Lägg i album i bildmenyn (Ctrl+L)."
+no_dates = "Inga datum än"
+no_dates_note = "Bilder visas här efter datumet de togs."
+nothing = "Inget här än"
+
+[library]
+add_button = "Lägg till mapp eller album"
+add_button_spoken = "Lägg till mapp eller album"
+add_folder_title = "Lägg till mapp i biblioteket"
+busy = "Går igenom mapparna"
+not_a_folder = "”{name}” är ingen mapp i biblioteket"
+pictures = "Bilder"
+remove = "Ta bort"
+remove_body = "Bilderna ligger kvar där de är; Snaps slutar bara visa dem här."
+remove_button = "Ta bort mappen från biblioteket"
+remove_button_spoken = "Ta bort mappen från biblioteket"
+remove_title = "Ta bort ”{name}” från biblioteket?"
+
+[welcome]
+add = "Lägg till ”{name}”"
+choose = "Välj mapp…"
+text = "Lägg till mapparna dina bilder ligger i. Snaps läser dem; det ändrar dem inte."
+title = "Dina bilder"
+
+[sort]
+added = "Datum tillagd"
+name = "Filnamn"
+rating = "Betyg"
+taken = "Datum tagen"
+
+[cell]
+and = "{text}, {more}"
+favourite = "favorit"
+spoken = "{name}, {date}"
+
+[date]
+month_1 = "januari"
+month_10 = "oktober"
+month_11 = "november"
+month_12 = "december"
+month_2 = "februari"
+month_3 = "mars"
+month_4 = "april"
+month_5 = "maj"
+month_6 = "juni"
+month_7 = "juli"
+month_8 = "augusti"
+month_9 = "september"
+
+[viewer]
+already_there = "Redan där"
+cant_open = "Kan inte öppna det här"
+cant_show = "Kan inte visa bilden"
+controls = "Bildkontroller"
+decoder_stopped = "Avkodaren stannade oväntat."
+first = "Första bilden"
+fullscreen = "Helskärm"
+information = "Information"
+last = "Sista bilden"
+loading = "Läser in"
+next = "Nästa bild"
+nothing_open = "Ingen bild öppen"
+nothing_open_note = "Öppna en bild eller en mapp, eller släpp en här."
+of = "{index} av {count}"
+open_folder = "Öppna mapp"
+open_picture = "Öppna bild"
+picture = "Bild"
+previous = "Föregående bild"
+what_error = "{what}: {error}"
+window_title = "{name} – Snaps"
+
+[info]
+bytes = { one = "{count} byte", other = "{count} byte" }
+field.aperture = "Bländare"
+field.camera = "Kamera"
+field.dimensions = "Mått"
+field.exposure = "Exponering"
+field.focal_length = "Brännvidd"
+field.folder = "Mapp"
+field.format = "Format"
+field.frames = "Bildrutor"
+field.iso = "ISO"
+field.lens = "Objektiv"
+field.modified = "Ändrad"
+field.name = "Namn"
+field.place = "Plats"
+field.size = "Storlek"
+field.taken = "Tagen"
+in_library = "I biblioteket"
+list_comma = ", "
+no = "Nej"
+none = "Inga"
+not_in_library = "Inte i biblioteket: lägg till dess mapp för att betygsätta den, tagga den eller lägga den i ett album."
+nothing_open = "Ingen bild öppen."
+yes = "Ja"
+
+[zoom]
+fitted = "Zoom {percent}, anpassad till fönstret. Tryck för 100 %"
+in = "Zooma in"
+out = "Zooma ut"
+zoomed = "Zoom {percent}. Tryck för att anpassa till fönstret"
+
+[slideshow]
+go_on = "Fortsätt bildspelet (Mellanslag)"
+goes_on = "Bildspelet fortsätter"
+interval = "Bildspelets tempo"
+no_pictures = "Inga bilder för ett bildspel"
+pause = "Pausa bildspelet (Mellanslag)"
+paused = "Bildspelet pausat"
+seconds = { one = "{count} sekund", other = "{count} sekunder" }
+start = "Starta bildspel (F5)"
+started = { one = "Bildspel med {count} bild, var {every}. Mellanslag pausar, Escape stoppar.", other = "Bildspel med {count} bilder, var {every}. Mellanslag pausar, Escape stoppar." }
+stop = "Stoppa bildspelet (Escape)"
+stopped = "Bildspelet stoppat"
+
+[transfer]
+albums_made = { one = "{count} album skapat", other = "{count} album skapade" }
+and_albums = "{text}, {more}"
+and_missing = "{text}; {more}"
+and_moved = "{text} ({more})"
+couldnt_export = "Kunde inte exportera: {error}"
+couldnt_import = "Kunde inte importera: {error}"
+export = "Exportera"
+export_title = "Exportera biblioteket"
+exported = "Exporterade {pictures} och {albums} till {file}"
+filter = "Exporter från Snaps (TOML)"
+import = "Importera"
+import_title = "Importera bibliotek"
+imported = "Importerade markeringarna för {pictures}"
+missing = { one = "{count} bild finns inte i det här biblioteket", other = "{count} bilder finns inte i det här biblioteket" }
+moved = { one = "{count} hittad där den flyttats", other = "{count} hittade där de flyttats" }
+newer = "filen kommer från en nyare Snaps (version {version})"
+not_export = "filen är ingen export från Snaps: {error}"
+
+[bring]
+added = { one = "{count} bild lagd i albumet ”{album}”", other = "{count} bilder lagda i albumet ”{album}”" }
+already_all = "Alla finns redan i albumet ”{album}”"
+already_one = "Finns redan i albumet ”{album}”"
+file_error = "”{name}”: {error}"
+library_error = "Biblioteket: {error}"
+name_taken = "Albumets namn är upptaget"
+no_pictures = "Inga bilder angivna"
+not_a_file = "”{name}” är inte en fil"
+not_a_picture = "”{name}” är inte en bild Snaps kan visa"
+
+[turn]
+animated = "den är animerad"
+damaged = "{format}-filen är skadad"
+extra = "den rymmer mer än en bild (ett rörligt foto eller en djupkarta), som rotering skulle tappa"
+no_data = "inga bilddata i den"
+no_tag = "den har ingen orienteringstagg att ändra"
+these = "de här"
+too_big = "för stor"
+unsupported = "rotering stöds inte för {format}-filer"
+
+[decode]
+broken = "en trasig bild"
+broken_preview = "en trasig förhandsvisning"
+libraw_start = "LibRaw kunde inte starta"
+name_not_utf8 = "filnamnet är inte UTF-8"
+no_frames = "bilden har inga bildrutor"
+no_preview = "ingen förhandsvisning i filen: {error}"
+preview_form = "förhandsvisningen har en form Snaps inte kan läsa"
+
+[thumbs]
+cant_read = "kan inte läsa bilden"
+gone = "filen är borta"
+not_local = "inte en lokal fil"
+
+[keys]
+add_to_album = "Lägg i album"
+back_to_the_library = "Tillbaka till biblioteket"
+choose_all = "Välj alla"
+choose_more_pictures = "Välj fler bilder"
+close = "Stäng"
+copy_to_folder = "Kopiera till mapp"
+favourite = "Favorit"
+first_picture = "Första bilden"
+fit_to_window = "Anpassa till fönstret"
+full_screen = "Helskärm"
+information = "Information"
+keyboard_shortcuts = "Kortkommandon"
+last_picture = "Sista bilden"
+move_a_zoomed_picture = "Flytta en inzoomad bild"
+move_to_folder = "Flytta till mapp"
+move_to_trash = "Flytta till papperskorgen"
+next_picture = "Nästa bild"
+no_rating = "Inget betyg"
+open_folder = "Öppna mapp"
+open_picture = "Öppna bild"
+open_the_picture = "Öppna bilden"
+pause_the_slideshow = "Pausa bildspelet"
+picture_menu = "Bildmeny (där pekaren eller fokus är)"
+previous_picture = "Föregående bild"
+rate_1_to_5_stars = "Betygsätt 1 till 5 stjärnor"
+rename = "Byt namn"
+rotate_left = "Rotera åt vänster (filen)"
+rotate_right = "Rotera åt höger (filen)"
+section.library = "Bibliotek"
+section.moving = "Bläddra"
+section.organising = "Ordna"
+section.window = "Fönster"
+section.zoom = "Zoom"
+send_to = "Skicka till (telefonen, urklipp …)"
+show_at_100 = "Visa i 100 %"
+sidebar_close_a_folder_or_up_to_the_one = "Sidopanel: stäng en mapp, eller upp till den den ligger i"
+sidebar_open_a_folder_or_into_it = "Sidopanel: öppna en mapp, eller gå in i den"
+slideshow = "Bildspel (igen: stoppa)"
+tabs_library_albums_folders_dates = "Flikar: Bibliotek, Album, Mappar, Datum"
+tags = "Taggar"
+the_menu = "Menyn (☰)"
+to_the_sidebar_and_the_header_bar = "Till sidopanelen och rubrikraden"
+undo = "Ångra"
+zoom_in = "Zooma in"
+zoom_out = "Zooma ut"
+
+[cli]
+about = "Visa och ordna bilder"
+add_folder = "Lägg till mapparna för bilder utanför biblioteket i biblioteket"
+add_to_album = "Lägg bilder i ett album (skapas om det inte finns), utan att öppna ett fönster"
+add_to_album_choose = "Fråga vilket album, i Snaps fönster"
+add_to_album_files = "Bilderna"
+add_to_album_long = "Lägg bilder i ett album (skapas om det inte finns), utan att öppna ett fönster.\n\nEtt album rymmer bara bilder från biblioteket. En bild utanför kopieras eller flyttas till en biblioteksmapp (albumet minns vilken), eller så läggs dess mapp till i biblioteket; utan --copy, --move eller --add-folder frågar Snaps. Med --choose och inget namn frågar Snaps vilket album, i sitt fönster."
+add_to_album_name = "Albumets namn (med --choose: inget, bara bilder)"
+add_to_album_to = "Biblioteksmappen att kopiera eller flytta till (minns för albumet)"
+after_help = "Med filer eller mappar: visar dem i fönstret som är öppet, eller öppnar ett."
+album = "Visa albumets bilder i rutnätet"
+copy = "Kopiera bilder utanför biblioteket till en biblioteksmapp"
+error_line = "snaps: {error}\n"
+export = "Skriv det bara biblioteket vet (betyg, favoriter, taggar, album) till en TOML-fil"
+export_file = "Filen att skriva"
+folder = "Visa den här biblioteksmappen i rutnätet"
+import = "Lägg till markeringarna i en fil från `snaps export` i biblioteket (inget tas bort)"
+import_file = "Filen att läsa"
+move = "Flytta bilder utanför biblioteket till en biblioteksmapp"
+paths = "Bilder eller mappar att visa"
+slideshow = "Visa bilder en efter en, i helskärm"
+slideshow_album = "Ett album i stället"
+slideshow_interval = "Sekunder per bild (standard: det senast valda i Snaps, annars 5)"
+slideshow_paths = "En mapp eller bilder (standard: det fönstret visar, annars alla bilder)"
+
+[dbus]
+bad_how = "how: ”{how}”, inte en av copy, move, add-folder, ask"
+no_method = "Ingen metod {method}"
+slideshow_both = "Slideshow: sökvägar eller ett album, inte båda"
+whole_paths = "”{path}”: ange hela sökvägar (från /)"
+wrong_arguments = "{method}: fel argument"
+
+[window]
+not_here = "inte här"
+not_library_folder = "Ingen biblioteksmapp: visas i visaren"
+
+[error]
+stumbled = "Snaps snubblade"
+
+[format]
+decimal_mark = ","
+
+[folder]
+no_such_file = "filen finns inte"

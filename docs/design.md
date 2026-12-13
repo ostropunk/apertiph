@@ -18,6 +18,10 @@ and how.
   the background.
 - **Keyboard and screen reader from the start.** Every action has a key; every control has a name
   that Orca reads. Nothing is reachable only by pointer.
+- **No words in the code** (user, 2026-12-13), like ostrobar: the code holds keys, the texts are
+  in a file a language, English the fallback; users add a language, or change a few texts, with a
+  file of their own. Whole sentences get a key (never pieced together), numbers their language's
+  plural forms.
 - **Nothing that can't be done shows** (user, 2026-12-13). A control or menu item appears only
   when it would do something: the grid's rotate buttons fade in once a picture is chosen; the
   menus hold only what applies (no greyed-out items); the viewer hides stepping and the slideshow

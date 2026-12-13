@@ -75,7 +75,7 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
             })
             .collect::<Vec<_>>();
         if frames.is_empty() {
-            return Err("the picture has no frames".into());
+            return Err(t!("decode.no_frames"));
         }
         let still = frames.len() == 1;
         let frames =

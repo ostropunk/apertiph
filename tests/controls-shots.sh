@@ -18,7 +18,7 @@ n=1; for f in "$H"/Pictures/*; do touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$
 J1=$(ls "$H"/Pictures/01-*); J4=$(ls "$H"/Pictures/04-*)
 pkill -x snaps; sleep 0.5
 start() {
-    XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
         setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
 }
 shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }

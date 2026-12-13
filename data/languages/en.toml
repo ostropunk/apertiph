@@ -1,0 +1,445 @@
+# English: every text Snaps shows, by key (the code asks for `section.key`). The other languages
+# follow this file; how to add one: README.md here. {name}: filled in by the code. A table of
+# number forms (one, other; some languages also zero, two, few, many) is chosen by {count}.
+
+[common]
+cancel = "Cancel"
+choose = "Choose"
+menu = "Menu"
+name = "Name"
+none_yet = "None yet"
+
+[count]
+albums = { one = "{count} album", other = "{count} albums" }
+pictures = { one = "{count} picture", other = "{count} pictures" }
+
+[menu]
+add_folder = "Add Folder to Library…"
+add_to_album = "Add to Album…"
+copy_to = "Copy to Folder…"
+delete_album = "Delete Album…"
+export = "Export Library…"
+favourite = "Favourite"
+import = "Import Library…"
+move_to = "Move to Folder…"
+new_album = "New Album…"
+no_rating = "No rating"
+open_folder = "Open Folder…"
+open_picture = "Open Picture…"
+rating = "Rating"
+remove_from_album = "Remove from This Album"
+rename = "Rename…"
+rename_album = "Rename Album…"
+reverse = "Reverse Order"
+rotate_left = "Rotate Left"
+rotate_right = "Rotate Right"
+select_all = "Select All"
+send_to = "Send To…"
+shortcuts = "Keyboard Shortcuts"
+sidecars = "Write XMP Sidecars"
+sort_by = "Sort By"
+stars = { one = "{count} star", other = "{count} stars" }
+tags = "Tags…"
+trash = "Move to Trash"
+
+[marks]
+choose_first = "Choose a picture first"
+couldnt_save = "Couldn't save that: {error}"
+couldnt_write_sidecar = "Couldn't write the XMP sidecar: {error}"
+favourites = "Favourites: {pictures}"
+no_longer_favourites = "No longer favourites: {pictures}"
+not_in_library = "These pictures aren't in the library: add their folder first"
+rated = { one = "Rated {count} star: {pictures}", other = "Rated {count} stars: {pictures}" }
+rating_removed = "Rating removed from {pictures}"
+taken_out_of_album = "Taken out of the album: {pictures}"
+
+[albums]
+add_folders = { one = "Add Its Folder", other = "Add Their Folders" }
+add_title = { one = "Add {count} picture to an Album", other = "Add {count} pictures to an Album" }
+albums = "Albums"
+another_has_name = "Another album has that name"
+cancelled = "Cancelled: nothing was added"
+change = "Change…"
+change_folder = "Change the folder"
+copy = "Copy"
+copy_or_move_into = "Copy or Move Into"
+couldnt_make = "Couldn't make the album: {error}"
+delete = "Delete Album"
+delete_body = "Its pictures stay where they are, with their tags and ratings."
+delete_title = "Delete the album “{name}”?"
+deleted = "Album “{name}” deleted"
+folder_outside = "“{name}” isn't in the library: pick one of its folders"
+has_to_ask = "Snaps has to ask about pictures from outside the library"
+into = "Into"
+made = "New album “{name}”: add pictures with Add to Album"
+make = "Make"
+move = "Move"
+name_taken = "An album has that name already: pick it from the list"
+name_taken_short = "An album has that name already"
+needs_name = "An album needs a name"
+new_album = "New album"
+new_title = "New Album"
+no_library_folder = "No library folder yet: add one first"
+no_such = "No album is called “{name}”"
+none_yet = "None yet: name a new one above"
+outside_body = { one = "The album “{album}” holds only pictures from your library. Copy or move it into a library folder, or add the folder it's in to the library.", other = "The album “{album}” holds only pictures from your library. Copy or move them into a library folder, or add the folders they're in to the library." }
+outside_many = { one = "{count} picture isn't in your library", other = "{count} pictures aren't in your library" }
+outside_one = "“{name}” isn't in your library"
+renamed = "Album renamed to “{name}”"
+
+[tags]
+add = "Add “{name}”"
+add_spoken = "Add tag {name}"
+new_tag = "New tag"
+other = "Other tags"
+other_note = "Used on other pictures"
+remove = "Remove “{name}”"
+remove_spoken = "Remove tag {name}"
+removed = "Tag “{name}” removed"
+tagged = "Tagged “{name}”: {pictures}"
+tags = "Tags"
+title_many = "Tags of {pictures}"
+title_one = "Tags of “{name}”"
+
+[files]
+copied_to = "{pictures} copied to “{folder}”"
+copy_here = "Copy Here"
+copy_title = "Copy {pictures} to…"
+couldnt_rename = "Couldn't rename it: {error}"
+move_here = "Move Here"
+move_title = "Move {pictures} to…"
+moved_to = "{pictures} moved to “{folder}”"
+no_slash = "A name can't hold “/”"
+partly_done = "{done} of {of} done; {error}"
+rename = "Rename"
+rename_title = "Rename “{name}”"
+renamed = "Renamed to “{name}”"
+there_already = "“{name}” is there already"
+trash_body = { one = "You can get it back from the trash.", other = "You can get them back from the trash." }
+trash_many = { one = "Move {count} picture to the trash?", other = "Move {count} pictures to the trash?" }
+trash_one = "Move “{name}” to the trash?"
+trashed = "{pictures} in the trash"
+trashed_error = "{pictures} in the trash; {error}"
+
+[send]
+couldnt = "Couldn't send: {error}"
+failed = "Couldn't send: the share command failed"
+no_command = "Nothing to send with: set share-command in settings.toml"
+sent = "Sent on: where to is asked there"
+
+[rotate]
+and = "{text}, {more}"
+back = "Rotated back"
+couldnt = "Couldn't rotate “{name}”: {error}"
+degrees = "Rotated {degrees} degrees"
+degrees_screen = "Rotated {degrees} degrees, on screen only"
+half_many = { one = "Rotated {count} picture 180°", other = "Rotated {count} pictures 180°" }
+half_one = "Rotated “{name}” 180°"
+left_button = "Rotate left (Shift+R)"
+left_many = { one = "Rotated {count} picture left", other = "Rotated {count} pictures left" }
+left_one = "Rotated “{name}” left"
+right_button = "Rotate right (R)"
+right_many = { one = "Rotated {count} picture right", other = "Rotated {count} pictures right" }
+right_one = "Rotated “{name}” right"
+tagged_many = { one = "{count} by orientation tag only (some apps ignore it)", other = "{count} by orientation tag only (some apps ignore it)" }
+tagged_one = "by its orientation tag (some apps ignore it)"
+this_kind = "this kind of"
+trimmed_many = { one = "{count} trimmed by a few pixels", other = "{count} trimmed by a few pixels" }
+trimmed_one = "a few pixels trimmed off an edge"
+unsupported = "Rotation isn't supported for {format} files: rotated on screen only"
+
+[undo]
+copies_in_trash = "{text} (the copies are in the trash)"
+couldnt = "Couldn't undo that: {error}"
+couldnt_all = "Couldn't undo it all: {error}"
+not_in_trash = "“{name}” isn't in the trash"
+nothing = "Nothing to undo"
+there_again = "“{name}” is there again"
+undo = "Undo"
+undone = "Undone: {text}"
+
+[sentence]
+then = "{text}. {more}"
+
+[tab]
+albums = "Albums"
+dates = "Dates"
+folders = "Folders"
+library = "Library"
+spoken = "{name} tab"
+tooltip = "{name} ({key})"
+
+[place]
+all = "All Pictures"
+favourites = "Favourites"
+ratings = "Ratings"
+recent = "Recently Added"
+stars_and_up = { one = "{count} star and up", other = "{count} stars and up" }
+
+[empty]
+album = "“{name}” is empty"
+album_note = "Choose pictures elsewhere, then Add to Album in the picture menu (Ctrl+L)."
+folder = "No pictures in “{name}”"
+folder_note = "Its sub-folders may have some: they are in the list on the left."
+here = "No pictures here"
+no_albums = "No albums yet"
+no_albums_note = "Choose pictures, then Add to Album in the picture menu (Ctrl+L)."
+no_dates = "No dates yet"
+no_dates_note = "Pictures show here by the date they were taken."
+nothing = "Nothing here yet"
+
+[library]
+add_button = "Add Folder or Album"
+add_button_spoken = "Add folder or album"
+add_folder_title = "Add Folder to Library"
+busy = "Looking through the folders"
+not_a_folder = "“{name}” isn't a folder in the library"
+pictures = "Pictures"
+remove = "Remove"
+remove_body = "Its pictures stay where they are; Snaps just stops showing them here."
+remove_button = "Remove Folder from Library"
+remove_button_spoken = "Remove folder from library"
+remove_title = "Remove “{name}” from the library?"
+
+[welcome]
+add = "Add “{name}”"
+choose = "Choose Folder…"
+text = "Add the folders your pictures are in. Snaps reads them; it doesn't change them."
+title = "Your Pictures"
+
+[sort]
+added = "Date Added"
+name = "File Name"
+rating = "Rating"
+taken = "Date Taken"
+
+[cell]
+and = "{text}, {more}"
+favourite = "favourite"
+spoken = "{name}, {date}"
+
+[date]
+month_1 = "January"
+month_10 = "October"
+month_11 = "November"
+month_12 = "December"
+month_2 = "February"
+month_3 = "March"
+month_4 = "April"
+month_5 = "May"
+month_6 = "June"
+month_7 = "July"
+month_8 = "August"
+month_9 = "September"
+
+[viewer]
+already_there = "Already there"
+cant_open = "Can't open this"
+cant_show = "Can't show this picture"
+controls = "Picture controls"
+decoder_stopped = "The decoder stopped unexpectedly."
+first = "First picture"
+fullscreen = "Full screen"
+information = "Information"
+last = "Last picture"
+loading = "Loading"
+next = "Next picture"
+nothing_open = "No picture open"
+nothing_open_note = "Open a picture or a folder, or drop one here."
+of = "{index} of {count}"
+open_folder = "Open Folder"
+open_picture = "Open Picture"
+picture = "Picture"
+previous = "Previous picture"
+what_error = "{what}: {error}"
+window_title = "{name} – Snaps"
+
+[info]
+bytes = { one = "{count} byte", other = "{count} bytes" }
+field.aperture = "Aperture"
+field.camera = "Camera"
+field.dimensions = "Dimensions"
+field.exposure = "Exposure"
+field.focal_length = "Focal length"
+field.folder = "Folder"
+field.format = "Format"
+field.frames = "Frames"
+field.iso = "ISO"
+field.lens = "Lens"
+field.modified = "Modified"
+field.name = "Name"
+field.place = "Place"
+field.size = "Size"
+field.taken = "Taken"
+in_library = "In the Library"
+list_comma = ", "
+no = "No"
+none = "None"
+not_in_library = "Not in the library: add its folder to rate it, tag it or put it in an album."
+nothing_open = "No picture open."
+yes = "Yes"
+
+[zoom]
+fitted = "Zoom {percent}, fitted to the window. Press for 100%"
+in = "Zoom in"
+out = "Zoom out"
+zoomed = "Zoom {percent}. Press to fit the window"
+
+[slideshow]
+go_on = "Go on with the slideshow (Space)"
+goes_on = "Slideshow goes on"
+interval = "Slideshow Interval"
+no_pictures = "No pictures for a slideshow"
+pause = "Pause slideshow (Space)"
+paused = "Slideshow paused"
+seconds = { one = "{count} second", other = "{count} seconds" }
+start = "Start slideshow (F5)"
+started = { one = "Slideshow of {count} picture, every {every}. Space pauses, Escape stops.", other = "Slideshow of {count} pictures, every {every}. Space pauses, Escape stops." }
+stop = "Stop slideshow (Escape)"
+stopped = "Slideshow stopped"
+
+[transfer]
+albums_made = { one = "{count} album made", other = "{count} albums made" }
+and_albums = "{text}, {more}"
+and_missing = "{text}; {more}"
+and_moved = "{text} ({more})"
+couldnt_export = "Couldn't export: {error}"
+couldnt_import = "Couldn't import: {error}"
+export = "Export"
+export_title = "Export Library"
+exported = "Exported {pictures} and {albums} to {file}"
+filter = "Snaps exports (TOML)"
+import = "Import"
+import_title = "Import Library"
+imported = "Imported the marks of {pictures}"
+missing = { one = "{count} picture not in this library", other = "{count} pictures not in this library" }
+moved = { one = "{count} found where it had moved", other = "{count} found where they had moved" }
+newer = "the file is from a newer Snaps (version {version})"
+not_export = "the file isn't a Snaps export: {error}"
+
+[bring]
+added = { one = "{count} picture added to the album “{album}”", other = "{count} pictures added to the album “{album}”" }
+already_all = "All already in the album “{album}”"
+already_one = "Already in the album “{album}”"
+file_error = "“{name}”: {error}"
+library_error = "The library: {error}"
+name_taken = "The album's name is taken"
+no_pictures = "No pictures given"
+not_a_file = "“{name}” isn't a file"
+not_a_picture = "“{name}” isn't a picture Snaps can show"
+
+[turn]
+animated = "it's animated"
+damaged = "the {format} file is damaged"
+extra = "it holds more than one picture (a motion photo or a depth map), which rotating would lose"
+no_data = "no picture data in it"
+no_tag = "it has no orientation tag to change"
+these = "these"
+too_big = "too big"
+unsupported = "rotating isn't supported for {format} files"
+
+[decode]
+broken = "a broken picture"
+broken_preview = "a broken preview"
+libraw_start = "LibRaw couldn't start"
+name_not_utf8 = "the file name isn't UTF-8"
+no_frames = "the picture has no frames"
+no_preview = "no preview in the file: {error}"
+preview_form = "the preview is in a form Snaps can't read"
+
+[thumbs]
+cant_read = "can't read this picture"
+gone = "the file is gone"
+not_local = "not a local file"
+
+[keys]
+add_to_album = "Add to album"
+back_to_the_library = "Back to the library"
+choose_all = "Choose all"
+choose_more_pictures = "Choose more pictures"
+close = "Close"
+copy_to_folder = "Copy to folder"
+favourite = "Favourite"
+first_picture = "First picture"
+fit_to_window = "Fit to window"
+full_screen = "Full screen"
+information = "Information"
+keyboard_shortcuts = "Keyboard shortcuts"
+last_picture = "Last picture"
+move_a_zoomed_picture = "Move a zoomed picture"
+move_to_folder = "Move to folder"
+move_to_trash = "Move to trash"
+next_picture = "Next picture"
+no_rating = "No rating"
+open_folder = "Open folder"
+open_picture = "Open picture"
+open_the_picture = "Open the picture"
+pause_the_slideshow = "Pause the slideshow"
+picture_menu = "Picture menu (where the pointer or focus is)"
+previous_picture = "Previous picture"
+rate_1_to_5_stars = "Rate 1 to 5 stars"
+rename = "Rename"
+rotate_left = "Rotate left (the file)"
+rotate_right = "Rotate right (the file)"
+section.library = "Library"
+section.moving = "Moving"
+section.organising = "Organising"
+section.window = "Window"
+section.zoom = "Zoom"
+send_to = "Send to (the phone, the clipboard …)"
+show_at_100 = "Show at 100%"
+sidebar_close_a_folder_or_up_to_the_one = "Sidebar: close a folder, or up to the one it's in"
+sidebar_open_a_folder_or_into_it = "Sidebar: open a folder, or into it"
+slideshow = "Slideshow (again: stop)"
+tabs_library_albums_folders_dates = "Tabs: Library, Albums, Folders, Dates"
+tags = "Tags"
+the_menu = "The menu (☰)"
+to_the_sidebar_and_the_header_bar = "To the sidebar and the header bar"
+undo = "Undo"
+zoom_in = "Zoom in"
+zoom_out = "Zoom out"
+
+[cli]
+about = "View and organise pictures"
+add_folder = "Add the folders of pictures from outside the library to the library"
+add_to_album = "Put pictures into an album (made if it doesn't exist), without opening a window"
+add_to_album_choose = "Ask which album, in Snaps' window"
+add_to_album_files = "The pictures"
+add_to_album_long = "Put pictures into an album (made if it doesn't exist), without opening a window.\n\nAn album holds only pictures from the library. One from outside it is copied or moved into a library folder (the album remembers which), or its folder is added to the library; without --copy, --move or --add-folder Snaps asks. With --choose and no name, Snaps asks which album, in its window."
+add_to_album_name = "The album's name (with --choose: none, only pictures)"
+add_to_album_to = "The library folder to copy or move into (remembered for the album)"
+after_help = "With files or folders: shows them in the running window, or starts one."
+album = "Show this album's pictures in the grid"
+copy = "Copy pictures from outside the library into a library folder"
+error_line = "snaps: {error}\n"
+export = "Write what only the library knows (ratings, favourites, tags, albums) to a TOML file"
+export_file = "The file to write"
+folder = "Show this library folder in the grid"
+import = "Add the marks in a file made by `snaps export` to the library (nothing is taken away)"
+import_file = "The file to read"
+move = "Move pictures from outside the library into a library folder"
+paths = "Pictures or folders to show"
+slideshow = "Show pictures one after another, in full screen"
+slideshow_album = "An album instead"
+slideshow_interval = "Seconds per picture (default: the last one chosen in Snaps, else 5)"
+slideshow_paths = "A folder or pictures (default: what the window shows, else all pictures)"
+
+[dbus]
+bad_how = "how: “{how}”, not one of copy, move, add-folder, ask"
+no_method = "No method {method}"
+slideshow_both = "Slideshow: paths or an album, not both"
+whole_paths = "“{path}”: give whole paths (from /)"
+wrong_arguments = "{method}: wrong arguments"
+
+[window]
+not_here = "not here"
+not_library_folder = "Not a library folder: shown in the viewer"
+
+[error]
+stumbled = "Snaps stumbled"
+
+[format]
+decimal_mark = "."
+
+[folder]
+no_such_file = "no such file"

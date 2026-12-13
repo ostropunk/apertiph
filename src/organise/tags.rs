@@ -13,16 +13,16 @@ impl Organiser {
 
     pub(super) fn tags_dialog(self: &Rc<Self>, targets: Vec<PathBuf>) {
         let title = if targets.len() == 1 {
-            format!("Tags of “{}”", name_of(&targets[0]))
+            t!("tags.title_one", name = name_of(&targets[0]))
         } else {
-            format!("Tags of {}", count(targets.len()))
+            t!("tags.title_many", pictures = count(targets.len()))
         };
         let dialog = adw::Dialog::builder().title(&title).content_width(420).build();
-        let entry = adw::EntryRow::builder().title("New tag").show_apply_button(true).build();
-        let on = adw::PreferencesGroup::builder().title("Tags").build();
+        let entry = adw::EntryRow::builder().title(t!("tags.new_tag")).show_apply_button(true).build();
+        let on = adw::PreferencesGroup::builder().title(t!("tags.tags")).build();
         let other = adw::PreferencesGroup::builder()
-            .title("Other tags")
-            .description("Used on other pictures")
+            .title(t!("tags.other"))
+            .description(t!("tags.other_note"))
             .build();
         let page = adw::PreferencesPage::new();
         let add_group = adw::PreferencesGroup::new();
@@ -60,8 +60,8 @@ impl Organiser {
                     .valign(gtk::Align::Center)
                     .css_classes(["flat"])
                     .build();
-                b.set_tooltip_text(Some(&format!("Remove “{tag}”")));
-                b.update_property(&[gtk::accessible::Property::Label(&format!("Remove tag {tag}"))]);
+                b.set_tooltip_text(Some(&t!("tags.remove", name = tag)));
+                b.update_property(&[gtk::accessible::Property::Label(&t!("tags.remove_spoken", name = tag))]);
                 let (w, f, t, tag) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), tag.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
@@ -69,7 +69,7 @@ impl Organiser {
                     let step =
                         (!had.is_empty()).then(|| undo::Step::Untagged { name: tag.clone(), paths: had });
                     let r = library::remove_tag(&o.conn, &t, &tag);
-                    o.report(r, &t, step, |_| format!("Tag “{tag}” removed"));
+                    o.report(r, &t, step, |_| t!("tags.removed", name = tag));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -78,7 +78,7 @@ impl Organiser {
                 on.add(&row);
                 rows.borrow_mut().push(row);
             }
-            on.set_description(if mine.is_empty() { Some("None yet") } else { None });
+            on.set_description(mine.is_empty().then(|| t!("common.none_yet")).as_deref());
             let others: Vec<library::Named> = library::tags(&o.conn)
                 .unwrap_or_default()
                 .into_iter()
@@ -96,8 +96,8 @@ impl Organiser {
                     .valign(gtk::Align::Center)
                     .css_classes(["flat"])
                     .build();
-                b.set_tooltip_text(Some(&format!("Add “{}”", t.name)));
-                b.update_property(&[gtk::accessible::Property::Label(&format!("Add tag {}", t.name))]);
+                b.set_tooltip_text(Some(&t!("tags.add", name = t.name)));
+                b.update_property(&[gtk::accessible::Property::Label(&t!("tags.add_spoken", name = t.name))]);
                 row.add_suffix(&b);
                 row.set_activatable_widget(Some(&b));
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());
@@ -105,7 +105,7 @@ impl Organiser {
                     let Some(o) = w.upgrade() else { return };
                     let step = o.tag_step(&tg, &name);
                     let r = library::add_tag(&o.conn, &tg, &name);
-                    o.report(r, &tg, step, |k| format!("Tagged “{name}”: {}", count(k)));
+                    o.report(r, &tg, step, |k| t!("tags.tagged", name = name, pictures = count(k)));
                     if let Some(f) = f.borrow().as_ref() {
                         f();
                     }
@@ -127,7 +127,7 @@ impl Organiser {
             let step = o.tag_step(&targets, &text);
             let r = library::add_tag(&o.conn, &targets, &text);
             o.report(r, &targets, step, |k| {
-                format!("Tagged “{}”: {}", library::clean_name(&text).unwrap_or_default(), count(k))
+                t!("tags.tagged", name = library::clean_name(&text).unwrap_or_default(), pictures = count(k))
             });
             e.set_text("");
             if let Some(f) = f.borrow().as_ref() {

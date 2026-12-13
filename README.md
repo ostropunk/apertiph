@@ -118,6 +118,11 @@ the raw data is left to a raw developer such as darktable. The info panel and th
 a RAW's date and camera through LibRaw too, so RAF and CR3 files (which the EXIF reader doesn't
 know) get them as well.
 
+**Languages.** English and Swedish are built in; Snaps follows the system's language, or
+`language = "sv"` in `~/.config/snaps/settings.toml`. Every text is looked up by a key in a file a
+language (`data/languages/`), so another language, or your own wording of a few texts, is one file
+in `~/.local/share/snaps/languages/<code>.toml`: see [data/languages/README.md](data/languages/README.md).
+
 **Keeping your marks.** Ratings, favourites, tags and albums live only in the library. ☰ →
 **Export Library…** (or `snaps export FILE`) writes them to one TOML file; **Import Library…** (or
 `snaps import FILE`) adds them to a library again, on this computer or another. Pictures are found
@@ -177,6 +182,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   target/release/snaps DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
   room for a toast), the picture menu on a right click and the Menu key, and the grid's rotate
   buttons (it moves the pointer with Hyprland and ydotool);
+  `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
+  file of the user's own and the `language` setting (the other tests run Snaps in English);
   `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
   XMP sidecars, and exports and imports; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
   line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and

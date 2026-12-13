@@ -71,14 +71,12 @@ impl LibraryView {
             for _ in 0..pic.rating {
                 marks.append(&icon("snaps-star-symbolic"));
             }
-            let mut spoken = format!("{name}, {}", date_text(pic.date));
+            let mut spoken = t!("cell.spoken", name = name, date = date_text(pic.date));
             if pic.favourite {
-                spoken.push_str(", favourite");
+                spoken = t!("cell.and", text = spoken, more = t!("cell.favourite"));
             }
-            match pic.rating {
-                0 => {}
-                1 => spoken.push_str(", 1 star"),
-                r => spoken.push_str(&format!(", {r} stars")),
+            if pic.rating > 0 {
+                spoken = t!("cell.and", text = spoken, more = tn!("menu.stars", pic.rating));
             }
             item.set_accessible_label(&spoken);
             v.bound.borrow_mut().entry(pic.path.clone()).or_default().push(picture.downgrade());

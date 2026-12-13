@@ -88,7 +88,7 @@ pub fn open(paths: &[PathBuf]) -> io::Result<Opened> {
         [one] if one.is_dir() => Ok(Opened { files: pictures_in(one)?, index: 0 }),
         [one] => {
             if !one.is_file() {
-                return Err(io::Error::new(io::ErrorKind::NotFound, "no such file"));
+                return Err(io::Error::new(io::ErrorKind::NotFound, t!("folder.no_such_file")));
             }
             let parent = one.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             let mut files = pictures_in(parent).unwrap_or_default();

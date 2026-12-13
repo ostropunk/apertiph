@@ -5,9 +5,9 @@
 use adw::prelude::*;
 
 pub struct Key {
-    /// The shortcuts window's section.
+    /// The shortcuts window's section (the key of its text).
     pub section: &'static str,
-    /// What it does, as the shortcuts window says it ("": bound, not listed).
+    /// What it does, the key of its text in the shortcuts window ("": bound, not listed).
     pub what: &'static str,
     /// The action it triggers, or "" for a key handled in code.
     pub action: &'static str,
@@ -37,69 +37,69 @@ const fn bound(action: &'static str, keys: &'static [&'static str]) -> Key {
     Key { section: "", what: "", action, keys, shown: "" }
 }
 
-const MOVING: &str = "Moving";
-const ZOOM: &str = "Zoom";
-const LIBRARY: &str = "Library";
-const ORGANISING: &str = "Organising";
-const WINDOW: &str = "Window";
+const MOVING: &str = "keys.section.moving";
+const ZOOM: &str = "keys.section.zoom";
+const LIBRARY: &str = "keys.section.library";
+const ORGANISING: &str = "keys.section.organising";
+const WINDOW: &str = "keys.section.window";
 
 #[rustfmt::skip]
 pub const KEYS: &[Key] = &[
     // The arrows step through pictures, or move a zoomed one (viewer::connect_input).
-    key(MOVING, "Next picture", "viewer.next", &["space", "Page_Down"], "Right space Page_Down"),
-    key(MOVING, "Previous picture", "viewer.previous", &["BackSpace", "Page_Up"], "Left BackSpace Page_Up"),
-    key(MOVING, "First picture", "viewer.first", &["Home"], "Home"),
-    key(MOVING, "Last picture", "viewer.last", &["End"], "End"),
+    key(MOVING, "keys.next_picture", "viewer.next", &["space", "Page_Down"], "Right space Page_Down"),
+    key(MOVING, "keys.previous_picture", "viewer.previous", &["BackSpace", "Page_Up"], "Left BackSpace Page_Up"),
+    key(MOVING, "keys.first_picture", "viewer.first", &["Home"], "Home"),
+    key(MOVING, "keys.last_picture", "viewer.last", &["End"], "End"),
 
-    key(ZOOM, "Zoom in", "viewer.zoom-in", &["plus", "equal", "KP_Add", "<Ctrl>plus", "<Ctrl>equal"], "plus"),
-    key(ZOOM, "Zoom out", "viewer.zoom-out", &["minus", "KP_Subtract", "<Ctrl>minus"], "minus"),
-    key(ZOOM, "Fit to window", "viewer.zoom-fit", &["0", "KP_0"], "0"),
-    key(ZOOM, "Show at 100%", "viewer.zoom-original", &["1", "KP_1"], "1"),
-    listed(ZOOM, "Move a zoomed picture", "Left Right Up Down"),
+    key(ZOOM, "keys.zoom_in", "viewer.zoom-in", &["plus", "equal", "KP_Add", "<Ctrl>plus", "<Ctrl>equal"], "plus"),
+    key(ZOOM, "keys.zoom_out", "viewer.zoom-out", &["minus", "KP_Subtract", "<Ctrl>minus"], "minus"),
+    key(ZOOM, "keys.fit_to_window", "viewer.zoom-fit", &["0", "KP_0"], "0"),
+    key(ZOOM, "keys.show_at_100", "viewer.zoom-original", &["1", "KP_1"], "1"),
+    listed(ZOOM, "keys.move_a_zoomed_picture", "Left Right Up Down"),
 
-    listed(LIBRARY, "Tabs: Library, Albums, Folders, Dates", "<Alt>1 <Alt>4"),
+    listed(LIBRARY, "keys.tabs_library_albums_folders_dates", "<Alt>1 <Alt>4"),
     bound("library.tab-library", &["<Alt>1"]),
     bound("library.tab-albums", &["<Alt>2"]),
     bound("library.tab-folders", &["<Alt>3"]),
     bound("library.tab-dates", &["<Alt>4"]),
-    listed(LIBRARY, "Open the picture", "Return"),
-    listed(LIBRARY, "Sidebar: open a folder, or into it", "Right plus"),
-    listed(LIBRARY, "Sidebar: close a folder, or up to the one it's in", "Left minus"),
-    listed(LIBRARY, "Back to the library", "Escape <Alt>Left"),
-    listed(LIBRARY, "Choose more pictures", "<Ctrl>space <Shift>Right"),
-    listed(LIBRARY, "Choose all", "<Ctrl>a"),
-    listed(LIBRARY, "To the sidebar and the header bar", "Tab <Shift>Tab"),
+    listed(LIBRARY, "keys.open_the_picture", "Return"),
+    listed(LIBRARY, "keys.sidebar_open_a_folder_or_into_it", "Right plus"),
+    listed(LIBRARY, "keys.sidebar_close_a_folder_or_up_to_the_one", "Left minus"),
+    listed(LIBRARY, "keys.back_to_the_library", "Escape <Alt>Left"),
+    listed(LIBRARY, "keys.choose_more_pictures", "<Ctrl>space <Shift>Right"),
+    listed(LIBRARY, "keys.choose_all", "<Ctrl>a"),
+    listed(LIBRARY, "keys.to_the_sidebar_and_the_header_bar", "Tab <Shift>Tab"),
 
-    listed(ORGANISING, "Picture menu (where the pointer or focus is)", "Menu <Shift>F10"),
-    listed(ORGANISING, "Rate 1 to 5 stars", "<Ctrl>1 <Ctrl>5"),
+    listed(ORGANISING, "keys.picture_menu", "Menu <Shift>F10"),
+    listed(ORGANISING, "keys.rate_1_to_5_stars", "<Ctrl>1 <Ctrl>5"),
     bound("pic.rate-1", &["<Ctrl>1"]),
     bound("pic.rate-2", &["<Ctrl>2"]),
     bound("pic.rate-3", &["<Ctrl>3"]),
     bound("pic.rate-4", &["<Ctrl>4"]),
     bound("pic.rate-5", &["<Ctrl>5"]),
-    key(ORGANISING, "No rating", "pic.rate-0", &["<Ctrl>0"], "<Ctrl>0"),
-    key(ORGANISING, "Favourite", "pic.favourite", &["<Ctrl>d"], "<Ctrl>d"),
-    key(ORGANISING, "Tags", "pic.tags", &["<Ctrl>t"], "<Ctrl>t"),
-    key(ORGANISING, "Add to album", "pic.add-to-album", &["<Ctrl>l"], "<Ctrl>l"),
-    key(ORGANISING, "Rotate right (the file)", "pic.turn-right", &["r"], "r"),
-    key(ORGANISING, "Rotate left (the file)", "pic.turn-left", &["<Shift>r"], "<Shift>r"),
-    key(ORGANISING, "Undo", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
-    key(ORGANISING, "Rename", "pic.rename", &["F2"], "F2"),
-    key(ORGANISING, "Copy to folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
-    key(ORGANISING, "Move to folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
-    key(ORGANISING, "Move to trash", "pic.trash", &["Delete"], "Delete"),
-    key(ORGANISING, "Send to (the phone, the clipboard …)", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
+    key(ORGANISING, "keys.no_rating", "pic.rate-0", &["<Ctrl>0"], "<Ctrl>0"),
+    key(ORGANISING, "keys.favourite", "pic.favourite", &["<Ctrl>d"], "<Ctrl>d"),
+    key(ORGANISING, "keys.tags", "pic.tags", &["<Ctrl>t"], "<Ctrl>t"),
+    key(ORGANISING, "keys.add_to_album", "pic.add-to-album", &["<Ctrl>l"], "<Ctrl>l"),
+    key(ORGANISING, "keys.rotate_right", "pic.turn-right", &["r"], "r"),
+    key(ORGANISING, "keys.rotate_left", "pic.turn-left", &["<Shift>r"], "<Shift>r"),
+    key(ORGANISING, "keys.undo", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
+    key(ORGANISING, "keys.rename", "pic.rename", &["F2"], "F2"),
+    key(ORGANISING, "keys.copy_to_folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
+    key(ORGANISING, "keys.move_to_folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
+    key(ORGANISING, "keys.move_to_trash", "pic.trash", &["Delete"], "Delete"),
+    key(ORGANISING, "keys.send_to", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
 
-    listed(WINDOW, "The menu (☰)", "F10"),
-    key(WINDOW, "Open picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
-    key(WINDOW, "Open folder", "win.open-folder", &["<Ctrl><Shift>o"], "<Ctrl><Shift>o"),
-    key(WINDOW, "Full screen", "viewer.fullscreen", &["F11", "f"], "f"),
-    key(WINDOW, "Information", "viewer.info", &["i", "<Alt>Return"], "i"),
-    key(WINDOW, "Slideshow (again: stop)", "win.slideshow", &["F5"], "F5"),
+    listed(WINDOW, "keys.the_menu", "F10"),
+    key(WINDOW, "keys.open_picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
+    key(WINDOW, "keys.open_folder", "win.open-folder", &["<Ctrl><Shift>o"], "<Ctrl><Shift>o"),
+    key(WINDOW, "keys.full_screen", "viewer.fullscreen", &["F11", "f"], "f"),
+    key(WINDOW, "keys.information", "viewer.info", &["i", "<Alt>Return"], "i"),
+    key(WINDOW, "keys.slideshow", "win.slideshow", &["F5"], "F5"),
     // Space pauses only while a slideshow runs (viewer::connect_input).
-    listed(WINDOW, "Pause the slideshow", "space"),
-    key(WINDOW, "Keyboard shortcuts", "win.shortcuts", &["question", "<Ctrl>question"], "question"),
-    key(WINDOW, "Close", "win.close", &["<Ctrl>w", "q"], "q"),
+    listed(WINDOW, "keys.pause_the_slideshow", "space"),
+    key(WINDOW, "keys.keyboard_shortcuts", "win.shortcuts", &["question", "<Ctrl>question"], "question"),
+    key(WINDOW, "keys.close", "win.close", &["<Ctrl>w", "q"], "q"),
 ];
 
 /// The window's keys (`win.…`) go to the application: GTK reaches window actions that way.
@@ -133,9 +133,9 @@ pub fn shortcuts_dialog() -> adw::ShortcutsDialog {
         }
     }
     for title in sections {
-        let section = adw::ShortcutsSection::new(Some(title));
+        let section = adw::ShortcutsSection::new(Some(&t!(title)));
         for k in KEYS.iter().filter(|k| k.section == title && !k.what.is_empty()) {
-            section.add(adw::ShortcutsItem::new(k.what, k.shown));
+            section.add(adw::ShortcutsItem::new(&t!(k.what), k.shown));
         }
         dialog.add(section);
     }

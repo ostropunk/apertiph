@@ -1,6 +1,8 @@
 //! Snaps: a picture viewer that can also organise. Here: the command line is checked, then the
 //! application runs (`app`). How the code is laid out: docs/specs.md, "The code".
 
+#[macro_use]
+mod lang;
 mod app;
 mod canvas;
 mod contract;

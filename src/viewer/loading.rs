@@ -47,12 +47,12 @@ impl Viewer {
             let entry = match res {
                 Ok((Ok(d), mut info)) => {
                     let (w, h) = d.size();
-                    info.insert_after("Size", "Dimensions", format!("{w} × {h}"));
+                    info.insert_after("size", "dimensions", format!("{w} × {h}"));
                     if let Some(f) = d.format {
-                        info.insert_after("Dimensions", "Format", f);
+                        info.insert_after("dimensions", "format", f);
                     }
                     if d.frames.len() > 1 {
-                        info.insert_after("Format", "Frames", d.frames.len().to_string());
+                        info.insert_after("format", "frames", d.frames.len().to_string());
                     }
                     let frames = d
                         .frames
@@ -73,7 +73,7 @@ impl Viewer {
                     Entry::Ready(Rc::new(Loaded { frames, info }))
                 }
                 Ok((Err(e), info)) => Entry::Failed(e, info),
-                Err(_) => Entry::Failed("The decoder stopped unexpectedly.".into(), Info::default()),
+                Err(_) => Entry::Failed(t!("viewer.decoder_stopped"), Info::default()),
             };
             v.cache.borrow_mut().insert(path.clone(), entry);
             if v.current().as_ref() == Some(&path) {
@@ -92,7 +92,7 @@ impl Viewer {
                 self.canvas.set_texture(Some(&l.frames[0].0));
                 let name = file_name(path);
                 self.canvas.update_property(&[gtk::accessible::Property::Label(&name)]);
-                if let Some(dims) = l.info.get("Dimensions") {
+                if let Some(dims) = l.info.get("dimensions") {
                     self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);
                 }
                 let had_focus = self.focus_in_page();
@@ -118,7 +118,7 @@ impl Viewer {
                 let (e, info) = (e.clone(), info.clone());
                 drop(cache);
                 self.canvas.set_texture(None);
-                self.error_page.set_title("Can't show this picture");
+                self.error_page.set_title(&t!("viewer.cant_show"));
                 self.error_page.set_description(Some(&glib::markup_escape_text(&e)));
                 self.stack.set_visible_child_name("error");
                 self.set_picture_actions(false);

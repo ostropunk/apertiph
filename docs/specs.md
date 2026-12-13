@@ -52,6 +52,7 @@ Three layers. The lower ones never use the higher ones.
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding, EXIF, the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `settings.rs` | `settings.toml` |
+| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
 
 **2. The window** (GTK; checked by the VM tests):
 
@@ -102,7 +103,7 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | What | Where |
 |---|---|
 | Library | `~/.local/share/snaps/library.db` |
-| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen) |
+| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `language`, a language code, else the system's) |
 | User stylesheet | `~/.config/snaps/style.css` |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
 

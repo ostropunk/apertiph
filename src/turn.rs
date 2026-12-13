@@ -22,13 +22,13 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("rotating isn't supported for {0} files")]
-    Unsupported(&'static str),
-    #[error("it's animated")]
+    #[error("{}", t!("turn.unsupported", format = .0))]
+    Unsupported(String),
+    #[error("{}", t!("turn.animated"))]
     Animated,
-    #[error("it holds more than one picture (a motion photo or a depth map), which rotating would lose")]
+    #[error("{}", t!("turn.extra"))]
     Extra,
-    #[error("it has no orientation tag to change")]
+    #[error("{}", t!("turn.no_tag"))]
     NoTag,
     #[error("{0}")]
     Io(#[from] std::io::Error),
@@ -65,7 +65,7 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
     let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = fs::canonicalize(path)?; // a link: turn the picture it points to, keep the link
     if crate::heif::kind(&path).is_some() || crate::raw::is_raw(&path) {
-        return Err(Error::Unsupported(crate::decode::name_by_path(&path).unwrap_or("these")));
+        return Err(Error::Unsupported(crate::decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("turn.these"))));
     }
     let data = fs::read(&path)?;
     let format = image::guess_format(&data).map_err(picture_err)?;
@@ -75,7 +75,7 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
         ImageFormat::WebP => webp(&data, quarters)?,
         ImageFormat::Bmp => bmp(&data, quarters)?,
         ImageFormat::Tiff => tiff(&data, quarters)?,
-        f => return Err(Error::Unsupported(crate::decode::format_name(f))),
+        f => return Err(Error::Unsupported(crate::decode::format_name(f).to_string())),
     };
     if let Some(out) = out {
         write_over(&path, &out)?;
@@ -409,7 +409,7 @@ struct Chunk<'a> {
 }
 
 fn png_chunks(d: &[u8]) -> Result<Vec<Chunk<'_>>, Error> {
-    let bad = || Error::Picture("the PNG file is damaged".into());
+    let bad = || Error::Picture(t!("turn.damaged", format = "PNG"));
     if d.get(0..8) != Some(b"\x89PNG\r\n\x1a\n") {
         return Err(bad());
     }
@@ -463,7 +463,7 @@ fn png(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::IDENTITY);
     let mut reader = decoder.read_info().map_err(picture_err)?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| picture_err("too big"))?];
+    let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| picture_err(t!("turn.too_big")))?];
     let frame = reader.next_frame(&mut buf).map_err(picture_err)?;
     let (w, h) = (frame.width as usize, frame.height as usize);
     let (color, depth) = (frame.color_type, frame.bit_depth);
@@ -558,7 +558,7 @@ fn png(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
 type RiffChunk<'a> = ([u8; 4], &'a [u8]);
 
 fn riff_chunks(d: &[u8]) -> Result<Vec<RiffChunk<'_>>, Error> {
-    let bad = || Error::Picture("the WebP file is damaged".into());
+    let bad = || Error::Picture(t!("turn.damaged", format = "WebP"));
     if d.get(0..4) != Some(b"RIFF") || d.get(8..12) != Some(b"WEBP") {
         return Err(bad());
     }
@@ -624,7 +624,7 @@ fn webp(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
             .into_iter()
             .find(|(k, _)| k == b"VP8L")
             .map(|(_, d)| d.to_vec())
-            .ok_or_else(|| picture_err("no picture data"))?;
+            .ok_or_else(|| picture_err(t!("turn.no_data")))?;
         for (kind, d) in chunks.iter_mut() {
             match &*kind {
                 b"VP8L" => *d = vp8l.clone(),
@@ -656,10 +656,10 @@ fn webp(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
             if !chunks.iter().any(|(k, _)| k == b"VP8X") {
                 // The simple format: an extended header first, which can say there is EXIF.
                 let vp8 =
-                    &chunks.iter().find(|(k, _)| k == b"VP8 ").ok_or_else(|| picture_err("no picture"))?.1;
+                    &chunks.iter().find(|(k, _)| k == b"VP8 ").ok_or_else(|| picture_err(t!("turn.no_data")))?.1;
                 let (w, h) = match (u16_at(vp8, 6, false), u16_at(vp8, 8, false)) {
                     (Some(w), Some(h)) => ((w & 0x3FFF) as u32, (h & 0x3FFF) as u32),
-                    _ => return Err(picture_err("no picture size")),
+                    _ => return Err(picture_err(t!("turn.no_data"))),
                 };
                 let mut x = vec![0u8; 10];
                 x[4..7].copy_from_slice(&(w - 1).to_le_bytes()[..3]);
@@ -943,6 +943,6 @@ mod tests {
         let p = d.path().join("a.gif");
         RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])).save(&p).unwrap();
         assert!(!can_turn(&p));
-        assert!(matches!(turn_file(&p, 1), Err(Error::Unsupported("GIF"))));
+        assert!(matches!(turn_file(&p, 1), Err(Error::Unsupported(f)) if f == "GIF"));
     }
 }

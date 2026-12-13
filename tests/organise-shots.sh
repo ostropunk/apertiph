@@ -20,7 +20,7 @@ n=1; for f in "$H"/Pictures/2024/01-* "$H"/Pictures/2024/02-* "$H"/Pictures/2024
 DB="$H/data/snaps/library.db"
 pkill -x snaps; sleep 0.5
 start() {
-    XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
         setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
 }
 shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }

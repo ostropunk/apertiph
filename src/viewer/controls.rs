@@ -53,15 +53,15 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         .opacity(0.0)
         .can_target(false)
         .build();
-    bar.update_property(&[gtk::accessible::Property::Label("Picture controls")]);
+    bar.update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
     let button = |icon: &str, label: &str, action: &str| build::icon_button(icon, label, action);
-    let play = button("media-playback-start-symbolic", "Start slideshow (F5)", "viewer.play-pause");
-    let stop = button("media-playback-stop-symbolic", "Stop slideshow (Escape)", "viewer.stop-slideshow");
+    let play = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
+    let stop = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
     stop.set_visible(false);
-    let previous = button("go-previous-symbolic", "Previous picture", "viewer.previous");
-    let next = button("go-next-symbolic", "Next picture", "viewer.next");
-    let left = button("snaps-turn-left-symbolic", "Rotate left (Shift+R)", "pic.turn-left");
-    let right = button("snaps-turn-right-symbolic", "Rotate right (R)", "pic.turn-right");
+    let previous = button("go-previous-symbolic", &t!("viewer.previous"), "viewer.previous");
+    let next = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
+    let left = button("snaps-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
+    let right = button("snaps-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
     let line = || gtk::Separator::new(gtk::Orientation::Vertical);
     bar.append(&previous);
     bar.append(&play);
@@ -344,14 +344,14 @@ impl Viewer {
         let running = self.slideshow_running();
         let playing = running && self.slideshow_timer.borrow().is_some();
         let (icon, label) = match (running, playing) {
-            (true, true) => ("media-playback-pause-symbolic", "Pause slideshow (Space)"),
-            (true, false) => ("media-playback-start-symbolic", "Go on with the slideshow (Space)"),
-            _ => ("media-playback-start-symbolic", "Start slideshow (F5)"),
+            (true, true) => ("media-playback-pause-symbolic", t!("slideshow.pause")),
+            (true, false) => ("media-playback-start-symbolic", t!("slideshow.go_on")),
+            _ => ("media-playback-start-symbolic", t!("slideshow.start")),
         };
         let b = &self.controls.play;
         b.set_icon_name(icon);
-        b.set_tooltip_text(Some(label));
-        b.update_property(&[gtk::accessible::Property::Label(label)]);
+        b.set_tooltip_text(Some(&label));
+        b.update_property(&[gtk::accessible::Property::Label(&label)]);
         self.controls.stop.set_visible(running);
         tidy_lines(&self.controls.bar);
     }

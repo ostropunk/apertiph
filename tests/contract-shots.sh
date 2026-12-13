@@ -15,7 +15,7 @@ cp "$P"/01-* "$P"/02-* "$P"/03-* "$H/Pictures/2024/"
 cp "$P"/05-* "$H/Elsewhere/shot-a.jpg"; cp "$P"/07-* "$H/Elsewhere/shot-b.png" 2>/dev/null || cp "$P"/02-* "$H/Elsewhere/shot-b.png"
 cp "$P"/01-* "$H/Elsewhere/shot-c.jpg"; cp "$P"/02-* "$H/Loose/loose.png"; cp "$P"/03-* "$H/Loose/other.jpg"
 DB="$H/data/snaps/library.db"
-export XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps
+export LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps
 pkill -x snaps; sleep 0.5
 start() { setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
 snaps() { timeout 20 "$B" "$@" 2>&1; }

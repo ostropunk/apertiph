@@ -15,21 +15,21 @@ use crate::{folder, library};
 /// Why pictures couldn't be put into the album. Shown to the user as it says.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("An album needs a name")]
+    #[error("{}", t!("albums.needs_name"))]
     NoName,
-    #[error("No pictures given")]
+    #[error("{}", t!("bring.no_pictures"))]
     NoPictures,
-    #[error("“{}” isn't a file", .0.display())]
+    #[error("{}", t!("bring.not_a_file", name = .0.display()))]
     NotAFile(PathBuf),
-    #[error("“{}” isn't a picture Snaps can show", name_of(.0))]
+    #[error("{}", t!("bring.not_a_picture", name = name_of(.0)))]
     NotAPicture(PathBuf),
-    #[error("“{}” isn't in the library: pick one of its folders", .0.display())]
+    #[error("{}", t!("albums.folder_outside", name = .0.display()))]
     FolderOutside(PathBuf),
-    #[error("The album's name is taken")]
+    #[error("{}", t!("bring.name_taken"))]
     NameTaken,
-    #[error("“{}”: {source}", name_of(.path))]
+    #[error("{}", t!("bring.file_error", name = name_of(.path), error = .source))]
     File { path: PathBuf, source: std::io::Error },
-    #[error("The library: {0}")]
+    #[error("{}", t!("bring.library_error", error = .0))]
     Library(#[from] rusqlite::Error),
 }
 
@@ -238,10 +238,9 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
 /// What `Done` says to the user.
 pub fn done_text(album: &str, added: usize, given: usize) -> String {
     match (added, given) {
-        (0, 1) => format!("Already in the album “{album}”"),
-        (0, _) => format!("All already in the album “{album}”"),
-        (1, _) => format!("1 picture added to the album “{album}”"),
-        (n, _) => format!("{n} pictures added to the album “{album}”"),
+        (0, 1) => t!("bring.already_one", album = album),
+        (0, _) => t!("bring.already_all", album = album),
+        (n, _) => tn!("bring.added", n, album = album),
     }
 }
 

@@ -6,7 +6,7 @@
 B=${1:?binary}; P=${2:?pictures}; O=${3:?out}
 mkdir -p "$O"; rm -f "$O"/snaps-*.png; : >"$O/snaps.log"
 pkill -x snaps; sleep 0.5
-start() { G_MESSAGES_DEBUG=snaps setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
+start() { LANGUAGE=en G_MESSAGES_DEBUG=snaps setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
 shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
 start; shot 0-empty 2
 pkill -x snaps; sleep 0.5

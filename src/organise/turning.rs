@@ -36,7 +36,7 @@ impl Organiser {
             })
             .await
             .unwrap_or_else(|_| {
-                files.into_iter().map(|p| (p, Err(turn::Error::Picture("Snaps stumbled".into())))).collect()
+                files.into_iter().map(|p| (p, Err(turn::Error::Picture(t!("error.stumbled"))))).collect()
             });
             if let Some(o) = weak.upgrade() {
                 o.turned(results, by, viewer, undone);
@@ -63,35 +63,37 @@ impl Organiser {
                     done.push(p);
                 }
                 Err(e) => {
-                    first_error.get_or_insert_with(|| format!("Couldn't rotate “{}”: {e}", name_of(&p)));
+                    first_error.get_or_insert_with(|| t!("rotate.couldnt", name = name_of(&p), error = e));
                     failed.push(p);
                 }
             }
         }
         let way = match by {
             1 => "right",
-            2 => "180°",
+            2 => "half",
             _ => "left",
         };
-        let what = if done.len() == 1 { format!("“{}”", name_of(&done[0])) } else { count(done.len()) };
-        let mut text = format!("Rotated {what} {way}");
+        let mut text = match done.len() {
+            1 => t!(&format!("rotate.{way}_one"), name = name_of(&done[0])),
+            n => tn!(&format!("rotate.{way}_many"), n),
+        };
         let one = done.len() == 1;
         match trimmed {
             0 => {}
-            _ if one => text.push_str(", a few pixels trimmed off an edge"),
-            n => text.push_str(&format!(", {n} trimmed by a few pixels")),
+            _ if one => text = t!("rotate.and", text = text, more = t!("rotate.trimmed_one")),
+            n => text = t!("rotate.and", text = text, more = tn!("rotate.trimmed_many", n)),
         }
         match tagged {
             0 => {}
-            _ if one => text.push_str(", by its orientation tag (some apps ignore it)"),
-            n => text.push_str(&format!(", {n} by orientation tag only (some apps ignore it)")),
+            _ if one => text = t!("rotate.and", text = text, more = t!("rotate.tagged_one")),
+            n => text = t!("rotate.and", text = text, more = tn!("rotate.tagged_many", n)),
         }
         match (done.is_empty(), first_error, undone) {
             (true, Some(e), _) => self.tell(&e),
-            (false, Some(e), Some(u)) => self.tell(&format!("{u}. {e}")),
+            (false, Some(e), Some(u)) => self.tell(&t!("sentence.then", text = u, more = e)),
             (false, None, Some(u)) => self.tell(&u),
             (false, Some(e), None) => {
-                self.tell_done(&format!("{text}. {e}"), undo::Step::Rotate { files: done.clone(), by });
+                self.tell_done(&t!("sentence.then", text = text, more = e), undo::Step::Rotate { files: done.clone(), by });
             }
             (false, None, None) => self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by }),
             (true, None, _) => {}

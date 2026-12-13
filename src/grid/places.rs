@@ -13,6 +13,8 @@ pub(super) enum Place {
     },
     /// A heading that only holds other rows: Ratings, Albums, Tags, Dates, Folders.
     Group {
+        /// What it is, whatever the language: "ratings", "tags".
+        id: &'static str,
         label: String,
         children: Vec<Place>,
     },
@@ -23,7 +25,7 @@ pub(super) enum Place {
 }
 
 pub(super) fn pictures_text(n: usize) -> String {
-    if n == 1 { "1 picture".into() } else { format!("{n} pictures") }
+    tn!("count.pictures", n)
 }
 
 impl Place {
@@ -64,7 +66,7 @@ impl Place {
     /// Names the row across rebuilds, to keep open what was open.
     pub(super) fn key(&self) -> String {
         match self {
-            Place::Group { label, .. } => format!("group:{label}"),
+            Place::Group { id, .. } => format!("group:{id}"),
             _ => format!("{:?}", self.view()),
         }
     }
@@ -78,10 +80,13 @@ impl Place {
 }
 
 pub(super) fn month_name(m: u32) -> String {
+    // The system's name for it (its locale's), else the language file's.
     glib::DateTime::from_local(2000, m as i32, 1, 0, 0, 0.0)
         .and_then(|d| d.format("%B"))
         .map(|s| s.to_string())
-        .unwrap_or_else(|_| m.to_string())
+        .ok()
+        .filter(|s| !s.trim().is_empty() && !s.trim().chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or_else(|| t!(&format!("date.month_{m}")))
 }
 
 /// The library's tabs: each lists its own places in the sidebar.
@@ -109,12 +114,12 @@ impl Tab {
         Tab::ALL.into_iter().find(|t| t.key() == k)
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Tab::Library => "Library",
-            Tab::Albums => "Albums",
-            Tab::Folders => "Folders",
-            Tab::Dates => "Dates",
+            Tab::Library => t!("tab.library"),
+            Tab::Albums => t!("tab.albums"),
+            Tab::Folders => t!("tab.folders"),
+            Tab::Dates => t!("tab.dates"),
         }
     }
 
@@ -139,13 +144,11 @@ impl Tab {
     }
 
     /// What the sidebar says while the tab has nothing to list.
-    pub fn empty_text(self) -> (&'static str, &'static str) {
+    pub fn empty_text(self) -> (String, String) {
         match self {
-            Tab::Albums => {
-                ("No albums yet", "Choose pictures, then Add to Album in the picture menu (Ctrl+L).")
-            }
-            Tab::Dates => ("No dates yet", "Pictures show here by the date they were taken."),
-            _ => ("Nothing here yet", ""),
+            Tab::Albums => (t!("empty.no_albums"), t!("empty.no_albums_note")),
+            Tab::Dates => (t!("empty.no_dates"), t!("empty.no_dates_note")),
+            _ => (t!("empty.nothing"), String::new()),
         }
     }
 }
@@ -192,27 +195,23 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         }
         Tab::Library => {}
     }
-    let mut out = vec![view(View::All, "All Pictures", total)];
+    let mut out = vec![view(View::All, &t!("place.all"), total)];
     if fav > 0 {
-        out.push(view(View::Favourites, "Favourites", fav));
+        out.push(view(View::Favourites, &t!("place.favourites"), fav));
     }
     if recent > 0 {
-        out.push(view(View::Recent, "Recently Added", recent));
+        out.push(view(View::Recent, &t!("place.recent"), recent));
     }
     let ratings: Vec<Place> = (1..=5u8)
         .rev()
         .filter(|&r| rated[r as usize - 1] > 0)
         .map(|r| {
-            let label = match r {
-                5 => "5 stars".to_string(),
-                1 => "1 star and up".to_string(),
-                _ => format!("{r} stars and up"),
-            };
+            let label = if r == 5 { tn!("menu.stars", r) } else { tn!("place.stars_and_up", r) };
             view(View::Rated(r), &label, rated[r as usize - 1])
         })
         .collect();
     if !ratings.is_empty() {
-        out.push(Place::Group { label: "Ratings".into(), children: ratings });
+        out.push(Place::Group { id: "ratings", label: t!("place.ratings"), children: ratings });
     }
     let tags: Vec<Place> = library::tags(conn)
         .unwrap_or_default()
@@ -220,7 +219,7 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         .map(|t| view(View::Tag(t.id), &t.name, t.count))
         .collect();
     if !tags.is_empty() {
-        out.push(Place::Group { label: "Tags".into(), children: tags });
+        out.push(Place::Group { id: "tags", label: t!("tags.tags"), children: tags });
     }
     (out, empty)
 }

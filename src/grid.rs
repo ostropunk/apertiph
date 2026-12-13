@@ -113,7 +113,7 @@ impl LibraryView {
         } = build::widgets();
         let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
         tabs.set_visible_child_name(tab.key());
-        side_page.set_title(tab.title());
+        side_page.set_title(&tab.title());
 
         let view = Rc::new(LibraryView {
             page,
@@ -136,7 +136,7 @@ impl LibraryView {
             empty_folder,
             welcome_button,
             grid_focused: Cell::new(false),
-            current: RefCell::new((View::All, "All Pictures".into())),
+            current: RefCell::new((View::All, t!("place.all"))),
             sort: Cell::new(crate::settings::sort()),
             album_actions: [
                 gio::SimpleAction::new("rename-album", None),
@@ -200,7 +200,7 @@ impl LibraryView {
     pub fn show_album(&self, name: &str) -> Result<(), String> {
         let a = library::album_named(&self.conn, name)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("No album is called “{}”", name.trim()))?;
+            .ok_or_else(|| t!("albums.no_such", name = name.trim()))?;
         self.show_view(View::Album(a.id), a.name);
         Ok(())
     }
@@ -211,7 +211,7 @@ impl LibraryView {
         let held =
             library::folder_tree(&self.conn).unwrap_or_default().iter().any(|n| path.starts_with(&n.path));
         if !held || !path.is_dir() {
-            return Err(format!("“{}” isn't a folder in the library", path.display()));
+            return Err(t!("library.not_a_folder", name = path.display()));
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
         self.show_view(View::Folder(path), name);
@@ -269,7 +269,7 @@ impl LibraryView {
             if let Some((row, place)) = model.row(i).and_then(|r| place_of(r.upcast_ref()).map(|p| (r, p))) {
                 let open_first = !closed.contains(&place.key())
                     && match &place {
-                        Place::Group { label, .. } => label != "Dates" && label != "Ratings",
+                        Place::Group { id, .. } => *id != "ratings",
                         Place::Folder { root, .. } => *root,
                         _ => false,
                     };
@@ -279,14 +279,9 @@ impl LibraryView {
                         c.starts_with(&node.path) && c != &node.path
                     }
                     (Place::View { view: View::Year(y), .. }, View::Month(cy, _)) => y == cy,
-                    (Place::Group { label, .. }, v) => matches!(
-                        (label.as_str(), v),
-                        ("Folders", View::Folder(_))
-                            | ("Albums", View::Album(_))
-                            | ("Tags", View::Tag(_))
-                            | ("Ratings", View::Rated(_))
-                            | ("Dates", View::Year(_) | View::Month(..))
-                    ),
+                    (Place::Group { id, .. }, v) => {
+                        matches!((*id, v), ("tags", View::Tag(_)) | ("ratings", View::Rated(_)))
+                    }
                     _ => false,
                 };
                 if open_first || on_way || expanded.contains(&place.key()) {
@@ -314,20 +309,20 @@ impl LibraryView {
             // The tab lists nothing (no albums yet).
             let (title, text) = tab.empty_text();
             self.pictures.remove_all();
-            self.empty_folder.set_title(title);
-            self.empty_folder.set_description(Some(text));
+            self.empty_folder.set_title(&title);
+            self.empty_folder.set_description(Some(&text));
             self.stack.set_visible_child_name("empty");
-            self.title.set_title(tab.title());
+            self.title.set_title(&tab.title());
             self.title.set_subtitle("");
-            self.content_page.set_title(tab.title());
+            self.content_page.set_title(&tab.title());
             return;
         }
         if empty {
             self.stack.set_visible_child_name("welcome");
             self.welcome_button.grab_focus();
-            self.title.set_title("Pictures");
+            self.title.set_title(&t!("library.pictures"));
             self.title.set_subtitle("");
-            self.content_page.set_title("Pictures");
+            self.content_page.set_title(&t!("library.pictures"));
             return;
         }
         self.show_pictures();
@@ -344,7 +339,7 @@ impl LibraryView {
         if let Some(last) = self.last_view.borrow().get(&tab).cloned() {
             *self.current.borrow_mut() = last;
         }
-        self.side_page.set_title(tab.title());
+        self.side_page.set_title(&tab.title());
         crate::settings::set_tab(tab.key());
         self.grid_sel.unselect_all();
         self.refresh();
@@ -357,7 +352,7 @@ impl LibraryView {
             let old = self.tab.replace(tab);
             self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
             self.tabs.set_visible_child_name(tab.key());
-            self.side_page.set_title(tab.title());
+            self.side_page.set_title(&tab.title());
             crate::settings::set_tab(tab.key());
         }
         *self.current.borrow_mut() = (view, label);
@@ -430,18 +425,12 @@ impl LibraryView {
         }
         if items.is_empty() {
             let (title, text) = match view {
-                View::Album(_) => (
-                    format!("“{name}” is empty"),
-                    "Choose pictures elsewhere, then Add to Album in the picture menu (Ctrl+L).",
-                ),
-                View::Folder(_) => (
-                    format!("No pictures in “{name}”"),
-                    "Its sub-folders may have some: they are in the list on the left.",
-                ),
-                _ => (format!("No pictures in “{name}”"), ""),
+                View::Album(_) => (t!("empty.album", name = name), t!("empty.album_note")),
+                View::Folder(_) => (t!("empty.folder", name = name), t!("empty.folder_note")),
+                _ => (t!("empty.folder", name = name), String::new()),
             };
             self.empty_folder.set_title(&title);
-            self.empty_folder.set_description(Some(text));
+            self.empty_folder.set_description(Some(&text));
             self.stack.set_visible_child_name("empty");
         } else {
             self.stack.set_visible_child_name("grid");

@@ -33,18 +33,18 @@ pub fn kind(path: &Path) -> Option<&'static str> {
 /// The file's main picture, the right way up.
 pub fn decode(path: &Path) -> Result<RgbaImage, String> {
     let err = |e: libheif_rs::HeifError| e.to_string();
-    let name = path.to_str().ok_or("the file name isn't UTF-8")?;
+    let name = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
     let ctx = HeifContext::read_from_file(name).map_err(err)?;
     let handle = ctx.primary_image_handle().map_err(err)?;
     let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(err)?;
     let planes = img.planes();
-    let p = planes.interleaved.ok_or("no picture data")?;
+    let p = planes.interleaved.ok_or_else(|| t!("turn.no_data"))?;
     let (w, h) = (p.width as usize, p.height as usize);
     let mut out = Vec::with_capacity(w * h * 4);
     for row in p.data.chunks(p.stride).take(h) {
         out.extend_from_slice(&row[..w * 4]);
     }
-    RgbaImage::from_raw(w as u32, h as u32, out).ok_or_else(|| "a broken picture".into())
+    RgbaImage::from_raw(w as u32, h as u32, out).ok_or_else(|| t!("decode.broken"))
 }
 
 #[cfg(test)]

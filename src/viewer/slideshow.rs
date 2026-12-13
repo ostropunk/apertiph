@@ -8,11 +8,11 @@ pub fn slideshow_menu() -> gio::Menu {
     section.append(Some("Slideshow"), Some("win.slideshow"));
     let every = gio::Menu::new();
     for &secs in crate::settings::INTERVALS {
-        let item = gio::MenuItem::new(Some(&format!("{secs} seconds")), None);
+        let item = gio::MenuItem::new(Some(&tn!("slideshow.seconds", secs)), None);
         item.set_action_and_target_value(Some("win.slideshow-interval"), Some(&secs.to_variant()));
         every.append_item(&item);
     }
-    section.append_submenu(Some("Slideshow Interval"), &every);
+    section.append_submenu(Some(&t!("slideshow.interval")), &every);
     section
 }
 
@@ -25,7 +25,7 @@ impl Viewer {
     /// full screen, round and round. Space pauses, Escape (or F5) stops it.
     pub fn start_slideshow(self: &Rc<Self>, secs: u32) {
         if self.files.borrow().is_empty() {
-            self.announce("No pictures for a slideshow");
+            self.announce(&t!("slideshow.no_pictures"));
             return;
         }
         self.show_page();
@@ -34,9 +34,7 @@ impl Viewer {
         self.schedule_slide();
         self.update_play();
         let n = self.files.borrow().len();
-        self.announce(&format!(
-            "Slideshow of {n} pictures, every {secs} seconds. Space pauses, Escape stops."
-        ));
+        self.announce(&tn!("slideshow.started", n, every = tn!("slideshow.seconds", secs)));
     }
 
     pub fn stop_slideshow(&self) {
@@ -50,17 +48,17 @@ impl Viewer {
             self.window.unfullscreen();
         }
         self.update_play();
-        self.announce("Slideshow stopped");
+        self.announce(&t!("slideshow.stopped"));
     }
 
     pub(super) fn toggle_pause(self: &Rc<Self>) {
         if let Some(t) = self.slideshow_timer.take() {
             t.remove();
             self.update_play();
-            self.announce("Slideshow paused");
+            self.announce(&t!("slideshow.paused"));
         } else {
             self.schedule_slide();
-            self.announce("Slideshow goes on");
+            self.announce(&t!("slideshow.goes_on"));
         }
     }
 

@@ -90,7 +90,7 @@ impl App {
                 _ => unreachable!(),
             })
             .await
-            .unwrap_or_else(|_| Ok("Snaps stumbled".into()));
+            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             if importing && r.is_ok() {
                 if let Some(w) = weak.upgrade().and_then(|a| a.window.borrow().clone()) {
                     w.organiser.marks_changed();
@@ -134,7 +134,7 @@ impl App {
                         0
                     }
                     Err(e) => {
-                        cl.printerr_literal(&format!("snaps: {e}\n"));
+                        cl.printerr_literal(&t!("cli.error_line", error = e));
                         1
                     }
                 };

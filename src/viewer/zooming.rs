@@ -43,9 +43,9 @@ impl Viewer {
         let pct = zoom::percent(self.scale());
         self.zoom_button.set_label(&pct);
         let what = if self.zoomed() {
-            format!("Zoom {pct}. Press to fit the window")
+            t!("zoom.zoomed", percent = pct)
         } else {
-            format!("Zoom {pct}, fitted to the window. Press for 100%")
+            t!("zoom.fitted", percent = pct)
         };
         self.zoom_button.set_tooltip_text(Some(&what));
         self.zoom_button.update_property(&[gtk::accessible::Property::Label(&what)]);

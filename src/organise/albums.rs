@@ -10,18 +10,18 @@ impl Organiser {
         // `done` is used once: by the album picked, or by closing the dialog.
         let done = Rc::new(RefCell::new(done));
         let dialog = adw::Dialog::builder()
-            .title(format!("Add {} to an Album", count(plan.files.len())))
+            .title(tn!("albums.add_title", plan.files.len()))
             .content_width(420)
             .build();
-        let entry = adw::EntryRow::builder().title("New album").show_apply_button(true).build();
+        let entry = adw::EntryRow::builder().title(t!("albums.new_album")).show_apply_button(true).build();
         let page = adw::PreferencesPage::new();
         let new_group = adw::PreferencesGroup::new();
         new_group.add(&entry);
         page.add(&new_group);
-        let list = adw::PreferencesGroup::builder().title("Albums").build();
+        let list = adw::PreferencesGroup::builder().title(t!("albums.albums")).build();
         let albums = library::albums(&self.conn).unwrap_or_default();
         if albums.is_empty() {
-            list.set_description(Some("None yet: name a new one above"));
+            list.set_description(Some(&t!("albums.none_yet")));
         }
         for a in albums {
             let row = adw::ActionRow::builder()
@@ -47,7 +47,7 @@ impl Organiser {
             let done = done.clone();
             dialog.connect_closed(move |_| {
                 if let Some(d) = done.borrow_mut().take() {
-                    d(Err("Cancelled: nothing was added".into()));
+                    d(Err(t!("albums.cancelled")));
                 }
             });
         }
@@ -56,14 +56,14 @@ impl Organiser {
             let Some(o) = weak.upgrade() else { return };
             let name = e.text().to_string();
             match library::album_named(&o.conn, &name) {
-                _ if library::clean_name(&name).is_none() => o.tell("An album needs a name"),
-                Ok(Some(_)) => o.tell("An album has that name already: pick it from the list"),
+                _ if library::clean_name(&name).is_none() => o.tell(&t!("albums.needs_name")),
+                Ok(Some(_)) => o.tell(&t!("albums.name_taken")),
                 Ok(None) => {
                     let done = done.borrow_mut().take();
                     d.close();
                     o.bring_in(Plan { album: name, ..plan.clone() }, done);
                 }
-                Err(e) => o.tell(&format!("Couldn't make the album: {e}")),
+                Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
             }
         });
         dialog.present(Some(&self.window));
@@ -80,26 +80,22 @@ impl Organiser {
         done: Option<BringDone>,
     ) {
         let heading = if outside.len() == 1 {
-            format!("“{}” isn't in your library", name_of(&outside[0]))
+            t!("albums.outside_one", name = name_of(&outside[0]))
         } else {
-            format!("{} aren't in your library", count(outside.len()))
+            tn!("albums.outside_many", outside.len())
         };
         let album = library::clean_name(&plan.album).unwrap_or_default();
-        let body = format!(
-            "The album “{album}” holds only pictures from your library. Copy or move {} into a library folder, or add the folder {} in to the library.",
-            if outside.len() == 1 { "it" } else { "them" },
-            if outside.len() == 1 { "it's" } else { "they're" },
-        );
+        let body = tn!("albums.outside_body", outside.len(), album = album);
         let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         let folder = Rc::new(RefCell::new(folder));
-        let row = adw::ActionRow::builder().title("Into").build();
+        let row = adw::ActionRow::builder().title(t!("albums.into")).build();
         let shown = |f: &Option<PathBuf>| match f {
             Some(f) => f.display().to_string(),
-            None => "No library folder yet: add one first".into(),
+            None => t!("albums.no_library_folder"),
         };
         row.set_subtitle(&glib::markup_escape_text(&shown(&folder.borrow())));
-        let change = gtk::Button::builder().label("Change…").valign(gtk::Align::Center).build();
-        change.update_property(&[gtk::accessible::Property::Label("Change the folder")]);
+        let change = gtk::Button::builder().label(t!("albums.change")).valign(gtk::Align::Center).build();
+        change.update_property(&[gtk::accessible::Property::Label(&t!("albums.change_folder"))]);
         row.add_suffix(&change);
         let list = gtk::ListBox::builder()
             .css_classes(["boxed-list"])
@@ -109,10 +105,10 @@ impl Organiser {
         dialog.set_extra_child(Some(&list));
         let dirs = outside.iter().filter_map(|f| f.parent()).collect::<std::collections::HashSet<_>>().len();
         dialog.add_responses(&[
-            ("cancel", "Cancel"),
-            ("add-folder", if dirs == 1 { "Add Its Folder" } else { "Add Their Folders" }),
-            ("move", "Move"),
-            ("copy", "Copy"),
+            ("cancel", &t!("common.cancel")),
+            ("add-folder", &tn!("albums.add_folders", dirs)),
+            ("move", &t!("albums.move")),
+            ("copy", &t!("albums.copy")),
         ]);
         let default = match plan.how {
             Some(How::Move) => "move",
@@ -137,8 +133,8 @@ impl Organiser {
             change.connect_clicked(move |b| {
                 let Some(o) = weak.upgrade() else { return };
                 let picker = gtk::FileDialog::builder()
-                    .title("Copy or Move Into")
-                    .accept_label("Choose")
+                    .title(t!("albums.copy_or_move_into"))
+                    .accept_label(t!("common.choose"))
                     .modal(true)
                     .build();
                 if let Some(f) = folder.borrow().as_ref() {
@@ -154,10 +150,7 @@ impl Organiser {
                         return;
                     };
                     if !library::in_library(&o.conn, &dest).unwrap_or(false) {
-                        o.tell(&format!(
-                            "“{}” isn't in the library: pick one of its folders",
-                            name_of(&dest)
-                        ));
+                        o.tell(&t!("albums.folder_outside", name = name_of(&dest)));
                         return;
                     }
                     row.set_subtitle(&glib::markup_escape_text(&dest.display().to_string()));
@@ -178,7 +171,7 @@ impl Organiser {
                 "add-folder" => How::AddFolder,
                 _ => {
                     if let Some(d) = done {
-                        d(Err("Cancelled: nothing was added".into()));
+                        d(Err(t!("albums.cancelled")));
                     }
                     return;
                 }
@@ -193,9 +186,9 @@ impl Organiser {
     pub fn ask_name(&self, heading: &str, button: &str, start: &str, done: impl Fn(String) + 'static) {
         let dialog = adw::AlertDialog::new(Some(heading), None);
         let entry = gtk::Entry::builder().text(start).activates_default(true).build();
-        entry.update_property(&[gtk::accessible::Property::Label("Name")]);
+        entry.update_property(&[gtk::accessible::Property::Label(&t!("common.name"))]);
         dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", "Cancel"), ("ok", button)]);
+        dialog.add_responses(&[("cancel", &t!("common.cancel")), ("ok", button)]);
         dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("ok"));
         dialog.set_close_response("cancel");

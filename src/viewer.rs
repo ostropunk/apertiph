@@ -225,7 +225,7 @@ impl Viewer {
                 *self.files.borrow_mut() = o.files;
                 self.index.set(o.index);
                 if self.files.borrow().is_empty() && !paths.is_empty() {
-                    self.show_error_page("No pictures here", &paths[0].display().to_string());
+                    self.show_error_page(&t!("empty.here"), &paths[0].display().to_string());
                     return;
                 }
                 self.show_current();
@@ -233,14 +233,14 @@ impl Viewer {
             Err(e) => {
                 let what = paths.first().map(|p| p.display().to_string()).unwrap_or_default();
                 self.files.borrow_mut().clear();
-                self.show_error_page("Can't open this", &format!("{what}: {e}"));
+                self.show_error_page(&t!("viewer.cant_open"), &t!("viewer.what_error", what = what, error = e));
             }
         }
     }
 
     pub fn open_dialog(self: &Rc<Self>, want_folder: bool) {
         let dialog = gtk::FileDialog::builder()
-            .title(if want_folder { "Open Folder" } else { "Open Picture" })
+            .title(if want_folder { t!("viewer.open_folder") } else { t!("viewer.open_picture") })
             .modal(true)
             .build();
         if let Some(dir) = self.current().and_then(|p| p.parent().map(Path::to_path_buf)) {
@@ -248,7 +248,7 @@ impl Viewer {
         }
         if !want_folder {
             let filter = gtk::FileFilter::new();
-            filter.set_name(Some("Pictures"));
+            filter.set_name(Some(&t!("library.pictures")));
             for ext in folder::EXTENSIONS.iter().chain(crate::raw::EXTENSIONS) {
                 filter.add_suffix(ext);
             }
@@ -301,13 +301,13 @@ impl Viewer {
         self.shown.set(self.shown.get() + 1);
         self.title.set_title("Snaps");
         self.title.set_subtitle("");
-        self.page.set_title("Picture");
+        self.page.set_title(&t!("viewer.picture"));
         self.error_page.set_title(title);
         self.error_page.set_description(Some(&glib::markup_escape_text(detail)));
         self.stack.set_visible_child_name("error");
         self.set_picture_actions(false);
         self.set_info(None);
-        self.announce(&format!("{title}. {detail}"));
+        self.announce(&t!("sentence.then", text = title, more = detail));
     }
 
     fn show_current(self: &Rc<Self>) {
@@ -318,19 +318,19 @@ impl Viewer {
         let Some(path) = self.current() else {
             self.title.set_title("Snaps");
             self.title.set_subtitle("");
-            self.page.set_title("Picture");
+            self.page.set_title(&t!("viewer.picture"));
             self.stack.set_visible_child_name("empty");
             self.set_picture_actions(false);
             self.set_info(None);
             return;
         };
         let name = file_name(&path);
-        let count = format!("{} of {}", self.index.get() + 1, self.files.borrow().len());
+        let count = t!("viewer.of", index = self.index.get() + 1, count = self.files.borrow().len());
         self.title.set_title(&name);
         self.title.set_subtitle(&count);
         self.page.set_title(&name);
-        self.window.set_title(Some(&format!("{name} – Snaps")));
-        self.announce(&format!("{name}, {count}"));
+        self.window.set_title(Some(&t!("viewer.window_title", name = name)));
+        self.announce(&t!("cell.and", text = name, more = count));
         self.begin_turns(&path);
         self.canvas.set_turns(0);
         self.canvas.set_zoom(None);
@@ -403,7 +403,7 @@ impl Viewer {
         }
         if index >= n || index == self.index.get() {
             self.window.error_bell();
-            self.announce(if index >= n { "Last picture" } else { "Already there" });
+            self.announce(&if index >= n { t!("viewer.last") } else { t!("viewer.already_there") });
             return;
         }
         self.index.set(index);
@@ -416,7 +416,7 @@ impl Viewer {
             Some(j) if j < self.files.borrow().len() => self.go_to(j),
             _ => {
                 self.window.error_bell();
-                self.announce(if delta < 0 { "First picture" } else { "Last picture" });
+                self.announce(&if delta < 0 { t!("viewer.first") } else { t!("viewer.last") });
             }
         }
     }

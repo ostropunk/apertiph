@@ -26,7 +26,7 @@ pub fn filled(command: &[String], paths: &[PathBuf], label: &str) -> Vec<String>
 impl Organiser {
     pub(super) fn send_to(self: &Rc<Self>, targets: Vec<PathBuf>) {
         let Some(command) = settings::share_command() else {
-            self.tell("Nothing to send with: set share-command in settings.toml");
+            self.tell(&t!("send.no_command"));
             return;
         };
         let label = if targets.len() == 1 { name_of(&targets[0]) } else { count(targets.len()) };
@@ -34,17 +34,13 @@ impl Organiser {
         let argv: Vec<&std::ffi::OsStr> = argv.iter().map(|w| w.as_ref()).collect();
         let process = match gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
             Ok(p) => p,
-            Err(e) => return self.tell(&format!("Couldn't send: {e}")),
+            Err(e) => return self.tell(&t!("send.couldnt", error = e)),
         };
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let ok = process.wait_check_future().await.is_ok();
             let Some(o) = weak.upgrade() else { return };
-            o.tell(if ok {
-                "Sent on: where to is asked there"
-            } else {
-                "Couldn't send: the share command failed"
-            });
+            o.tell(&if ok { t!("send.sent") } else { t!("send.failed") });
         });
     }
 }

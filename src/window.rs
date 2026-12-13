@@ -159,7 +159,7 @@ impl Window {
                     reply(ok(""));
                 } else {
                     self.viewer.open(std::slice::from_ref(&path));
-                    reply(ok("Not a library folder: shown in the viewer"));
+                    reply(ok(&t!("window.not_library_folder")));
                 }
                 self.present();
             }
@@ -178,7 +178,7 @@ impl Window {
             }
             Request::AddToAlbum(args) => self.organiser.bring_in(args.plan(), Some(reply)),
             // The app does these, without a window.
-            Request::Export(_) | Request::Import(_) => reply(Err("not here".into())),
+            Request::Export(_) | Request::Import(_) => reply(Err(t!("window.not_here"))),
             Request::Slideshow(show, interval) => {
                 let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);
                 match show {
@@ -200,7 +200,7 @@ impl Window {
                 }
                 self.present();
                 if self.viewer.current().is_none() {
-                    reply(Err("No pictures for a slideshow".into()));
+                    reply(Err(t!("slideshow.no_pictures")));
                     return;
                 }
                 self.viewer.start_slideshow(secs);

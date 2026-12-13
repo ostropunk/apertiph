@@ -22,11 +22,11 @@ pub enum Error {
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("the file isn't a Snaps export: {0}")]
+    #[error("{}", t!("transfer.not_export", error = .0))]
     Read(#[from] toml::de::Error),
     #[error("{0}")]
     Write(#[from] toml::ser::Error),
-    #[error("the file is from a newer Snaps (version {0})")]
+    #[error("{}", t!("transfer.newer", version = .0))]
     Newer(u32),
 }
 
@@ -142,17 +142,13 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
 
 impl Exported {
     pub fn text(&self, to: &Path) -> String {
-        format!(
-            "Exported {} and {} to {}",
-            count(self.pictures, "picture"),
-            count(self.albums, "album"),
-            to.display()
+        t!(
+            "transfer.exported",
+            pictures = tn!("count.pictures", self.pictures),
+            albums = tn!("count.albums", self.albums),
+            file = to.display()
         )
     }
-}
-
-fn count(n: usize, what: &str) -> String {
-    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
 }
 
 /// What an import did.
@@ -168,15 +164,15 @@ pub struct Imported {
 
 impl Imported {
     pub fn text(&self) -> String {
-        let mut t = format!("Imported the marks of {}", count(self.found, "picture"));
+        let mut t = t!("transfer.imported", pictures = tn!("count.pictures", self.found));
         if self.moved > 0 {
-            t.push_str(&format!(" ({} found where they had moved)", self.moved));
+            t = t!("transfer.and_moved", text = t, more = tn!("transfer.moved", self.moved));
         }
         if self.albums_made > 0 {
-            t.push_str(&format!(", {} made", count(self.albums_made, "album")));
+            t = t!("transfer.and_albums", text = t, more = tn!("transfer.albums_made", self.albums_made));
         }
         if self.missing > 0 {
-            t.push_str(&format!("; {} not in this library", count(self.missing, "picture")));
+            t = t!("transfer.and_missing", text = t, more = tn!("transfer.missing", self.missing));
         }
         t
     }

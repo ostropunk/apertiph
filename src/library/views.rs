@@ -71,12 +71,12 @@ impl SortBy {
     }
 
     /// Its name in the menu.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SortBy::Taken => "Date Taken",
-            SortBy::Name => "File Name",
-            SortBy::Rating => "Rating",
-            SortBy::Added => "Date Added",
+            SortBy::Taken => t!("sort.taken"),
+            SortBy::Name => t!("sort.name"),
+            SortBy::Rating => t!("sort.rating"),
+            SortBy::Added => t!("sort.added"),
         }
     }
 }

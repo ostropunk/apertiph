@@ -44,7 +44,7 @@ impl Viewer {
                 v.stop_turn_timer();
                 v.turns.pending.set(0);
                 v.show_turns();
-                v.announce("Rotated back");
+                v.announce(&t!("rotate.back"));
             } else {
                 v.organiser.undo_last();
             }
@@ -62,16 +62,16 @@ impl Viewer {
         self.show_turns();
         let degrees = (t.file.get() + t.pending.get()) % 4 * 90;
         if !turn::can_turn(&path) {
-            let format = decode::name_by_path(&path).unwrap_or("this kind of");
+            let format = decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("rotate.this_kind"));
             if self.turns.said_unsupported.replace(true) {
-                self.announce(&format!("Rotated {degrees} degrees, on screen only"));
+                self.announce(&t!("rotate.degrees_screen", degrees = degrees));
             } else {
                 self.organiser
-                    .tell(&format!("Rotation isn't supported for {format} files: rotated on screen only"));
+                    .tell(&t!("rotate.unsupported", format = format));
             }
             return;
         }
-        self.announce(&format!("Rotated {degrees} degrees"));
+        self.announce(&t!("rotate.degrees", degrees = degrees));
         self.stop_turn_timer();
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(SETTLE, move || {
@@ -179,9 +179,9 @@ impl Viewer {
         let tex = &l.frames[0].0;
         let (w, h) = (tex.width(), tex.height());
         let (w, h) = if self.turns.file.get() % 2 == 1 { (h, w) } else { (w, h) };
-        info.insert_after("Size", "Dimensions", format!("{w} × {h}"));
-        let mut after = "Dimensions";
-        for name in ["Format", "Frames"] {
+        info.insert_after("size", "dimensions", format!("{w} × {h}"));
+        let mut after = "dimensions";
+        for name in ["format", "frames"] {
             if let Some(v) = l.info.get(name) {
                 info.insert_after(after, name, v);
                 after = name;

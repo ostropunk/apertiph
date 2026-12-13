@@ -8,10 +8,10 @@ impl Organiser {
         let path = path.to_path_buf();
         let weak = Rc::downgrade(self);
         let old = name_of(&path);
-        self.ask_name(&format!("Rename “{old}”"), "Rename", &old, move |name| {
+        self.ask_name(&t!("files.rename_title", name = old), &t!("files.rename"), &old, move |name| {
             let Some(o) = weak.upgrade() else { return };
             if name.contains('/') || name == "." || name == ".." {
-                o.tell("A name can't hold “/”");
+                o.tell(&t!("files.no_slash"));
                 return;
             }
             let to = path.with_file_name(&name);
@@ -19,16 +19,16 @@ impl Organiser {
                 return;
             }
             if to.exists() {
-                o.tell(&format!("“{name}” is there already"));
+                o.tell(&t!("files.there_already", name = name));
                 return;
             }
             match std::fs::rename(&path, &to) {
                 Ok(()) => {
                     let _ = library::moved(&o.conn, &path, &to);
-                    o.tell_done(&format!("Renamed to “{name}”"), Step::Moved(vec![(path.clone(), to.clone())]));
+                    o.tell_done(&t!("files.renamed", name = name), Step::Moved(vec![(path.clone(), to.clone())]));
                     o.changed(Change::Files { moved: vec![(path.clone(), to)], removed: vec![] });
                 }
-                Err(e) => o.tell(&format!("Couldn't rename it: {e}")),
+                Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
             }
         });
     }
@@ -36,8 +36,8 @@ impl Organiser {
     pub(super) fn copy_or_move(self: &Rc<Self>, targets: Vec<PathBuf>, moving: bool) {
         let what = count(targets.len());
         let dialog = gtk::FileDialog::builder()
-            .title(if moving { format!("Move {what} to…") } else { format!("Copy {what} to…") })
-            .accept_label(if moving { "Move Here" } else { "Copy Here" })
+            .title(if moving { t!("files.move_title", pictures = what) } else { t!("files.copy_title", pictures = what) })
+            .accept_label(if moving { t!("files.move_here") } else { t!("files.copy_here") })
             .modal(true)
             .build();
         if let Some(dir) = targets[0].parent() {
@@ -57,7 +57,7 @@ impl Organiser {
                     .map(|from| {
                         let to = d.join(from.file_name().unwrap_or_default());
                         let r = if to.exists() {
-                            Err(format!("“{}” is there already", name_of(&to)))
+                            Err(t!("files.there_already", name = name_of(&to)))
                         } else if moving {
                             std::fs::rename(&from, &to)
                                 .or_else(|_| {
@@ -95,8 +95,9 @@ impl Organiser {
             let folder = name_of(&dest);
             let done = moved.len() + copies.len();
             let text = match errors.first() {
-                Some(e) => format!("{} of {} done; {e}", done, done + errors.len()),
-                None => format!("{} {} “{folder}”", count(done), if moving { "moved to" } else { "copied to" }),
+                Some(e) => t!("files.partly_done", done = done, of = done + errors.len(), error = e),
+                None if moving => t!("files.moved_to", pictures = count(done), folder = folder),
+                None => t!("files.copied_to", pictures = count(done), folder = folder),
             };
             match done {
                 0 => o.tell(&text),
@@ -111,17 +112,13 @@ impl Organiser {
 
     pub(super) fn confirm_trash(self: &Rc<Self>, targets: Vec<PathBuf>) {
         let heading = if targets.len() == 1 {
-            format!("Move “{}” to the trash?", name_of(&targets[0]))
+            t!("files.trash_one", name = name_of(&targets[0]))
         } else {
-            format!("Move {} to the trash?", count(targets.len()))
+            tn!("files.trash_many", targets.len())
         };
-        let body = if targets.len() == 1 {
-            "You can get it back from the trash."
-        } else {
-            "You can get them back from the trash."
-        };
-        let dialog = adw::AlertDialog::new(Some(&heading), Some(body));
-        dialog.add_responses(&[("cancel", "Cancel"), ("trash", "Move to Trash")]);
+        let body = tn!("files.trash_body", targets.len());
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
+        dialog.add_responses(&[("cancel", &t!("common.cancel")), ("trash", &t!("menu.trash"))]);
         dialog.set_response_appearance("trash", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("trash"));
         dialog.set_close_response("cancel");
@@ -140,8 +137,8 @@ impl Organiser {
                 }
                 let _ = library::mark_missing(&o.conn, &removed);
                 let text = match &error {
-                    Some(e) => format!("{} in the trash; {e}", count(removed.len())),
-                    None => format!("{} in the trash", count(removed.len())),
+                    Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
+                    None => t!("files.trashed", pictures = count(removed.len())),
                 };
                 if removed.is_empty() {
                     o.tell(&text);

@@ -51,26 +51,26 @@ pub(super) fn widgets() -> Widgets {
         .tab_behavior(gtk::ListTabBehavior::Item)
         .css_classes(["navigation-sidebar"])
         .build();
-    sidebar_list.update_property(&[gtk::accessible::Property::Label("Library")]);
+    sidebar_list.update_property(&[gtk::accessible::Property::Label(&t!("tab.library"))]);
 
     let add_menu = gio::Menu::new();
-    add_menu.append(Some("Add Folder to Library…"), Some("library.add-folder"));
-    add_menu.append(Some("New Album…"), Some("library.new-album"));
+    add_menu.append(Some(&t!("menu.add_folder")), Some("library.add-folder"));
+    add_menu.append(Some(&t!("menu.new_album")), Some("library.new-album"));
     let add_button = gtk::MenuButton::builder()
         .icon_name("list-add-symbolic")
-        .tooltip_text("Add Folder or Album")
+        .tooltip_text(t!("library.add_button"))
         .menu_model(&add_menu)
         .build();
-    add_button.update_property(&[gtk::accessible::Property::Label("Add folder or album")]);
+    add_button.update_property(&[gtk::accessible::Property::Label(&t!("library.add_button_spoken"))]);
     let remove_button = gtk::Button::builder()
         .icon_name("list-remove-symbolic")
-        .tooltip_text("Remove Folder from Library")
+        .tooltip_text(t!("library.remove_button"))
         .action_name("library.remove-folder")
         .build();
-    remove_button.update_property(&[gtk::accessible::Property::Label("Remove folder from library")]);
-    let busy = adw::Spinner::builder().visible(false).tooltip_text("Looking through the folders").build();
+    remove_button.update_property(&[gtk::accessible::Property::Label(&t!("library.remove_button_spoken"))]);
+    let busy = adw::Spinner::builder().visible(false).tooltip_text(t!("library.busy")).build();
     busy.upcast_ref::<gtk::Widget>()
-        .update_property(&[gtk::accessible::Property::Label("Looking through the folders")]);
+        .update_property(&[gtk::accessible::Property::Label(&t!("library.busy"))]);
     let side_header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
     side_header.pack_start(&add_button);
     side_header.pack_start(&remove_button);
@@ -81,12 +81,12 @@ pub(super) fn widgets() -> Widgets {
     // The tabs. Their pages stay empty: a tab only chooses what the sidebar lists.
     let tabs = adw::ViewStack::new();
     for t in Tab::ALL {
-        tabs.add_titled_with_icon(&adw::Bin::new(), Some(t.key()), t.title(), t.icon());
+        tabs.add_titled_with_icon(&adw::Bin::new(), Some(t.key()), &t.title(), t.icon());
     }
 
     side_toolbar
         .set_content(Some(&gtk::ScrolledWindow::builder().child(&sidebar_list).vexpand(true).build()));
-    let side_page = adw::NavigationPage::builder().title("Folders").child(&side_toolbar).build();
+    let side_page = adw::NavigationPage::builder().title(t!("tab.folders")).child(&side_toolbar).build();
 
     // Content: the grid.
     let pictures = gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -103,15 +103,15 @@ pub(super) fn widgets() -> Widgets {
         .tab_behavior(gtk::ListTabBehavior::Item)
         .css_classes(["snaps-grid"])
         .build();
-    grid.update_property(&[gtk::accessible::Property::Label("Pictures")]);
+    grid.update_property(&[gtk::accessible::Property::Label(&t!("library.pictures"))]);
     let grid_scroller = gtk::ScrolledWindow::builder().child(&grid).vexpand(true).hexpand(true).build();
 
     let pictures_dir = glib::user_special_dir(glib::UserDirectory::Pictures);
     let (welcome, welcome_button) = welcome_page(pictures_dir.as_deref());
     let empty_folder = adw::StatusPage::builder()
         .icon_name("snaps-picture-symbolic")
-        .title("No pictures here")
-        .description("Its sub-folders may have some: they are in the list on the left.")
+        .title(t!("empty.here"))
+        .description(t!("empty.folder_note"))
         .build();
 
     let stack = gtk::Stack::new();
@@ -119,7 +119,7 @@ pub(super) fn widgets() -> Widgets {
     stack.add_named(&grid_scroller, Some("grid"));
     stack.add_named(&empty_folder, Some("empty"));
 
-    let title = adw::WindowTitle::new("All Pictures", "");
+    let title = adw::WindowTitle::new(&t!("place.all"), "");
     // The tabs in the middle of the header bar; what is shown, with its count, above the sidebar.
     let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
     tab_hints(&switcher);
@@ -127,25 +127,25 @@ pub(super) fn widgets() -> Widgets {
     side_header.set_title_widget(Some(&title));
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Menu")
+        .tooltip_text(t!("common.menu"))
         .menu_model(&content_menu(false, false, false))
         .primary(true)
         .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label("Menu")]);
+    menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
     content_header.pack_end(&menu_button);
     // Rotating the chosen pictures: fades in once a picture is chosen.
     let turns = gtk::Box::builder().css_classes(["linked"]).build();
     for (icon, label, action) in [
-        ("snaps-turn-left-symbolic", "Rotate left (Shift+R)", "pic.turn-left"),
-        ("snaps-turn-right-symbolic", "Rotate right (R)", "pic.turn-right"),
+        ("snaps-turn-left-symbolic", t!("rotate.left_button"), "pic.turn-left"),
+        ("snaps-turn-right-symbolic", t!("rotate.right_button"), "pic.turn-right"),
     ] {
         let b = gtk::Button::builder()
             .icon_name(icon)
-            .tooltip_text(label)
+            .tooltip_text(&label)
             .action_name(action)
             .focus_on_click(false)
             .build();
-        b.update_property(&[gtk::accessible::Property::Label(label)]);
+        b.update_property(&[gtk::accessible::Property::Label(&label)]);
         turns.append(&b);
     }
     let rotate = gtk::Revealer::builder()
@@ -157,7 +157,7 @@ pub(super) fn widgets() -> Widgets {
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));
-    let content_page = adw::NavigationPage::builder().title("All Pictures").child(&content_toolbar).build();
+    let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&content_toolbar).build();
 
     let split = adw::NavigationSplitView::builder()
         .sidebar(&side_page)
@@ -166,7 +166,7 @@ pub(super) fn widgets() -> Widgets {
         .max_sidebar_width(320.0)
         .show_content(true)
         .build();
-    let page = adw::NavigationPage::builder().title("Pictures").tag("library").child(&split).build();
+    let page = adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&split).build();
 
     Widgets {
         page,
@@ -208,7 +208,7 @@ fn tab_hints(switcher: &adw::ViewSwitcher) {
         }
     }
     for (i, (b, tab)) in buttons.iter().zip(Tab::ALL).enumerate() {
-        b.set_tooltip_text(Some(&format!("{} (Alt+{})", tab.title(), i + 1)));
+        b.set_tooltip_text(Some(&t!("tab.tooltip", name = tab.title(), key = format!("Alt+{}", i + 1))));
         b.update_property(&[gtk::accessible::Property::KeyShortcuts(&format!("Alt+{}", i + 1))]);
     }
 }
@@ -255,11 +255,11 @@ fn sidebar_row_factory() -> gtk::SignalListItemFactory {
 fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
     let welcome = adw::StatusPage::builder()
         .icon_name("snaps-picture-symbolic")
-        .title("Your Pictures")
-        .description("Add the folders your pictures are in. Snaps reads them; it doesn't change them.")
+        .title(t!("welcome.title"))
+        .description(t!("welcome.text"))
         .build();
     let choose = gtk::Button::builder()
-        .label("Choose Folder…")
+        .label(t!("welcome.choose"))
         .action_name("library.add-folder")
         .css_classes(["pill"])
         .build();
@@ -272,7 +272,7 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
     if let Some(dir) = pictures_dir {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let b = gtk::Button::builder()
-            .label(format!("Add “{name}”"))
+            .label(t!("welcome.add", name = name))
             .action_name("library.add-pictures-dir")
             .css_classes(["pill", "suggested-action"])
             .build();
@@ -290,8 +290,8 @@ pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool) -> gio:
     let menu = if chosen { organise::picture_menu(in_album, true) } else { gio::Menu::new() };
     if in_album {
         let album_section = gio::Menu::new();
-        album_section.append(Some("Rename Album…"), Some("library.rename-album"));
-        album_section.append(Some("Delete Album…"), Some("library.delete-album"));
+        album_section.append(Some(&t!("menu.rename_album")), Some("library.rename-album"));
+        album_section.append(Some(&t!("menu.delete_album")), Some("library.delete-album"));
         menu.append_section(None, &album_section);
     }
     if pictures {
@@ -300,15 +300,15 @@ pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool) -> gio:
     }
     menu.append_section(None, &organise::open_menu());
     let transfer = gio::Menu::new();
-    transfer.append(Some("Export Library…"), Some("library.export"));
-    transfer.append(Some("Import Library…"), Some("library.import"));
-    transfer.append(Some("Write XMP Sidecars"), Some("library.sidecars"));
+    transfer.append(Some(&t!("menu.export")), Some("library.export"));
+    transfer.append(Some(&t!("menu.import")), Some("library.import"));
+    transfer.append(Some(&t!("menu.sidecars")), Some("library.sidecars"));
     menu.append_section(None, &transfer);
     let other = gio::Menu::new();
     if pictures {
-        other.append(Some("Select All"), Some("library.select-all"));
+        other.append(Some(&t!("menu.select_all")), Some("library.select-all"));
     }
-    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+    other.append(Some(&t!("menu.shortcuts")), Some("win.shortcuts"));
     menu.append_section(None, &other);
     menu
 }
@@ -316,14 +316,14 @@ pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool) -> gio:
 fn sort_menu() -> gio::Menu {
     let sort = gio::Menu::new();
     for by in library::SortBy::ALL {
-        let item = gio::MenuItem::new(Some(by.label()), None);
+        let item = gio::MenuItem::new(Some(&by.label()), None);
         item.set_action_and_target_value(Some("library.sort"), Some(&by.key().to_variant()));
         sort.append_item(&item);
     }
     let turned = gio::Menu::new();
-    turned.append(Some("Reverse Order"), Some("library.sort-reverse"));
+    turned.append(Some(&t!("menu.reverse")), Some("library.sort-reverse"));
     sort.append_section(None, &turned);
     let sort_section = gio::Menu::new();
-    sort_section.append_submenu(Some("Sort By"), &sort);
+    sort_section.append_submenu(Some(&t!("menu.sort_by")), &sort);
     sort_section
 }

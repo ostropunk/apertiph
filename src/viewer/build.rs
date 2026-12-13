@@ -38,7 +38,7 @@ pub(super) fn menu(file: bool, shown: bool, many: bool) -> gio::Menu {
     }
     menu.append_section(None, &organise::open_menu());
     let other = gio::Menu::new();
-    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+    other.append(Some(&t!("menu.shortcuts")), Some("win.shortcuts"));
     menu.append_section(None, &other);
     menu
 }
@@ -50,18 +50,18 @@ pub(super) fn widgets() -> Widgets {
 
     let info_toggle = gtk::ToggleButton::builder()
         .icon_name("snaps-info-symbolic")
-        .tooltip_text("Information")
+        .tooltip_text(t!("viewer.information"))
         .focus_on_click(false)
         .build();
-    info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
+    info_toggle.update_property(&[gtk::accessible::Property::Label(&t!("viewer.information"))]);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Menu")
+        .tooltip_text(t!("common.menu"))
         .menu_model(&menu(false, false, false))
         .primary(true)
         .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label("Menu")]);
-    let fullscreen = icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen");
+    menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
+    let fullscreen = icon_button("view-fullscreen-symbolic", &t!("viewer.fullscreen"), "viewer.fullscreen");
     let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
     let zoom_button = gtk::Button::builder()
         .label("100%")
@@ -69,9 +69,9 @@ pub(super) fn widgets() -> Widgets {
         .focus_on_click(false)
         .width_request(64)
         .build();
-    zoom_box.append(&icon_button("zoom-out-symbolic", "Zoom out", "viewer.zoom-out"));
+    zoom_box.append(&icon_button("zoom-out-symbolic", &t!("zoom.out"), "viewer.zoom-out"));
     zoom_box.append(&zoom_button);
-    zoom_box.append(&icon_button("zoom-in-symbolic", "Zoom in", "viewer.zoom-in"));
+    zoom_box.append(&icon_button("zoom-in-symbolic", &t!("zoom.in"), "viewer.zoom-in"));
 
     let canvas = Canvas::default();
     canvas.set_focusable(true);
@@ -79,11 +79,11 @@ pub(super) fn widgets() -> Widgets {
 
     let empty = adw::StatusPage::builder()
         .icon_name("snaps-picture-symbolic")
-        .title("No picture open")
-        .description("Open a picture or a folder, or drop one here.")
+        .title(t!("viewer.nothing_open"))
+        .description(t!("viewer.nothing_open_note"))
         .build();
     let open_button = gtk::Button::builder()
-        .label("Open Picture…")
+        .label(t!("menu.open_picture"))
         .action_name("win.open")
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
@@ -91,10 +91,10 @@ pub(super) fn widgets() -> Widgets {
     empty.set_child(Some(&open_button));
     let error_page = adw::StatusPage::builder()
         .icon_name("snaps-picture-missing-symbolic")
-        .title("Can't show this picture")
+        .title(t!("viewer.cant_show"))
         .build();
     let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
-    spinner.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Loading")]);
+    spinner.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);
 
     let stack = gtk::Stack::new();
     stack.add_named(&empty, Some("empty"));
@@ -127,7 +127,7 @@ pub(super) fn widgets() -> Widgets {
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&split));
 
-    let page = adw::NavigationPage::builder().title("Picture").tag("viewer").child(&toolbar).build();
+    let page = adw::NavigationPage::builder().title(t!("viewer.picture")).tag("viewer").child(&toolbar).build();
     let actions = gio::SimpleActionGroup::new();
     page.insert_action_group("viewer", Some(&actions));
     page.add_controller(keys::page_keys("viewer."));

@@ -132,7 +132,7 @@ fn preview(path: &Path) -> Result<Preview, String> {
     unsafe {
         let raw = libraw_init(0);
         if raw.is_null() {
-            return Err("LibRaw couldn't start".into());
+            return Err(t!("decode.libraw_start"));
         }
         let result = (|| {
             let e = libraw_open_file(raw, name.as_ptr());
@@ -141,7 +141,7 @@ fn preview(path: &Path) -> Result<Preview, String> {
             }
             let e = libraw_unpack_thumb(raw);
             if e != 0 {
-                return Err(format!("no preview in the file: {}", libraw_error(e)));
+                return Err(t!("decode.no_preview", error = libraw_error(e)));
             }
             let mut e = 0;
             let img = libraw_dcraw_make_mem_thumb(raw, &mut e);
@@ -155,7 +155,7 @@ fn preview(path: &Path) -> Result<Preview, String> {
                 IMAGE_BITMAP if p.colors == 3 && p.bits == 8 => {
                     Ok(Preview::Rgb { width: p.width as u32, height: p.height as u32, data: bytes })
                 }
-                _ => Err("the preview is in a form Snaps can't read".into()),
+                _ => Err(t!("decode.preview_form")),
             };
             libraw_dcraw_clear_mem(img);
             out
@@ -187,7 +187,7 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
             img
         }
         Preview::Rgb { width, height, data } => {
-            let rgb = image::RgbImage::from_raw(width, height, data).ok_or("a broken preview")?;
+            let rgb = image::RgbImage::from_raw(width, height, data).ok_or_else(|| t!("decode.broken_preview"))?;
             let mut img = DynamicImage::ImageRgb8(rgb);
             if let Some(o) = raw_orientation(path) {
                 img.apply_orientation(o);

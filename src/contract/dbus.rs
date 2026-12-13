@@ -50,14 +50,14 @@ fn paths(v: Vec<String>) -> Result<Vec<PathBuf>, String> {
     v.into_iter()
         .map(|s| {
             let p = PathBuf::from(&s);
-            if p.is_absolute() { Ok(p) } else { Err(format!("“{s}”: give whole paths (from /)")) }
+            if p.is_absolute() { Ok(p) } else { Err(t!("dbus.whole_paths", path = s)) }
         })
         .collect()
 }
 
 /// The request a method call makes, or why it can't.
 fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
-    let bad = || format!("{method}: wrong arguments");
+    let bad = || t!("dbus.wrong_arguments", method = method);
     Ok(match method {
         "Open" => Request::Open(paths(params.get::<(Vec<String>,)>().ok_or_else(bad)?.0)?),
         "ShowAlbum" => Request::ShowAlbum(params.get::<(String,)>().ok_or_else(bad)?.0),
@@ -69,7 +69,7 @@ fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
             let (album, files, how, to) =
                 params.get::<(String, Vec<String>, String, String)>().ok_or_else(bad)?;
             let how: Option<How> = How::parse(&how)
-                .ok_or_else(|| format!("how: “{how}”, not one of copy, move, add-folder, ask"))?;
+                .ok_or_else(|| t!("dbus.bad_how", how = how))?;
             let to = if to.is_empty() { None } else { Some(paths(vec![to])?.remove(0)) };
             Request::AddToAlbum(PlanArgs { album, files: paths(files)?, how, to })
         }
@@ -77,13 +77,13 @@ fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
             let (p, album, interval) = params.get::<(Vec<String>, String, u32)>().ok_or_else(bad)?;
             let show = match (album.is_empty(), p.is_empty()) {
                 (false, true) => Show::Album(album),
-                (false, false) => return Err("Slideshow: paths or an album, not both".into()),
+                (false, false) => return Err(t!("dbus.slideshow_both")),
                 (true, false) => Show::Paths(paths(p)?),
                 (true, true) => Show::Current,
             };
             Request::Slideshow(show, (interval > 0).then_some(interval.min(3600)))
         }
-        _ => return Err(format!("No method {method}")),
+        _ => return Err(t!("dbus.no_method", method = method)),
     })
 }
 

@@ -93,8 +93,8 @@ impl Cache {
     /// now and stored. An error for a picture that can't be read (remembered, so it isn't tried
     /// again until the file changes).
     pub fn get(&self, path: &Path, size: Size) -> Result<RgbaImage, String> {
-        let uri = uri(path).ok_or("not a local file")?;
-        let mtime = mtime(path).ok_or("the file is gone")?;
+        let uri = uri(path).ok_or_else(|| t!("thumbs.not_local"))?;
+        let mtime = mtime(path).ok_or_else(|| t!("thumbs.gone"))?;
         let cached = self.path_for(&uri, size);
         if is_valid(&cached, &uri, mtime) {
             if let Ok(img) = image::open(&cached) {
@@ -102,7 +102,7 @@ impl Cache {
             }
         }
         if is_valid(&self.fail_path(&uri), &uri, mtime) {
-            return Err("can't read this picture".into());
+            return Err(t!("thumbs.cant_read"));
         }
         match make(path, size) {
             Ok(img) => {
@@ -135,7 +135,7 @@ fn is_valid(thumb: &Path, uri: &str, mtime: u64) -> bool {
 
 /// Decodes the picture and shrinks it to fit `size` (never enlarged).
 pub fn make(path: &Path, size: Size) -> Result<RgbaImage, String> {
-    let img = decode::decode(path)?.frames.into_iter().next().ok_or("no frames")?.image;
+    let img = decode::decode(path)?.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image;
     let (w, h) = img.dimensions();
     let max = size.pixels();
     if w <= max && h <= max {

@@ -59,7 +59,7 @@ impl Organiser {
         }
         let toast = adw::Toast::builder()
             .title(glib::markup_escape_text(text))
-            .button_label("Undo")
+            .button_label(t!("undo.undo"))
             .timeout(5)
             .build();
         let weak = Rc::downgrade(self);
@@ -77,7 +77,7 @@ impl Organiser {
         let last = self.history.done.borrow_mut().pop();
         match last {
             Some(d) => self.take_back(d),
-            None => self.tell("Nothing to undo"),
+            None => self.tell(&t!("undo.nothing")),
         }
     }
 
@@ -93,7 +93,7 @@ impl Organiser {
     }
 
     fn take_back(self: &Rc<Self>, d: Done) {
-        let undone = format!("Undone: {}", d.text);
+        let undone = t!("undo.undone", text = d.text);
         let conn = &self.conn;
         let marks = |o: &Rc<Self>, r: rusqlite::Result<()>, paths: &[PathBuf]| match r {
             Ok(()) => {
@@ -101,7 +101,7 @@ impl Organiser {
                 o.changed(Change::Marks);
                 o.write_sidecars(paths);
             }
-            Err(e) => o.tell(&format!("Couldn't undo that: {e}")),
+            Err(e) => o.tell(&t!("undo.couldnt", error = e)),
         };
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
@@ -155,7 +155,7 @@ impl Organiser {
                 work.into_iter()
                     .map(|(from, to)| {
                         if to.exists() {
-                            return Err(format!("“{}” is there again", name_of(&to)));
+                            return Err(t!("undo.there_again", name = name_of(&to)));
                         }
                         std::fs::rename(&from, &to)
                             .or_else(|_| std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from)))
@@ -180,7 +180,7 @@ impl Organiser {
                 }
             }
             match error {
-                Some(e) => o.tell(&format!("Couldn't undo it all: {e}")),
+                Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
             o.changed(Change::Files { moved, removed: vec![] });
@@ -199,7 +199,7 @@ impl Organiser {
             }
             let Some(o) = weak.upgrade() else { return };
             let _ = library::mark_missing(&o.conn, &removed);
-            o.tell(&format!("{undone} (the copies are in the trash)"));
+            o.tell(&t!("undo.copies_in_trash", text = undone));
             o.changed(Change::Files { moved: vec![], removed });
         });
     }
@@ -219,7 +219,7 @@ impl Organiser {
                 paths.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
             let _ = library::came_back(&o.conn, &back);
             match results.into_iter().find_map(|r| r.err()) {
-                Some(e) => o.tell(&format!("Couldn't undo it all: {e}")),
+                Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
             o.changed(Change::Marks);
@@ -247,7 +247,7 @@ fn trash_dirs(path: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
 /// its entries' paths are relative to, None for absolute paths).
 fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), String> {
     if path.exists() {
-        return Err(format!("“{}” is there again", name_of(path)));
+        return Err(t!("undo.there_again", name = name_of(path)));
     }
     let mut best: Option<(String, PathBuf, PathBuf)> = None; // (deleted when, info, file)
     for (dir, top) in dirs {
@@ -274,7 +274,7 @@ fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), 
             }
         }
     }
-    let (_, info, file) = best.ok_or_else(|| format!("“{}” isn't in the trash", name_of(path)))?;
+    let (_, info, file) = best.ok_or_else(|| t!("undo.not_in_trash", name = name_of(path)))?;
     std::fs::rename(&file, path).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(info);
     Ok(())

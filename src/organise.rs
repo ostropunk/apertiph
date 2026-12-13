@@ -26,14 +26,14 @@ pub type BringDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
 pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
     gio::spawn_blocking(move || bring::run_in_default_library(&plan).map_err(|e| e.to_string()))
         .await
-        .unwrap_or_else(|_| Err("Snaps stumbled".into()))
+        .unwrap_or_else(|_| Err(t!("error.stumbled")))
 }
 
 /// The answer to give for an outcome: what was done, and how many pictures were added.
 pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, usize), String> {
     match outcome? {
         Outcome::Done { album, added, .. } => Ok((bring::done_text(&album, added, plan.files.len()), added)),
-        Outcome::Ask { .. } => Err("Snaps has to ask about pictures from outside the library".into()),
+        Outcome::Ask { .. } => Err(t!("albums.has_to_ask")),
     }
 }
 
@@ -56,31 +56,32 @@ pub fn picture_menu(in_album: bool, rotate: bool) -> gio::Menu {
     let menu = gio::Menu::new();
     if rotate {
         let turn = gio::Menu::new();
-        turn.append(Some("Rotate Right"), Some("pic.turn-right"));
-        turn.append(Some("Rotate Left"), Some("pic.turn-left"));
+        turn.append(Some(&t!("menu.rotate_right")), Some("pic.turn-right"));
+        turn.append(Some(&t!("menu.rotate_left")), Some("pic.turn-left"));
         menu.append_section(None, &turn);
     }
     let rate = gio::Menu::new();
-    for (n, label) in ["No rating", "1 star", "2 stars", "3 stars", "4 stars", "5 stars"].iter().enumerate() {
-        rate.append(Some(label), Some(&format!("pic.rate-{n}")));
+    for n in 0..=5u8 {
+        let label = if n == 0 { t!("menu.no_rating") } else { tn!("menu.stars", n) };
+        rate.append(Some(&label), Some(&format!("pic.rate-{n}")));
     }
     let marks = gio::Menu::new();
-    marks.append_submenu(Some("Rating"), &rate);
-    marks.append(Some("Favourite"), Some("pic.favourite"));
-    marks.append(Some("Tags…"), Some("pic.tags"));
-    marks.append(Some("Add to Album…"), Some("pic.add-to-album"));
+    marks.append_submenu(Some(&t!("menu.rating")), &rate);
+    marks.append(Some(&t!("menu.favourite")), Some("pic.favourite"));
+    marks.append(Some(&t!("menu.tags")), Some("pic.tags"));
+    marks.append(Some(&t!("menu.add_to_album")), Some("pic.add-to-album"));
     if in_album {
-        marks.append(Some("Remove from This Album"), Some("pic.remove-from-album"));
+        marks.append(Some(&t!("menu.remove_from_album")), Some("pic.remove-from-album"));
     }
     menu.append_section(None, &marks);
     let files = gio::Menu::new();
     if crate::settings::share_command().is_some() {
-        files.append(Some("Send To…"), Some("pic.send-to"));
+        files.append(Some(&t!("menu.send_to")), Some("pic.send-to"));
     }
-    files.append(Some("Copy to Folder…"), Some("pic.copy-to"));
-    files.append(Some("Move to Folder…"), Some("pic.move-to"));
-    files.append(Some("Rename…"), Some("pic.rename"));
-    files.append(Some("Move to Trash"), Some("pic.trash"));
+    files.append(Some(&t!("menu.copy_to")), Some("pic.copy-to"));
+    files.append(Some(&t!("menu.move_to")), Some("pic.move-to"));
+    files.append(Some(&t!("menu.rename")), Some("pic.rename"));
+    files.append(Some(&t!("menu.trash")), Some("pic.trash"));
     menu.append_section(None, &files);
     menu
 }
@@ -112,8 +113,8 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
 /// The menu's Open items, for both pages' menus.
 pub fn open_menu() -> gio::Menu {
     let open = gio::Menu::new();
-    open.append(Some("Open Picture…"), Some("win.open"));
-    open.append(Some("Open Folder…"), Some("win.open-folder"));
+    open.append(Some(&t!("menu.open_picture")), Some("win.open"));
+    open.append(Some(&t!("menu.open_folder")), Some("win.open-folder"));
     open
 }
 
@@ -141,7 +142,7 @@ fn name_of(p: &Path) -> String {
 }
 
 fn count(n: usize) -> String {
-    if n == 1 { "1 picture".into() } else { format!("{n} pictures") }
+    tn!("count.pictures", n)
 }
 
 impl Organiser {
@@ -217,7 +218,7 @@ impl Organiser {
         done: impl FnOnce(usize) -> String,
     ) {
         match what {
-            Ok(0) => self.tell("These pictures aren't in the library: add their folder first"),
+            Ok(0) => self.tell(&t!("marks.not_in_library")),
             Ok(n) => {
                 match step {
                     Some(s) => self.tell_done(&done(n), s),
@@ -226,7 +227,7 @@ impl Organiser {
                 self.changed(Change::Marks);
                 self.write_sidecars(paths);
             }
-            Err(e) => self.tell(&format!("Couldn't save that: {e}")),
+            Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
     }
 
@@ -250,7 +251,7 @@ impl Organiser {
             .await
             .unwrap_or_default();
             if let Some(e) = failed.first() {
-                let text = format!("Couldn't write the XMP sidecar: {e}");
+                let text = t!("marks.couldnt_write_sidecar", error = e);
                 toasts.add_toast(
                     adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build(),
                 );
@@ -275,7 +276,7 @@ impl Organiser {
                 let Some(o) = weak.upgrade() else { return };
                 let t = targets();
                 if t.is_empty() {
-                    o.tell("Choose a picture first");
+                    o.tell(&t!("marks.choose_first"));
                     return;
                 }
                 f(&o, t);
@@ -294,9 +295,8 @@ impl Organiser {
                     let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
                     let r = library::set_rating(&o.conn, &t, n);
                     o.report(r, &t, step, |k| match n {
-                        0 => format!("Rating removed from {}", count(k)),
-                        1 => format!("Rated 1 star: {}", count(k)),
-                        _ => format!("Rated {n} stars: {}", count(k)),
+                        0 => t!("marks.rating_removed", pictures = count(k)),
+                        _ => tn!("marks.rated", n, pictures = count(k)),
                     });
                 }),
             );
@@ -316,9 +316,9 @@ impl Organiser {
                 let r = library::set_favourite(&o.conn, &t, !all);
                 o.report(r, &t, step, |k| {
                     if all {
-                        format!("No longer favourites: {}", count(k))
+                        t!("marks.no_longer_favourites", pictures = count(k))
                     } else {
-                        format!("Favourites: {}", count(k))
+                        t!("marks.favourites", pictures = count(k))
                     }
                 });
             }),
@@ -333,7 +333,7 @@ impl Organiser {
                 let places = library::album_places(&o.conn, id, &t).unwrap_or_default();
                 let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
                 let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, &t, step, |k| format!("Taken out of the album: {}", count(k)));
+                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = count(k)));
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(&t[0])));

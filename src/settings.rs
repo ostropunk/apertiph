@@ -53,6 +53,11 @@ pub fn set_sidecars(on: bool) {
     write(&t);
 }
 
+/// The language chosen in settings.toml (`language = "sv"`), if any: else the system's.
+pub fn language() -> Option<String> {
+    read().get("language").and_then(|v| v.as_str()).map(str::to_string)
+}
+
 /// The library tab shown last (its key).
 pub fn tab() -> Option<String> {
     read().get("tab").and_then(|v| v.as_str()).map(str::to_string)

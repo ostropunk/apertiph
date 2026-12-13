@@ -6,22 +6,21 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::library::bring::{How, Plan};
 
+// Every help text is a key in the language files (cli.…).
 #[derive(Parser, Debug)]
 #[command(
     name = "snaps",
     version,
-    about = "View and organise pictures",
+    about = t!("cli.about"),
     args_conflicts_with_subcommands = true,
-    after_help = "With files or folders: shows them in the running window, or starts one."
+    after_help = t!("cli.after_help")
 )]
 pub struct Cli {
-    /// Pictures or folders to show.
+    #[arg(help = t!("cli.paths"))]
     pub paths: Vec<PathBuf>,
-    /// Show this album's pictures in the grid.
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["paths", "folder"])]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["paths", "folder"], help = t!("cli.album"))]
     pub album: Option<String>,
-    /// Show this library folder in the grid.
-    #[arg(long, value_name = "PATH", conflicts_with = "paths")]
+    #[arg(long, value_name = "PATH", conflicts_with = "paths", help = t!("cli.folder"))]
     pub folder: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -29,47 +28,36 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Put pictures into an album (made if it doesn't exist), without opening a window.
-    ///
-    /// An album holds only pictures from the library. One from outside it is copied or moved
-    /// into a library folder (the album remembers which), or its folder is added to the library;
-    /// without --copy, --move or --add-folder Snaps asks. With --choose and no name, Snaps asks
-    /// which album, in its window.
+    #[command(about = t!("cli.add_to_album"), long_about = t!("cli.add_to_album_long"))]
     AddToAlbum {
-        /// The album's name (with --choose: none, only pictures).
+        #[arg(help = t!("cli.add_to_album_name"))]
         name: PathBuf,
-        /// The pictures.
-        #[arg(required_unless_present = "choose")]
+        #[arg(required_unless_present = "choose", help = t!("cli.add_to_album_files"))]
         files: Vec<PathBuf>,
-        /// Ask which album, in Snaps' window.
-        #[arg(long)]
+        #[arg(long, help = t!("cli.add_to_album_choose"))]
         choose: bool,
         #[command(flatten)]
         how: HowArgs,
-        /// The library folder to copy or move into (remembered for the album).
-        #[arg(long, value_name = "FOLDER")]
+        #[arg(long, value_name = "FOLDER", help = t!("cli.add_to_album_to"))]
         to: Option<PathBuf>,
     },
-    /// Write what only the library knows (ratings, favourites, tags, albums) to a TOML file.
+    #[command(about = t!("cli.export"))]
     Export {
-        /// The file to write.
+        #[arg(help = t!("cli.export_file"))]
         file: PathBuf,
     },
-    /// Add the marks in a file made by `snaps export` to the library (nothing is taken away).
+    #[command(about = t!("cli.import"))]
     Import {
-        /// The file to read.
+        #[arg(help = t!("cli.import_file"))]
         file: PathBuf,
     },
-    /// Show pictures one after another, in full screen.
+    #[command(about = t!("cli.slideshow"))]
     Slideshow {
-        /// A folder or pictures (default: what the window shows, else all pictures).
-        #[arg(conflicts_with = "album")]
+        #[arg(conflicts_with = "album", help = t!("cli.slideshow_paths"))]
         paths: Vec<PathBuf>,
-        /// An album instead.
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", help = t!("cli.slideshow_album"))]
         album: Option<String>,
-        /// Seconds per picture (default: the last one chosen in Snaps, else 5).
-        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..=3600))]
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..=3600), help = t!("cli.slideshow_interval"))]
         interval: Option<u32>,
     },
 }
@@ -77,14 +65,11 @@ pub enum Command {
 #[derive(Args, Debug)]
 #[group(multiple = false)]
 pub struct HowArgs {
-    /// Copy pictures from outside the library into a library folder.
-    #[arg(long)]
+    #[arg(long, help = t!("cli.copy"))]
     pub copy: bool,
-    /// Move pictures from outside the library into a library folder.
-    #[arg(long = "move")]
+    #[arg(long = "move", help = t!("cli.move"))]
     pub move_: bool,
-    /// Add the folders of pictures from outside the library to the library.
-    #[arg(long)]
+    #[arg(long, help = t!("cli.add_folder"))]
     pub add_folder: bool,
 }
 

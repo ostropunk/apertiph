@@ -34,10 +34,10 @@ impl Info {
 /// File facts and EXIF. Never fails: what can't be read is left out.
 pub fn read(path: &Path) -> Info {
     let mut info = Info::default();
-    info.push("Name", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    info.push("Folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default());
+    info.push("name", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    info.push("folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default());
     if let Ok(meta) = std::fs::metadata(path) {
-        info.push("Size", human_size(meta.len()));
+        info.push("size", human_size(meta.len()));
         if let Some(secs) = meta
             .modified()
             .ok()
@@ -45,7 +45,7 @@ pub fn read(path: &Path) -> Info {
             .map(|d| d.as_secs() as i64)
         {
             if let Ok(t) = glib::DateTime::from_unix_local(secs).and_then(|t| t.format("%Y-%m-%d %H:%M")) {
-                info.push("Modified", t.as_str());
+                info.push("modified", t.as_str());
             }
         }
     }
@@ -60,36 +60,36 @@ pub fn read(path: &Path) -> Info {
     let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| &f.value);
 
     if let Some(v) = field(Tag::DateTimeOriginal).or_else(|| field(Tag::DateTime)) {
-        info.push("Taken", date(v));
+        info.push("taken", date(v));
     }
     let make = field(Tag::Make).map(ascii).unwrap_or_default();
     let model = field(Tag::Model).map(ascii).unwrap_or_default();
-    info.push("Camera", camera(&make, &model));
-    info.push("Lens", field(Tag::LensModel).map(ascii).unwrap_or_default());
+    info.push("camera", camera(&make, &model));
+    info.push("lens", field(Tag::LensModel).map(ascii).unwrap_or_default());
     if let Some(Value::Rational(r)) = field(Tag::ExposureTime) {
         if let Some(r) = r.first().filter(|r| r.denom != 0 && r.num != 0) {
             let s = r.num as f64 / r.denom as f64;
             info.push(
-                "Exposure",
+                "exposure",
                 if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) },
             );
         }
     }
     if let Some(f) = field(Tag::FNumber).and_then(rational) {
-        info.push("Aperture", format!("f/{}", trim(f, 1)));
+        info.push("aperture", format!("f/{}", trim(f, 1)));
     }
     if let Some(iso) = field(Tag::PhotographicSensitivity).and_then(|v| v.get_uint(0)) {
-        info.push("ISO", iso.to_string());
+        info.push("iso", iso.to_string());
     }
     if let Some(mm) = field(Tag::FocalLength).and_then(rational) {
-        info.push("Focal length", format!("{} mm", trim(mm, 1)));
+        info.push("focal_length", format!("{} mm", trim(mm, 1)));
     }
     if let (Some(lat), Some(lon)) =
         (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees))
     {
         let lat_ref = field(Tag::GPSLatitudeRef).map(ascii).unwrap_or_else(|| "N".into());
         let lon_ref = field(Tag::GPSLongitudeRef).map(ascii).unwrap_or_else(|| "E".into());
-        info.push("Place", place(lat, &lat_ref, lon, &lon_ref));
+        info.push("place", place(lat, &lat_ref, lon, &lon_ref));
     }
     info
 }
@@ -100,44 +100,45 @@ fn raw_facts(info: &mut Info, f: &crate::raw::Facts) {
         .and_then(|s| glib::DateTime::from_unix_local(s).ok())
         .and_then(|t| t.format("%Y-%m-%d %H:%M").ok())
     {
-        info.push("Taken", t.as_str());
+        info.push("taken", t.as_str());
     }
-    info.push("Camera", camera(&f.make, &f.model));
+    info.push("camera", camera(&f.make, &f.model));
     if let Some(s) = f.shutter {
         let s = s as f64;
         info.push(
-            "Exposure",
+            "exposure",
             if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) },
         );
     }
     if let Some(a) = f.aperture {
-        info.push("Aperture", format!("f/{}", trim(a as f64, 1)));
+        info.push("aperture", format!("f/{}", trim(a as f64, 1)));
     }
     if let Some(iso) = f.iso {
-        info.push("ISO", format!("{}", iso.round()));
+        info.push("iso", format!("{}", iso.round()));
     }
     if let Some(mm) = f.focal {
-        info.push("Focal length", format!("{} mm", trim(mm as f64, 1)));
+        info.push("focal_length", format!("{} mm", trim(mm as f64, 1)));
     }
 }
 
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1000 {
-        return format!("{bytes} bytes");
+        return tn!("info.bytes", bytes);
     }
     let mut v = bytes as f64;
     for unit in ["kB", "MB", "GB", "TB"] {
         v /= 1000.0;
         if v < 999.95 {
-            return format!("{v:.1} {unit}");
+            return crate::lang::decimal(format!("{v:.1} {unit}"));
         }
     }
-    format!("{v:.1} TB")
+    crate::lang::decimal(format!("{v:.1} TB"))
 }
 
 fn trim(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    crate::lang::decimal(s)
 }
 
 fn ascii(v: &Value) -> String {
@@ -216,10 +217,10 @@ mod tests {
         let p = d.path().join("a.png");
         halves().save(&p).unwrap();
         let i = read(&p);
-        assert_eq!(i.get("Name"), Some("a.png"));
-        assert!(i.get("Size").unwrap().ends_with("bytes"));
-        assert!(i.get("Modified").is_some());
-        assert_eq!(i.get("Camera"), None);
+        assert_eq!(i.get("name"), Some("a.png"));
+        assert!(i.get("size").unwrap().ends_with("bytes"));
+        assert!(i.get("modified").is_some());
+        assert_eq!(i.get("camera"), None);
     }
 
     #[test]
@@ -247,12 +248,12 @@ mod tests {
             ],
         );
         let i = read(&p);
-        assert_eq!(i.get("Camera"), Some("Canon EOS R6"));
-        assert_eq!(i.get("Taken"), Some("2024-05-01 14:03"));
-        assert_eq!(i.get("Exposure"), Some("1/250 s"));
-        assert_eq!(i.get("Aperture"), Some("f/2.8"));
-        assert_eq!(i.get("ISO"), Some("400"));
-        assert_eq!(i.get("Focal length"), Some("35 mm"));
-        assert_eq!(i.get("Place"), Some("48.85822° N, 2.29450° E"));
+        assert_eq!(i.get("camera"), Some("Canon EOS R6"));
+        assert_eq!(i.get("taken"), Some("2024-05-01 14:03"));
+        assert_eq!(i.get("exposure"), Some("1/250 s"));
+        assert_eq!(i.get("aperture"), Some("f/2.8"));
+        assert_eq!(i.get("iso"), Some("400"));
+        assert_eq!(i.get("focal_length"), Some("35 mm"));
+        assert_eq!(i.get("place"), Some("48.85822° N, 2.29450° E"));
     }
 }

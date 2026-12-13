@@ -23,7 +23,7 @@ N=$(ls "$H/Pictures" | wc -l)
 DB="$H/data/snaps/library.db"
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 pkill -x snaps; sleep 0.5
-env_() { env XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps "$@"; }
+env_() { env LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps "$@"; }
 start() { env_ setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
 shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
