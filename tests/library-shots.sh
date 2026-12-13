@@ -60,7 +60,7 @@ f=$(focus); echo "Shift+Tab back: $f"
 echo "$f" | grep -q "table cell" || fail "Shift+Tab didn't go back into the grid"
 shift_tab
 f=$(focus); echo "Shift+Tab from a picture: $f"
-echo "$f" | grep -q "Picture menu" || fail "Shift+Tab from the grid didn't reach the picture menu"
+echo "$f" | grep -q "button: .Menu." || fail "Shift+Tab from the grid didn't reach the menu"
 wtype -k Tab; focus >/dev/null
 
 cp "$P"/03-* "$H/Pictures/2024/arrived-while-open.jpg"; shot 14-watched 3

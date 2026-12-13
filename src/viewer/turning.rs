@@ -44,7 +44,7 @@ impl Viewer {
                 v.stop_turn_timer();
                 v.turns.pending.set(0);
                 v.show_turns();
-                v.announce("Turned back");
+                v.announce("Rotated back");
             } else {
                 v.organiser.undo_turn();
             }
@@ -64,14 +64,14 @@ impl Viewer {
         if !turn::can_turn(&path) {
             let format = decode::name_by_path(&path).unwrap_or("this kind of");
             if self.turns.said_unsupported.replace(true) {
-                self.announce(&format!("Turned {degrees} degrees, on screen only"));
+                self.announce(&format!("Rotated {degrees} degrees, on screen only"));
             } else {
                 self.organiser
-                    .tell(&format!("Turning isn't supported for {format} files: turned on screen only"));
+                    .tell(&format!("Rotation isn't supported for {format} files: rotated on screen only"));
             }
             return;
         }
-        self.announce(&format!("Turned {degrees} degrees"));
+        self.announce(&format!("Rotated {degrees} degrees"));
         self.stop_turn_timer();
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(SETTLE, move || {

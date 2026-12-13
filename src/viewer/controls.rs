@@ -12,6 +12,11 @@ pub(super) struct Controls {
     pub revealer: gtk::Revealer,
     pub play: gtk::Button,
     pub stop: gtk::Button,
+    /// Stepping (previous, next) and rotating (with the line between): only when they can.
+    steps: [gtk::Button; 2],
+    rotate: [gtk::Widget; 3],
+    /// Anything on the bar can be done now.
+    any: Cell<bool>,
     /// Hides the bar (None: no hiding pending).
     timer: RefCell<Option<glib::SourceId>>,
     /// The pointer's last place, so a motion event that isn't a move (a new picture under a
@@ -41,13 +46,18 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>) -> (gtk::Overlay, Controls)
     let play = button("media-playback-start-symbolic", "Start slideshow (F5)", "viewer.play-pause");
     let stop = button("media-playback-stop-symbolic", "Stop slideshow (Escape)", "viewer.stop-slideshow");
     stop.set_visible(false);
-    bar.append(&button("go-previous-symbolic", "Previous picture", "viewer.previous"));
+    let previous = button("go-previous-symbolic", "Previous picture", "viewer.previous");
+    let next = button("go-next-symbolic", "Next picture", "viewer.next");
+    let line = gtk::Separator::new(gtk::Orientation::Vertical);
+    let left = button("snaps-turn-left-symbolic", "Rotate left (Shift+R)", "pic.turn-left");
+    let right = button("snaps-turn-right-symbolic", "Rotate right (R)", "pic.turn-right");
+    bar.append(&previous);
     bar.append(&play);
     bar.append(&stop);
-    bar.append(&button("go-next-symbolic", "Next picture", "viewer.next"));
-    bar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-    bar.append(&button("snaps-turn-left-symbolic", "Turn left (Shift+R)", "pic.turn-left"));
-    bar.append(&button("snaps-turn-right-symbolic", "Turn right (R)", "pic.turn-right"));
+    bar.append(&next);
+    bar.append(&line);
+    bar.append(&left);
+    bar.append(&right);
     let revealer = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::Crossfade)
         .transition_duration(250)
@@ -61,6 +71,9 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>) -> (gtk::Overlay, Controls)
         revealer,
         play,
         stop,
+        steps: [previous, next],
+        rotate: [line.upcast(), left.upcast(), right.upcast()],
+        any: Cell::new(false),
         timer: RefCell::default(),
         last: Cell::new(None),
         hovered: Cell::new(false),
@@ -172,7 +185,8 @@ impl Viewer {
         if self.files.borrow().is_empty() {
             return;
         }
-        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(false), x, y);
+        let shown = self.stack.visible_child_name().as_deref() == Some("picture");
+        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(false, shown), x, y);
         // Closed: the keys work on the picture again.
         let canvas = self.canvas.downgrade();
         menu.connect_closed(move |_| {
@@ -188,7 +202,7 @@ impl Viewer {
     }
 
     fn show_controls(self: &Rc<Self>) {
-        if self.files.borrow().is_empty() {
+        if !self.controls.any.get() {
             return;
         }
         self.controls.revealer.set_reveal_child(true);
@@ -240,6 +254,23 @@ impl Viewer {
             let _ = WidgetExt::activate_action(&self.window, "win.slideshow", None);
         }
         self.update_play();
+    }
+
+    /// The bar holds only what can be done: stepping and the slideshow with more than one
+    /// picture, rotating with one shown; with nothing to do, no bar.
+    pub(super) fn update_bar(&self, shown: bool, many: bool) {
+        let c = &self.controls;
+        for b in &c.steps {
+            b.set_visible(many);
+        }
+        c.play.set_visible(many);
+        c.rotate[0].set_visible(many && shown);
+        c.rotate[1].set_visible(shown);
+        c.rotate[2].set_visible(shown);
+        c.any.set(many || shown || self.slideshow_running());
+        if !c.any.get() {
+            c.revealer.set_reveal_child(false);
+        }
     }
 
     /// The play button says what it does now; Stop only while a slideshow runs.

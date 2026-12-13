@@ -18,6 +18,30 @@ pub(super) struct Widgets {
     pub actions: gio::SimpleActionGroup,
     pub overlay: gtk::Overlay,
     pub controls: controls::Controls,
+    pub header: Header,
+}
+
+/// The header bar's parts that show only when they can do something.
+pub(super) struct Header {
+    pub steps: gtk::Box,
+    pub zoom: gtk::Box,
+    pub fullscreen: gtk::Button,
+    pub info: gtk::ToggleButton,
+    pub menu: gtk::MenuButton,
+}
+
+/// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
+/// slideshow with more than one, and the rest.
+pub(super) fn menu(file: bool, shown: bool, many: bool) -> gio::Menu {
+    let menu = if file { organise::picture_menu(false, shown) } else { gio::Menu::new() };
+    if many {
+        menu.append_section(None, &slideshow_menu());
+    }
+    menu.append_section(None, &organise::open_menu());
+    let other = gio::Menu::new();
+    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+    menu.append_section(None, &other);
+    menu
 }
 
 pub(super) fn widgets() -> Widgets {
@@ -34,22 +58,17 @@ pub(super) fn widgets() -> Widgets {
         .focus_on_click(false)
         .build();
     info_toggle.update_property(&[gtk::accessible::Property::Label("Information")]);
-    let menu = organise::picture_menu(false);
-    menu.append_section(None, &slideshow_menu());
-    menu.append_section(None, &organise::open_menu());
-    let other = gio::Menu::new();
-    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
-    menu.append_section(None, &other);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Picture Menu")
-        .menu_model(&menu)
+        .tooltip_text("Menu")
+        .menu_model(&menu(false, false, false))
         .primary(true)
         .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label("Picture menu")]);
+    menu_button.update_property(&[gtk::accessible::Property::Label("Menu")]);
     header.pack_end(&menu_button);
     header.pack_end(&info_toggle);
-    header.pack_end(&icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen"));
+    let fullscreen = icon_button("view-fullscreen-symbolic", "Full screen", "viewer.fullscreen");
+    header.pack_end(&fullscreen);
     let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
     let zoom_button = gtk::Button::builder()
         .label("100%")
@@ -133,6 +152,7 @@ pub(super) fn widgets() -> Widgets {
         actions,
         overlay,
         controls,
+        header: Header { steps, zoom: zoom_box, fullscreen, info: info_toggle, menu: menu_button },
     }
 }
 

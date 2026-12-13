@@ -293,6 +293,23 @@ impl LibraryView {
         dialog.present(Some(&self.window));
     }
 
+    pub(super) fn in_album(&self) -> bool {
+        matches!(self.current.borrow().0, View::Album(_))
+    }
+
+    /// Only what can be done shows: the rotate buttons with pictures chosen, and a ☰ menu made
+    /// for what is chosen and shown.
+    pub(super) fn update_controls(&self) {
+        let chosen = !self.grid_sel.selection().is_empty();
+        let pictures = self.pictures.n_items() > 0;
+        let (was_chosen, was_album, had_pictures) = self.menu_state.get();
+        if (chosen, self.in_album(), pictures) != (was_chosen, was_album, had_pictures) {
+            self.menu_state.set((chosen, self.in_album(), pictures));
+            self.menu_button.set_menu_model(Some(&build::content_menu(chosen, self.in_album(), pictures)));
+        }
+        self.rotate.set_reveal_child(chosen);
+    }
+
     pub(super) fn update_remove_button(&self) {
         let root = matches!(self.selected_place(), Some(Place::Folder { root: true, .. }));
         self.remove_action.set_enabled(root);
@@ -310,5 +327,6 @@ impl LibraryView {
         {
             a.set_enabled(album);
         }
+        self.update_controls();
     }
 }

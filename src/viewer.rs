@@ -78,6 +78,9 @@ pub struct Viewer {
     /// The bar over the picture (see `controls`).
     overlay: gtk::Overlay,
     controls: controls::Controls,
+    header: build::Header,
+    /// What the ☰ menu was made for: (a file, shown, more than one).
+    menu_state: Cell<(bool, bool, bool)>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -105,6 +108,7 @@ impl Viewer {
             actions,
             overlay,
             controls,
+            header,
         } = build::widgets();
 
         let viewer = Rc::new(Viewer {
@@ -138,6 +142,8 @@ impl Viewer {
             turns: turning::Turns::default(),
             overlay,
             controls,
+            header,
+            menu_state: Cell::new((true, true, true)),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
@@ -361,6 +367,30 @@ impl Viewer {
                 a.set_enabled(on);
             }
         }
+        self.update_chrome(on);
+    }
+
+    /// Only what can be done shows: stepping and the slideshow with more than one picture,
+    /// zoom and rotating with one shown, the rest with one open.
+    fn update_chrome(&self, shown: bool) {
+        // A picture that takes a moment: what was there stays meanwhile (no flicker).
+        if self.stack.visible_child_name().as_deref() == Some("loading") {
+            return;
+        }
+        let file = self.current().is_some();
+        let many = self.files.borrow().len() > 1;
+        let h = &self.header;
+        h.steps.set_visible(many);
+        h.zoom.set_visible(shown);
+        h.fullscreen.set_visible(file);
+        h.info.set_visible(file);
+        if !file {
+            self.split.set_show_sidebar(false);
+        }
+        if self.menu_state.replace((file, shown, many)) != (file, shown, many) {
+            h.menu.set_menu_model(Some(&build::menu(file, shown, many)));
+        }
+        self.update_bar(shown, many);
     }
 
     // --- moving --------------------------------------------------------------------------

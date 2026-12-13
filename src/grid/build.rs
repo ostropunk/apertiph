@@ -23,6 +23,8 @@ pub(super) struct Widgets {
     pub pictures_dir: Option<PathBuf>,
     pub tabs: adw::ViewStack,
     pub side_page: adw::NavigationPage,
+    pub menu_button: gtk::MenuButton,
+    pub rotate: gtk::Revealer,
 }
 
 pub(super) fn widgets() -> Widgets {
@@ -122,26 +124,35 @@ pub(super) fn widgets() -> Widgets {
     let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
     let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
     side_header.set_title_widget(Some(&title));
-    let menu = content_menu();
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Picture Menu")
-        .menu_model(&menu)
+        .tooltip_text("Menu")
+        .menu_model(&content_menu(false, false, false))
         .primary(true)
         .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label("Picture menu")]);
+    menu_button.update_property(&[gtk::accessible::Property::Label("Menu")]);
     content_header.pack_end(&menu_button);
-    // Turning the chosen pictures, in sight.
+    // Rotating the chosen pictures: fades in once a picture is chosen.
     let turns = gtk::Box::builder().css_classes(["linked"]).build();
     for (icon, label, action) in [
-        ("snaps-turn-left-symbolic", "Turn left (Shift+R)", "pic.turn-left"),
-        ("snaps-turn-right-symbolic", "Turn right (R)", "pic.turn-right"),
+        ("snaps-turn-left-symbolic", "Rotate left (Shift+R)", "pic.turn-left"),
+        ("snaps-turn-right-symbolic", "Rotate right (R)", "pic.turn-right"),
     ] {
-        let b = gtk::Button::builder().icon_name(icon).tooltip_text(label).action_name(action).build();
+        let b = gtk::Button::builder()
+            .icon_name(icon)
+            .tooltip_text(label)
+            .action_name(action)
+            .focus_on_click(false)
+            .build();
         b.update_property(&[gtk::accessible::Property::Label(label)]);
         turns.append(&b);
     }
-    content_header.pack_start(&turns);
+    let rotate = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .transition_duration(200)
+        .child(&turns)
+        .build();
+    content_header.pack_start(&rotate);
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));
@@ -175,6 +186,8 @@ pub(super) fn widgets() -> Widgets {
         pictures_dir,
         tabs,
         side_page,
+        menu_button,
+        rotate,
     }
 }
 
@@ -249,13 +262,36 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
     (welcome, welcome_button)
 }
 
-/// The grid's ☰ menu: the picture menu, the album's, the slideshow, and the rest.
-fn content_menu() -> gio::Menu {
-    let menu = organise::picture_menu(true);
-    let album_section = gio::Menu::new();
-    album_section.append(Some("Rename Album…"), Some("library.rename-album"));
-    album_section.append(Some("Delete Album…"), Some("library.delete-album"));
-    menu.append_section(None, &album_section);
+/// The grid's ☰ menu, holding only what can be done now: the picture menu with pictures chosen,
+/// the album's in an album, sorting, the slideshow and Select All with pictures shown; and the rest.
+pub(super) fn content_menu(chosen: bool, in_album: bool, pictures: bool) -> gio::Menu {
+    let menu = if chosen { organise::picture_menu(in_album, true) } else { gio::Menu::new() };
+    if in_album {
+        let album_section = gio::Menu::new();
+        album_section.append(Some("Rename Album…"), Some("library.rename-album"));
+        album_section.append(Some("Delete Album…"), Some("library.delete-album"));
+        menu.append_section(None, &album_section);
+    }
+    if pictures {
+        menu.append_section(None, &sort_menu());
+        menu.append_section(None, &crate::viewer::slideshow_menu());
+    }
+    menu.append_section(None, &organise::open_menu());
+    let transfer = gio::Menu::new();
+    transfer.append(Some("Export Library…"), Some("library.export"));
+    transfer.append(Some("Import Library…"), Some("library.import"));
+    transfer.append(Some("Write XMP Sidecars"), Some("library.sidecars"));
+    menu.append_section(None, &transfer);
+    let other = gio::Menu::new();
+    if pictures {
+        other.append(Some("Select All"), Some("library.select-all"));
+    }
+    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+    menu.append_section(None, &other);
+    menu
+}
+
+fn sort_menu() -> gio::Menu {
     let sort = gio::Menu::new();
     for by in library::SortBy::ALL {
         let item = gio::MenuItem::new(Some(by.label()), None);
@@ -267,17 +303,5 @@ fn content_menu() -> gio::Menu {
     sort.append_section(None, &turned);
     let sort_section = gio::Menu::new();
     sort_section.append_submenu(Some("Sort By"), &sort);
-    menu.append_section(None, &sort_section);
-    menu.append_section(None, &crate::viewer::slideshow_menu());
-    menu.append_section(None, &organise::open_menu());
-    let transfer = gio::Menu::new();
-    transfer.append(Some("Export Library…"), Some("library.export"));
-    transfer.append(Some("Import Library…"), Some("library.import"));
-    transfer.append(Some("Write XMP Sidecars"), Some("library.sidecars"));
-    menu.append_section(None, &transfer);
-    let other = gio::Menu::new();
-    other.append(Some("Select All"), Some("library.select-all"));
-    other.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
-    menu.append_section(None, &other);
-    menu
+    sort_section
 }

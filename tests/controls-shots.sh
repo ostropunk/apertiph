@@ -1,9 +1,9 @@
 #!/bin/sh
 # The controls over the picture and the picture menus, in a running Wayland session with its own home:
 #   controls-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
-# The viewer's bar fading in on a pointer move and out after a rest; its Turn right and play
+# The viewer's bar fading in on a pointer move and out after a rest; its Rotate right and play
 # buttons (found by tests/a11y.py); the picture menu on a right click and the Menu key in the
-# viewer and the grid; the grid's Turn buttons. Needs grim, wtype, ydotool, magick,
+# viewer and the grid; the grid's Rotate buttons, and nothing that can't be done showing. Needs grim, wtype, ydotool, magick,
 # python-gobject; moves the pointer, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(realpath "$(dirname "$0")")
 mkdir -p "$O"; rm -f "$O"/snaps-7*.png; : >"$O/snaps.log"
@@ -44,12 +44,16 @@ press() { python3 "$T/a11y.py" --press "$1" || fail "no button '$1' to press"; s
 start; sleep 2
 k -k Return; sleep 3                        # add Pictures; the grid has the focus
 size_before=$(size "$J1")
-# The grid's Turn right button.
-xy=$(where "Turn right (R)")
-[ -n "$xy" ] || fail "grid: no Turn right button"
-k -k Home
+# Nothing chosen: no rotate buttons (nothing that can't be done shows).
+if python3 "$T/a11y.py" --selected | grep -q 'selected: 0'; then
+    [ -z "$(where "Rotate right (R)")" ] || fail "grid: rotate buttons with nothing chosen"
+fi
+# The grid's Rotate right button, once a picture is chosen.
+k -k Home; sleep 0.5
+xy=$(where "Rotate right (R)")
+[ -n "$xy" ] || fail "grid: no Rotate right button"
 [ -n "$xy" ] && { to $xy; left_click; sleep 2; }
-want "$(size "$J1")" "$(echo "$size_before" | awk -Fx '{print $2"x"$1}')" "grid's Turn right button"
+want "$(size "$J1")" "$(echo "$size_before" | awk -Fx '{print $2"x"$1}')" "grid's Rotate right button"
 shot 70-grid-turned
 # Right click on the second cell: its menu, and it's the one chosen.
 to 690 220; right_click
@@ -65,25 +69,25 @@ k -k Escape
 k -k Home; k -k Return; sleep 2
 to 640 400; nudge
 shot 73-viewer-bar 0.2
-xy=$(where "Turn right (R)")
+xy=$(where "Rotate right (R)")
 [ -n "$xy" ] || fail "viewer: no bar after a pointer move"
 sleep 3.5
 shot 74-viewer-rested 0.1
-[ -z "$(where "Turn right (R)")" ] || fail "viewer: the bar is still there after a rest"
-# Turn right from the bar: the picture turns back to how it was.
+[ -z "$(where "Rotate right (R)")" ] || fail "viewer: the bar is still there after a rest"
+# Rotate right from the bar: the picture turns back to how it was.
 to 640 400; nudge
-xy=$(where "Turn right (R)")
-press "Turn right (R)"; press "Turn right (R)"; press "Turn right (R)"; sleep 2
-want "$(size "$J1")" "$size_before" "viewer: three Turn rights from the bar (four in all)"
-# Turning brought up a toast: the bar went up above it.
+xy=$(where "Rotate right (R)")
+press "Rotate right (R)"; press "Rotate right (R)"; press "Rotate right (R)"; sleep 2
+want "$(size "$J1")" "$size_before" "viewer: three Rotate rights from the bar (four in all)"
+# Rotating brought up a toast: the bar went up above it.
 to 640 400; nudge
-xy2=$(where "Turn right (R)"); shot 74c-above-toast 0.1
+xy2=$(where "Rotate right (R)"); shot 74c-above-toast 0.1
 [ -n "$xy" ] && [ -n "$xy2" ] && [ "${xy2#* }" -lt $((${xy#* } - 40)) ] || fail "viewer: the bar didn't make room for the toast ($xy, then $xy2)"
 # The bar stays while the pointer rests on it (once the toast has gone: back down).
 sleep 6; to 640 400; nudge
-xy=$(where "Turn right (R)")
+xy=$(where "Rotate right (R)")
 set -- $xy; to "$1" $(($2 + 18)); sleep 3.5
-[ -n "$(where "Turn right (R)")" ] || fail "viewer: the bar went while the pointer was on it"
+[ -n "$(where "Rotate right (R)")" ] || fail "viewer: the bar went while the pointer was on it"
 # Right click on the picture: the menu.
 to 500 400; right_click
 shot 75-viewer-menu 0.3
@@ -105,6 +109,16 @@ xy=$(where "Stop slideshow (Escape)")
 press "Stop slideshow (Escape)"; sleep 1.5
 shot 77-stopped 0.3
 [ -z "$(where "Stop slideshow (Escape)")" ] || fail "slideshow: Stop still there after stopping"
+# One picture alone: no stepping, no slideshow; rotating, yes.
+k -k Escape; sleep 0.5
+mkdir -p "$H/one"; cp "$J4" "$H/one/alone.jpg"
+start "$H/one/alone.jpg"; sleep 2
+to 640 400; nudge
+shot 78-alone 0.2
+[ -n "$(where "Rotate right (R)")" ] || fail "alone: no Rotate right on the bar"
+for b in "Next picture" "Previous picture" "Start slideshow (F5)"; do
+    [ -z "$(where "$b")" ] || fail "alone: '$b' shows with one picture"
+done
 pkill -x snaps
 rm -rf "$H"
 echo done

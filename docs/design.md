@@ -18,6 +18,10 @@ and how.
   the background.
 - **Keyboard and screen reader from the start.** Every action has a key; every control has a name
   that Orca reads. Nothing is reachable only by pointer.
+- **Nothing that can't be done shows** (user, 2026-12-13). A control or menu item appears only
+  when it would do something: the grid's rotate buttons fade in once a picture is chosen; the
+  menus hold only what applies (no greyed-out items); the viewer hides stepping and the slideshow
+  with one picture, zoom and rotating without one shown.
 - **Free-standing.** No part of Snaps needs ostrobar or Hyprland. Integration is a contract Snaps
   offers to anyone; the bar adapts on its side.
 
@@ -29,8 +33,8 @@ One picture, filling the window.
 
 - Next/previous within the folder or album it was opened from (arrows, space, backspace).
 - Zoom: fit, 1:1, in/out with keys, pinch and wheel; pan by dragging or arrow keys while zoomed.
-- Turn the picture (the file, see Organising) and full screen.
-- A see-through bar along the bottom (previous, start/pause the slideshow, stop it, next, turn
+- Rotate the picture (the file, see Organising) and full screen.
+- A see-through bar along the bottom (previous, start/pause the slideshow, stop it, next, rotate
   left/right): it fades in when the pointer moves over the picture and out 2.5 s after it rests,
   stays while the pointer or the focus is on it, and moves up above a toast.
 - The picture menu on a right click, a long press, or Menu / Shift+F10, in the viewer and on a
@@ -76,11 +80,11 @@ the library: Snaps then is just a viewer.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
   comes back.
-- **Turning the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it turned. JPEG
+- **Rotating the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it rotated. JPEG
   through libjpeg-turbo's lossless transform (trimming a partial block strip if it must), PNG,
-  lossless WebP and BMP by saving their pixels turned with their other data kept, lossy WebP and
+  lossless WebP and BMP by saving their pixels rotated with their other data kept, lossy WebP and
   TIFF by their orientation tag; EXIF orientation is counted, set to normal after, and the EXIF
-  thumbnail's link cut. Motion photos and MPF files are refused. The viewer turns on screen at
+  thumbnail's link cut. Motion photos and MPF files are refused. The viewer rotates on screen at
   once and writes after 0.7 s of rest (or when it moves on); thumbnails are made again.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see

@@ -49,13 +49,16 @@ pub enum Change {
     Turned { done: Vec<PathBuf>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
 }
 
-/// The picture menu's items (`pic.*`), for a page's menu.
-pub fn picture_menu(in_album: bool) -> gio::Menu {
+/// The picture menu's items (`pic.*`), for a page's menu: only what can be done (Remove from
+/// This Album only in an album, Rotate only with a picture that can be shown).
+pub fn picture_menu(in_album: bool, rotate: bool) -> gio::Menu {
     let menu = gio::Menu::new();
-    let turn = gio::Menu::new();
-    turn.append(Some("Turn Right"), Some("pic.turn-right"));
-    turn.append(Some("Turn Left"), Some("pic.turn-left"));
-    menu.append_section(None, &turn);
+    if rotate {
+        let turn = gio::Menu::new();
+        turn.append(Some("Rotate Right"), Some("pic.turn-right"));
+        turn.append(Some("Rotate Left"), Some("pic.turn-left"));
+        menu.append_section(None, &turn);
+    }
     let rate = gio::Menu::new();
     for (n, label) in ["No rating", "1 star", "2 stars", "3 stars", "4 stars", "5 stars"].iter().enumerate() {
         rate.append(Some(label), Some(&format!("pic.rate-{n}")));
@@ -89,10 +92,17 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
     popover.set_has_arrow(false);
     popover.set_halign(gtk::Align::Start);
     popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-    // Gone once closed (after the chosen action has run).
-    popover.connect_closed(|p| {
-        let p = p.clone();
-        glib::idle_add_local_once(move || p.unparent());
+    // Gone once closed (after the chosen action has run), and the focus back where it was (else
+    // GTK puts it anywhere, even on a page that isn't shown).
+    let before = parent.as_ref().root().and_then(|r| gtk::prelude::RootExt::focus(&r)).map(|w| w.downgrade());
+    popover.connect_closed(move |p| {
+        let (p, before) = (p.clone(), before.clone());
+        glib::idle_add_local_once(move || {
+            p.unparent();
+            if let Some(w) = before.and_then(|w| w.upgrade()) {
+                w.grab_focus();
+            }
+        });
     });
     popover.popup();
     popover

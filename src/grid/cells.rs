@@ -133,7 +133,10 @@ impl LibraryView {
         if !self.grid_sel.is_selected(pos) {
             self.grid_sel.select_item(pos, true);
         }
-        crate::organise::popup_menu(cell, &crate::organise::picture_menu(true), x, y);
+        // The keys go on from here once the menu closes.
+        self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+        self.grid.grab_focus();
+        crate::organise::popup_menu(cell, &crate::organise::picture_menu(self.in_album(), true), x, y);
     }
 
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
@@ -143,7 +146,8 @@ impl LibraryView {
             return false;
         }
         let (w, h) = (focus.width() as f64, focus.height() as f64);
-        crate::organise::popup_menu(&focus, &crate::organise::picture_menu(true), w / 2.0, h / 2.0);
+        let menu = crate::organise::picture_menu(self.in_album(), true);
+        crate::organise::popup_menu(&focus, &menu, w / 2.0, h / 2.0);
         true
     }
 

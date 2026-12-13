@@ -72,6 +72,11 @@ pub struct LibraryView {
     tabs: adw::ViewStack,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
+    /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
+    menu_button: gtk::MenuButton,
+    rotate: gtk::Revealer,
+    /// What the ☰ menu was made for: (chosen, in an album, pictures shown).
+    menu_state: Cell<(bool, bool, bool)>,
 }
 
 impl LibraryView {
@@ -103,6 +108,8 @@ impl LibraryView {
             pictures_dir,
             tabs,
             side_page,
+            menu_button,
+            rotate,
         } = build::widgets();
         let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
         tabs.set_visible_child_name(tab.key());
@@ -147,10 +154,25 @@ impl LibraryView {
             tabs,
             side_page,
             last_view: RefCell::default(),
+            menu_button,
+            rotate,
+            menu_state: Cell::new((false, false, false)),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
         view.connect(events, thumbs_rx);
+        let weak = Rc::downgrade(&view);
+        view.grid_sel.connect_selection_changed(move |_, _, _| {
+            if let Some(v) = weak.upgrade() {
+                v.update_controls();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.grid_sel.connect_items_changed(move |_, _, _, _| {
+            if let Some(v) = weak.upgrade() {
+                v.update_controls();
+            }
+        });
         view.refresh();
         view
     }

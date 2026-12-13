@@ -22,11 +22,11 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("turning isn't supported for {0} files")]
+    #[error("rotating isn't supported for {0} files")]
     Unsupported(&'static str),
     #[error("it's animated")]
     Animated,
-    #[error("it holds more than one picture (a motion photo or a depth map), which turning would lose")]
+    #[error("it holds more than one picture (a motion photo or a depth map), which rotating would lose")]
     Extra,
     #[error("it has no orientation tag to change")]
     NoTag,

@@ -53,18 +53,18 @@ impl Organiser {
                     done.push(p);
                 }
                 Err(e) => {
-                    first_error.get_or_insert_with(|| format!("Couldn't turn “{}”: {e}", name_of(&p)));
+                    first_error.get_or_insert_with(|| format!("Couldn't rotate “{}”: {e}", name_of(&p)));
                     failed.push(p);
                 }
             }
         }
         let way = match by {
             1 => "right",
-            2 => "round",
+            2 => "180°",
             _ => "left",
         };
         let what = if done.len() == 1 { format!("“{}”", name_of(&done[0])) } else { count(done.len()) };
-        let mut text = format!("Turned {what} {way}");
+        let mut text = format!("Rotated {what} {way}");
         let one = done.len() == 1;
         match trimmed {
             0 => {}
