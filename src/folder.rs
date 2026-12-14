@@ -28,22 +28,12 @@ pub fn is_picture(path: &Path) -> bool {
 /// ending is a picture's already, or it isn't a picture. An ending that is no ending (too long,
 /// or holding signs: `org&utm_…`) is replaced; a short one (`photo.v2`) is kept before the new.
 pub fn repaired_name(path: &Path) -> Option<PathBuf> {
-    use image::ImageFormat as F;
     let ext = path.extension().and_then(|e| e.to_str());
     if ext.is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e))) || crate::raw::is_raw(path) {
         return None;
     }
     let ending = match format_by_content(path) {
-        Some(F::Jpeg) => "jpg",
-        Some(F::Png) => "png",
-        Some(F::WebP) => "webp",
-        Some(F::Gif) => "gif",
-        Some(F::Bmp) => "bmp",
-        Some(F::Tiff) => "tif",
-        Some(F::Ico) => "ico",
-        Some(F::Qoi) => "qoi",
-        Some(F::Pnm) => "pnm",
-        Some(_) => return None,
+        Some(f) => crate::decode::ending(f)?,
         None => match crate::heif::kind(path)? {
             "AVIF" => "avif",
             _ => "heic",
@@ -58,13 +48,11 @@ pub fn repaired_name(path: &Path) -> Option<PathBuf> {
 /// The format a file's first bytes say, if it is one Snaps reads (by the image crate: HEIC and
 /// AVIF are `heif::kind`).
 pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
-    use image::ImageFormat as F;
     use std::io::Read;
     let mut head = [0u8; 32];
     let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
     let f = image::guess_format(&head[..n]).ok()?;
-    matches!(f, F::Jpeg | F::Png | F::WebP | F::Gif | F::Bmp | F::Tiff | F::Ico | F::Qoi | F::Pnm)
-        .then_some(f)
+    crate::decode::reads(f).then_some(f)
 }
 
 fn is_hidden(path: &Path) -> bool {

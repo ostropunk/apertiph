@@ -93,27 +93,7 @@ pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
 
 /// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
 pub fn taken(path: &Path) -> Option<i64> {
-    exif_taken(path).or_else(|| crate::raw::is_raw(path).then(|| crate::raw::facts(path)?.taken).flatten())
-}
-
-fn exif_taken(path: &Path) -> Option<i64> {
-    let file = File::open(path).ok()?;
-    let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
-    let f = ex
-        .get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)
-        .or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
-    let exif::Value::Ascii(parts) = &f.value else { return None };
-    let d = exif::DateTime::from_ascii(parts.first()?).ok()?;
-    let t = gtk::glib::DateTime::from_local(
-        d.year as i32,
-        d.month as i32,
-        d.day as i32,
-        d.hour as i32,
-        d.minute as i32,
-        d.second as f64,
-    )
-    .ok()?;
-    Some(t.to_unix())
+    crate::info::shot(path).taken
 }
 
 struct NewFile {

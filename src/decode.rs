@@ -105,52 +105,41 @@ pub fn name_by_path(path: &Path) -> Option<&'static str> {
 
 /// "RAW (NEF)" and so on, by the file's ending.
 fn raw_name(path: &Path) -> &'static str {
+    /// One a RAW ending, in the order of `raw::EXTENSIONS`.
+    static NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        crate::raw::EXTENSIONS.iter().map(|e| format!("RAW ({})", e.to_ascii_uppercase())).collect()
+    });
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    crate::raw::EXTENSIONS.iter().position(|x| *x == ext).map(|i| RAW_NAMES[i]).unwrap_or("RAW")
+    crate::raw::EXTENSIONS.iter().position(|x| *x == ext).map_or("RAW", |i| NAMES[i].as_str())
 }
 
-/// In the order of `raw::EXTENSIONS`.
-const RAW_NAMES: &[&str] = &[
-    "RAW (3FR)",
-    "RAW (ARW)",
-    "RAW (CR2)",
-    "RAW (CR3)",
-    "RAW (CRW)",
-    "RAW (DCR)",
-    "RAW (DNG)",
-    "RAW (ERF)",
-    "RAW (IIQ)",
-    "RAW (KDC)",
-    "RAW (MEF)",
-    "RAW (MOS)",
-    "RAW (MRW)",
-    "RAW (NEF)",
-    "RAW (NRW)",
-    "RAW (ORF)",
-    "RAW (PEF)",
-    "RAW (RAF)",
-    "RAW (RW2)",
-    "RAW (RWL)",
-    "RAW (SR2)",
-    "RAW (SRF)",
-    "RAW (SRW)",
-    "RAW (X3F)",
+/// The formats Snaps reads through the image crate: each with its name, and the file ending its
+/// files should have.
+const FORMATS: &[(ImageFormat, &str, &str)] = &[
+    (ImageFormat::Jpeg, "JPEG", "jpg"),
+    (ImageFormat::Png, "PNG", "png"),
+    (ImageFormat::WebP, "WebP", "webp"),
+    (ImageFormat::Gif, "GIF", "gif"),
+    (ImageFormat::Bmp, "BMP", "bmp"),
+    (ImageFormat::Tiff, "TIFF", "tif"),
+    (ImageFormat::Ico, "ICO", "ico"),
+    (ImageFormat::Tga, "TGA", "tga"),
+    (ImageFormat::Qoi, "QOI", "qoi"),
+    (ImageFormat::Pnm, "PNM", "pnm"),
 ];
 
+/// Whether Snaps reads this format (through the image crate).
+pub fn reads(format: ImageFormat) -> bool {
+    FORMATS.iter().any(|f| f.0 == format)
+}
+
+/// The file ending a picture in this format should have ("jpg").
+pub fn ending(format: ImageFormat) -> Option<&'static str> {
+    FORMATS.iter().find(|f| f.0 == format).map(|f| f.2)
+}
+
 pub fn format_name(format: ImageFormat) -> &'static str {
-    match format {
-        ImageFormat::Jpeg => "JPEG",
-        ImageFormat::Png => "PNG",
-        ImageFormat::WebP => "WebP",
-        ImageFormat::Gif => "GIF",
-        ImageFormat::Bmp => "BMP",
-        ImageFormat::Tiff => "TIFF",
-        ImageFormat::Ico => "ICO",
-        ImageFormat::Tga => "TGA",
-        ImageFormat::Qoi => "QOI",
-        ImageFormat::Pnm => "PNM",
-        _ => "other",
-    }
+    FORMATS.iter().find(|f| f.0 == format).map_or("other", |f| f.1)
 }
 
 #[cfg(test)]
@@ -199,6 +188,18 @@ pub(crate) mod tests {
             assert!(reddish(out.frames[0].image.get_pixel(1, 1)), "{ext}");
             assert!(blueish(out.frames[0].image.get_pixel(14, 6)), "{ext}");
         }
+    }
+
+    /// Every format's ending is one Snaps lists, and every RAW ending has its own name.
+    #[test]
+    fn format_table() {
+        for (format, name, ending) in FORMATS {
+            assert_eq!(format_name(*format), *name);
+            assert!(crate::folder::EXTENSIONS.contains(ending), "{ending} isn't listed");
+        }
+        assert_eq!(raw_name(Path::new("a.NEF")), "RAW (NEF)");
+        assert_eq!(raw_name(Path::new("a.x3f")), "RAW (X3F)");
+        assert_eq!(raw_name(Path::new("a.zzz")), "RAW");
     }
 
     #[test]

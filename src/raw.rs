@@ -167,8 +167,7 @@ fn preview(path: &Path) -> Result<Preview, String> {
 
 /// The orientation the RAW file itself says (TIFF-based RAWs), for a preview without its own.
 fn raw_orientation(path: &Path) -> Option<image::metadata::Orientation> {
-    let file = std::fs::File::open(path).ok()?;
-    let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+    let ex = crate::info::exif_of(path)?;
     let v = ex.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?.value.get_uint(0)?;
     image::metadata::Orientation::from_exif(v as u8)
 }

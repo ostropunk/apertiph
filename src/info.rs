@@ -38,19 +38,10 @@ pub fn read(path: &Path) -> Info {
     info.push("folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default());
     if let Ok(meta) = std::fs::metadata(path) {
         info.push("size", human_size(meta.len()));
-        if let Some(secs) = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64)
-        {
-            if let Ok(t) = glib::DateTime::from_unix_local(secs).and_then(|t| t.format("%Y-%m-%d %H:%M")) {
-                info.push("modified", t.as_str());
-            }
-        }
+        let modified = Some(crate::library::mtime_of(&meta)).filter(|&s| s > 0);
+        info.push("modified", modified.and_then(local_time).unwrap_or_default());
     }
-    let Ok(file) = File::open(path) else { return info };
-    let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
+    let Some(ex) = exif_of(path) else {
         // RAWs the EXIF reader doesn't know (RAF, CR3…): what LibRaw reads.
         if let Some(f) = crate::raw::is_raw(path).then(|| crate::raw::facts(path)).flatten() {
             raw_facts(&mut info, &f);
@@ -62,18 +53,10 @@ pub fn read(path: &Path) -> Info {
     if let Some(v) = field(Tag::DateTimeOriginal).or_else(|| field(Tag::DateTime)) {
         info.push("taken", date(v));
     }
-    let make = field(Tag::Make).map(ascii).unwrap_or_default();
-    let model = field(Tag::Model).map(ascii).unwrap_or_default();
-    info.push("camera", camera(&make, &model));
+    info.push("camera", camera_of(&ex).unwrap_or_default());
     info.push("lens", field(Tag::LensModel).map(ascii).unwrap_or_default());
-    if let Some(Value::Rational(r)) = field(Tag::ExposureTime) {
-        if let Some(r) = r.first().filter(|r| r.denom != 0 && r.num != 0) {
-            let s = r.num as f64 / r.denom as f64;
-            info.push(
-                "exposure",
-                if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) },
-            );
-        }
+    if let Some(s) = field(Tag::ExposureTime).and_then(rational).filter(|&s| s > 0.0) {
+        info.push("exposure", exposure(s));
     }
     if let Some(f) = field(Tag::FNumber).and_then(rational) {
         info.push("aperture", format!("f/{}", trim(f, 1)));
@@ -84,12 +67,8 @@ pub fn read(path: &Path) -> Info {
     if let Some(mm) = field(Tag::FocalLength).and_then(rational) {
         info.push("focal_length", format!("{} mm", trim(mm, 1)));
     }
-    if let (Some(lat), Some(lon)) =
-        (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees))
-    {
-        let lat_ref = field(Tag::GPSLatitudeRef).map(ascii).unwrap_or_else(|| "N".into());
-        let lon_ref = field(Tag::GPSLongitudeRef).map(ascii).unwrap_or_else(|| "E".into());
-        info.push("place", place(lat, &lat_ref, lon, &lon_ref));
+    if let Some(position) = position_of(&ex) {
+        info.push("place", place(position));
     }
     info
 }
@@ -97,54 +76,89 @@ pub fn read(path: &Path) -> Info {
 /// Latitude, longitude.
 pub type Position = (f64, f64);
 
-/// A picture's GPS position (latitude, longitude; south and west negative) and camera, from its
-/// EXIF (LibRaw's for RAWs the EXIF reader doesn't know: camera only). None: no EXIF.
-pub fn position_and_camera(path: &Path) -> Option<(Option<Position>, Option<String>)> {
-    let file = File::open(path).ok()?;
-    let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
-        let f = crate::raw::is_raw(path).then(|| crate::raw::facts(path)).flatten()?;
-        return Some((None, Some(camera(&f.make, &f.model)).filter(|c| !c.is_empty())));
+/// What the camera recorded that Snaps goes by (names, the library's dates), read once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shot {
+    /// When it was taken: Unix seconds (camera time read as local time).
+    pub taken: Option<i64>,
+    /// Latitude, longitude; south and west below zero.
+    pub position: Option<Position>,
+    pub camera: Option<String>,
+}
+
+/// A picture's date, position and camera: from its EXIF, LibRaw's for RAWs filling in what that
+/// lacks (RAF, CR3… it doesn't read at all).
+pub fn shot(path: &Path) -> Shot {
+    let mut shot = match exif_of(path) {
+        Some(ex) => Shot { taken: taken_of(&ex), position: position_of(&ex), camera: camera_of(&ex) },
+        None => Shot::default(),
     };
+    let lacking = shot.taken.is_none() || shot.camera.is_none();
+    if lacking && crate::raw::is_raw(path) {
+        if let Some(f) = crate::raw::facts(path) {
+            shot.taken = shot.taken.or(f.taken);
+            shot.camera = shot.camera.or_else(|| Some(camera(&f.make, &f.model)).filter(|c| !c.is_empty()));
+        }
+    }
+    shot
+}
+
+/// The file's EXIF, if it has any the reader knows.
+pub fn exif_of(path: &Path) -> Option<exif::Exif> {
+    let file = File::open(path).ok()?;
+    exif::Reader::new().read_from_container(&mut BufReader::new(file)).ok()
+}
+
+fn taken_of(ex: &exif::Exif) -> Option<i64> {
+    let field = |tag| ex.get_field(tag, In::PRIMARY);
+    let f = field(Tag::DateTimeOriginal).or_else(|| field(Tag::DateTime))?;
+    let Value::Ascii(parts) = &f.value else { return None };
+    let d = exif::DateTime::from_ascii(parts.first()?).ok()?;
+    let (s, m, h) = (f64::from(d.second), i32::from(d.minute), i32::from(d.hour));
+    let t = glib::DateTime::from_local(i32::from(d.year), i32::from(d.month), i32::from(d.day), h, m, s);
+    t.ok().map(|t| t.to_unix())
+}
+
+fn position_of(ex: &exif::Exif) -> Option<Position> {
     let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| &f.value);
-    let position =
-        match (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees)) {
-            (Some(lat), Some(lon)) => {
-                let south = field(Tag::GPSLatitudeRef).map(ascii).is_some_and(|r| r.starts_with('S'));
-                let west = field(Tag::GPSLongitudeRef).map(ascii).is_some_and(|r| r.starts_with('W'));
-                Some((if south { -lat } else { lat }, if west { -lon } else { lon }))
-            }
-            _ => None,
-        };
-    let make = field(Tag::Make).map(ascii).unwrap_or_default();
-    let model = field(Tag::Model).map(ascii).unwrap_or_default();
-    Some((position, Some(camera(&make, &model)).filter(|c| !c.is_empty())))
+    let lat = field(Tag::GPSLatitude).and_then(degrees)?;
+    let lon = field(Tag::GPSLongitude).and_then(degrees)?;
+    let south = field(Tag::GPSLatitudeRef).map(ascii).is_some_and(|r| r.starts_with('S'));
+    let west = field(Tag::GPSLongitudeRef).map(ascii).is_some_and(|r| r.starts_with('W'));
+    Some((if south { -lat } else { lat }, if west { -lon } else { lon }))
+}
+
+fn camera_of(ex: &exif::Exif) -> Option<String> {
+    let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| ascii(&f.value)).unwrap_or_default();
+    Some(camera(&field(Tag::Make), &field(Tag::Model))).filter(|c| !c.is_empty())
 }
 
 fn raw_facts(info: &mut Info, f: &crate::raw::Facts) {
-    if let Some(t) = f
-        .taken
-        .and_then(|s| glib::DateTime::from_unix_local(s).ok())
-        .and_then(|t| t.format("%Y-%m-%d %H:%M").ok())
-    {
-        info.push("taken", t.as_str());
-    }
+    info.push("taken", f.taken.and_then(local_time).unwrap_or_default());
     info.push("camera", camera(&f.make, &f.model));
     if let Some(s) = f.shutter {
-        let s = s as f64;
-        info.push(
-            "exposure",
-            if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) },
-        );
+        info.push("exposure", exposure(f64::from(s)));
     }
     if let Some(a) = f.aperture {
-        info.push("aperture", format!("f/{}", trim(a as f64, 1)));
+        info.push("aperture", format!("f/{}", trim(f64::from(a), 1)));
     }
     if let Some(iso) = f.iso {
         info.push("iso", format!("{}", iso.round()));
     }
     if let Some(mm) = f.focal {
-        info.push("focal_length", format!("{} mm", trim(mm as f64, 1)));
+        info.push("focal_length", format!("{} mm", trim(f64::from(mm), 1)));
     }
+}
+
+/// Unix seconds as the local "2024-05-01 14:03".
+fn local_time(secs: i64) -> Option<String> {
+    let t = glib::DateTime::from_unix_local(secs).ok()?;
+    t.format("%Y-%m-%d %H:%M").ok().map(|s| s.to_string())
+}
+
+/// An exposure time in seconds: "1/250 s", "2 s".
+fn exposure(s: f64) -> String {
+    if s < 1.0 { format!("1/{} s", (1.0 / s).round()) } else { format!("{} s", trim(s, 1)) }
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -211,8 +225,9 @@ fn camera(make: &str, model: &str) -> String {
     }
 }
 
-fn place(lat: f64, lat_ref: &str, lon: f64, lon_ref: &str) -> String {
-    format!("{lat:.5}° {lat_ref}, {lon:.5}° {lon_ref}")
+fn place((lat, lon): Position) -> String {
+    let (ns, ew) = (if lat < 0.0 { "S" } else { "N" }, if lon < 0.0 { "W" } else { "E" });
+    format!("{:.5}° {ns}, {:.5}° {ew}", lat.abs(), lon.abs())
 }
 
 #[cfg(test)]

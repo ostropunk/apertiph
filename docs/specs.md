@@ -50,7 +50,7 @@ Three layers. The lower ones never use the higher ones.
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
 | `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
-| `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding, EXIF, the thumbnail cache, zoom arithmetic |
+| `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step |
 | `settings.rs` | `settings.toml` |

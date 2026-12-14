@@ -38,19 +38,9 @@ pub struct Given {
 
 /// A picture's facts: its EXIF date, GPS position and camera, else the file's date.
 pub fn facts(path: &Path) -> Facts {
-    let mut f = Facts { taken: crate::library::taken(path), ..Facts::default() };
-    if let Some((position, camera)) = crate::info::position_and_camera(path) {
-        f.position = position;
-        f.camera = camera;
-    }
-    if f.taken.is_none() {
-        f.taken = std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64);
-    }
-    f
+    let shot = crate::info::shot(path);
+    let changed = || std::fs::metadata(path).ok().map(|m| crate::library::mtime_of(&m)).filter(|&s| s > 0);
+    Facts { taken: shot.taken.or_else(changed), position: shot.position, place: None, camera: shot.camera }
 }
 
 /// Whether `pattern` is usable: its braces closed, its tokens known, a date format valid.
