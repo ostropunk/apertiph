@@ -79,8 +79,16 @@ pub fn pictures_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
         .map(|e| e.path())
         .filter(|p| is_picture(p) && !is_hidden(p) && p.is_file())
         .collect();
-    files.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
+    sort_naturally(&mut files, |p| name_of(p));
     Ok(files)
+}
+
+/// Sorts `items` by their names (`name`), the way people count. Each name is made once, not
+/// at every comparison.
+pub fn sort_naturally<T>(items: &mut Vec<T>, name: impl Fn(&T) -> String) {
+    let mut named: Vec<(String, T)> = items.drain(..).map(|t| (name(&t), t)).collect();
+    named.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+    items.extend(named.into_iter().map(|(_, t)| t));
 }
 
 /// Compares names the way people count: "img2" before "img10", case ignored.

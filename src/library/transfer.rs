@@ -252,11 +252,7 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
                     .optional()?,
             };
             if let Some(id) = id {
-                tx.execute(
-                    "INSERT OR IGNORE INTO album_pictures (album, picture, position)
-                     VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM album_pictures WHERE album = ?1))",
-                    params![album, id],
-                )?;
+                tx.execute(super::marks::APPEND_TO_ALBUM, params![album, id])?;
             }
         }
     }

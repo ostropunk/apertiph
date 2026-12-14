@@ -122,18 +122,16 @@ impl Organiser {
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
             Step::Rating(before) => {
-                let r = before.iter().try_for_each(|(p, n)| {
-                    library::set_rating(conn, std::slice::from_ref(p), *n).map(|_| ())
-                });
-                let paths: Vec<PathBuf> = before.into_iter().map(|(p, _)| p).collect();
-                marks(self, r, &paths);
+                let r = by_value(&before)
+                    .iter()
+                    .try_for_each(|(n, paths)| library::set_rating(conn, paths, *n).map(|_| ()));
+                marks(self, r, &paths_of(before));
             }
             Step::Favourite(before) => {
-                let r = before.iter().try_for_each(|(p, on)| {
-                    library::set_favourite(conn, std::slice::from_ref(p), *on).map(|_| ())
-                });
-                let paths: Vec<PathBuf> = before.into_iter().map(|(p, _)| p).collect();
-                marks(self, r, &paths);
+                let r = by_value(&before)
+                    .iter()
+                    .try_for_each(|(on, paths)| library::set_favourite(conn, paths, *on).map(|_| ()));
+                marks(self, r, &paths_of(before));
             }
             Step::Tagged { name, paths } => {
                 let r = library::remove_tag(conn, &paths, &name).map(|_| ());
@@ -240,6 +238,19 @@ impl Organiser {
             o.changed(Change::Marks);
         });
     }
+}
+
+/// The pictures by the value they had: one write a value, not one a picture.
+fn by_value<V: Ord + Copy>(before: &[(PathBuf, V)]) -> std::collections::BTreeMap<V, Vec<PathBuf>> {
+    let mut out = std::collections::BTreeMap::<V, Vec<PathBuf>>::new();
+    for (p, v) in before {
+        out.entry(*v).or_default().push(p.clone());
+    }
+    out
+}
+
+fn paths_of<V>(before: Vec<(PathBuf, V)>) -> Vec<PathBuf> {
+    before.into_iter().map(|(p, _)| p).collect()
 }
 
 /// The trash folders a file may have gone to: the home trash, and the trash at the top of

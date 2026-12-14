@@ -97,6 +97,16 @@ impl Default for Sort {
 
 /// The pictures of a view, sorted.
 pub fn pictures_in(conn: &Connection, view: &View, sort: Sort) -> rusqlite::Result<Vec<Picture>> {
+    first_pictures_in(conn, view, sort, None)
+}
+
+/// The first `limit` pictures of a view, sorted (all of them with None).
+pub fn first_pictures_in(
+    conn: &Connection,
+    view: &View,
+    sort: Sort,
+    limit: Option<usize>,
+) -> rusqlite::Result<Vec<Picture>> {
     use rusqlite::types::Value as V;
     let (join, filter, arg): (&str, String, V) = match view {
         View::All => ("", "1".into(), V::Null),
@@ -118,16 +128,28 @@ pub fn pictures_in(conn: &Connection, view: &View, sort: Sort) -> rusqlite::Resu
         ),
     };
     let uses_arg = filter.contains("?1");
-    let order = match sort.by {
-        SortBy::Taken => "d DESC, p.path",
-        // Sorted by name below; the path keeps equal names in one order.
-        SortBy::Name => "p.path",
-        SortBy::Rating => "p.rating DESC, d DESC, p.path",
-        SortBy::Added => "COALESCE(p.added, p.mtime) DESC, d DESC, p.path",
+    // By name, the sorting is done here (the way people count), and the limit after it; else
+    // SQLite sorts, turned round there too, and stops at the limit.
+    let by_name = sort.by == SortBy::Name;
+    let terms: &[(&str, bool)] = match sort.by {
+        SortBy::Taken => &[("d", true), ("p.path", false)],
+        SortBy::Name => &[("p.path", false)],
+        SortBy::Rating => &[("p.rating", true), ("d", true), ("p.path", false)],
+        SortBy::Added => &[("COALESCE(p.added, p.mtime)", true), ("d", true), ("p.path", false)],
+    };
+    let flip = sort.reverse && !by_name;
+    let order: Vec<String> = terms
+        .iter()
+        .map(|(term, desc)| format!("{term} {}", if *desc != flip { "DESC" } else { "ASC" }))
+        .collect();
+    let order = order.join(", ");
+    let limit_sql = match limit {
+        Some(n) if !by_name => format!("LIMIT {n}"),
+        _ => String::new(),
     };
     let sql = format!(
         "SELECT p.path, {DATE} AS d, p.rating, p.favourite FROM pictures p {join}
-         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order}"
+         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order} {limit_sql}"
     );
     let mut st = conn.prepare(&sql)?;
     let map = |r: &rusqlite::Row| {
@@ -140,14 +162,15 @@ pub fn pictures_in(conn: &Connection, view: &View, sort: Sort) -> rusqlite::Resu
     };
     let rows = if uses_arg { st.query_map([arg], map)? } else { st.query_map([], map)? };
     let mut list: Vec<Picture> = rows.collect::<rusqlite::Result<_>>()?;
-    if sort.by == SortBy::Name {
-        let name =
-            |p: &Picture| p.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        list.sort_by(|a, b| folder::natural_cmp(&name(a), &name(b)));
-    }
-    // Turned round: the whole list, so pictures that sort the same turn round too.
-    if sort.reverse {
-        list.reverse();
+    if by_name {
+        folder::sort_naturally(&mut list, |p| crate::fsx::name_of(&p.path).to_lowercase());
+        // Turned round: the whole list, so pictures that sort the same turn round too.
+        if sort.reverse {
+            list.reverse();
+        }
+        if let Some(n) = limit {
+            list.truncate(n);
+        }
     }
     Ok(list)
 }
@@ -218,7 +241,9 @@ pub fn preview(conn: &Connection, node: &FolderNode, n: usize, sort: Sort) -> ru
     for f in folders.into_iter().filter(|f| f.count > 0) {
         let need = n - out.len();
         out.extend(
-            pictures_in(conn, &View::Folder(f.path.clone()), sort)?.into_iter().take(need).map(|p| p.path),
+            first_pictures_in(conn, &View::Folder(f.path.clone()), sort, Some(need))?
+                .into_iter()
+                .map(|p| p.path),
         );
         if out.len() == n {
             break;
@@ -247,10 +272,7 @@ fn build(dir: &Path, counts: &HashMap<PathBuf, usize>) -> FolderNode {
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    subs.sort_by(|a, b| {
-        let n = crate::fsx::name_of;
-        folder::natural_cmp(&n(a), &n(b))
-    });
+    folder::sort_naturally(&mut subs, |p| crate::fsx::name_of(p));
     FolderNode {
         path: dir.to_path_buf(),
         count: counts.get(dir).copied().unwrap_or(0),
@@ -285,17 +307,17 @@ pub fn dates(conn: &Connection) -> rusqlite::Result<Vec<Year>> {
 /// How many pictures each of the fixed views holds: favourites, recently added, and rated at
 /// least 1–5 (index 0 = at least 1).
 pub fn view_counts(conn: &Connection) -> rusqlite::Result<(usize, usize, [usize; 5])> {
-    let one = |sql: &str, arg: i64| -> rusqlite::Result<usize> {
-        conn.query_row(sql, [arg], |r| r.get::<_, i64>(0)).map(|n| n as usize)
-    };
-    let fav = one("SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND favourite = ?1", 1)?;
-    let recent = one(
-        "SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND added >= ?1",
-        now() - RECENT_SECS,
-    )?;
-    let mut rated = [0; 5];
-    for (i, r) in rated.iter_mut().enumerate() {
-        *r = one("SELECT COUNT(*) FROM pictures WHERE missing_since IS NULL AND rating >= ?1", i as i64 + 1)?;
-    }
-    Ok((fav, recent, rated))
+    // One pass over the pictures, every count at once.
+    conn.query_row(
+        "SELECT COUNT(*) FILTER (WHERE favourite = 1), COUNT(*) FILTER (WHERE added >= ?1),
+                COUNT(*) FILTER (WHERE rating >= 1), COUNT(*) FILTER (WHERE rating >= 2),
+                COUNT(*) FILTER (WHERE rating >= 3), COUNT(*) FILTER (WHERE rating >= 4),
+                COUNT(*) FILTER (WHERE rating >= 5)
+         FROM pictures WHERE missing_since IS NULL",
+        [now() - RECENT_SECS],
+        |r| {
+            let n = |i| r.get::<_, i64>(i).map(|n| n as usize);
+            Ok((n(0)?, n(1)?, [n(2)?, n(3)?, n(4)?, n(5)?, n(6)?]))
+        },
+    )
 }

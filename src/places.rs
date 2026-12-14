@@ -67,9 +67,14 @@ pub fn nearest(lat: f64, lon: f64) -> Option<(String, String)> {
 
 /// The place of a position: Nominatim's answer when looking up online is chosen (kept in the
 /// library; one question a second at most, as its terms ask), else, and when that fails, the
-/// nearest town here.
-pub fn place(conn: &rusqlite::Connection, lat: f64, lon: f64) -> Option<(String, String)> {
-    if crate::settings::places_online() {
+/// nearest town here. (`look_up_online`: the setting, read once by the caller.)
+pub fn place(
+    conn: &rusqlite::Connection,
+    lat: f64,
+    lon: f64,
+    look_up_online: bool,
+) -> Option<(String, String)> {
+    if look_up_online {
         if let Some(p) = online(conn, lat, lon) {
             return Some(p);
         }

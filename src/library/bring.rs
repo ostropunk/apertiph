@@ -92,8 +92,10 @@ fn place_in(dir: &Path, from: &Path) -> std::io::Result<(PathBuf, bool)> {
     let same = |a: &Path, b: &Path| -> bool {
         let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
         ma.len() == mb.len()
-            && library::fingerprint(a, ma.len()).ok().is_some()
-            && library::fingerprint(a, ma.len()).ok() == library::fingerprint(b, mb.len()).ok()
+            && matches!(
+                (library::fingerprint(a, ma.len()), library::fingerprint(b, mb.len())),
+                (Ok(x), Ok(y)) if x == y
+            )
     };
     if !to.exists() {
         return Ok((to, false));

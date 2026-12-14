@@ -108,13 +108,14 @@ fn card() -> Option<PathBuf> {
 /// The pictures' facts, their places looked up (offline, or online when chosen).
 fn read_facts(paths: Vec<PathBuf>) -> Vec<(PathBuf, Facts)> {
     let conn = library::open(&library::default_path()).ok();
+    let online = crate::settings::places_online(); // once, not once a picture
     paths
         .into_iter()
         .map(|p| {
             let mut f = names::facts(&p);
             if let Some((lat, lon)) = f.position {
                 f.place = match &conn {
-                    Some(c) => crate::places::place(c, lat, lon),
+                    Some(c) => crate::places::place(c, lat, lon, online),
                     None => crate::places::nearest(lat, lon),
                 };
             }

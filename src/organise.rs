@@ -311,15 +311,14 @@ impl Organiser {
             "favourite",
             Box::new(|o, t| {
                 // All favourites already: un-favourite them; else make them all favourites.
-                let all =
-                    t.iter().all(|p| library::marks(&o.conn, p).ok().flatten().is_some_and(|m| m.favourite));
-                let before: Vec<(PathBuf, bool)> = t
+                let was: Vec<(PathBuf, bool)> = t
                     .iter()
                     .filter_map(|p| {
                         library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.favourite))
                     })
-                    .filter(|(_, f)| *f == all)
                     .collect();
+                let all = was.len() == t.len() && was.iter().all(|(_, f)| *f);
+                let before: Vec<(PathBuf, bool)> = was.into_iter().filter(|(_, f)| *f == all).collect();
                 let step = (!before.is_empty()).then_some(undo::Step::Favourite(before));
                 let r = library::set_favourite(&o.conn, &t, !all);
                 o.report(r, &t, step, |k| {

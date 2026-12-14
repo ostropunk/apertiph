@@ -451,6 +451,16 @@ fn sorting() {
     assert_eq!(names(SortBy::Taken, true), ["img_2", "b", "IMG_10"]);
     for by in SortBy::ALL {
         assert_eq!(SortBy::from_key(by.key()), Some(by));
+        // The first few: the start of the whole list, every way round.
+        for reverse in [false, true] {
+            let sort = Sort { by, reverse };
+            let all = pictures_in(&conn, &View::All, sort).unwrap();
+            assert_eq!(
+                first_pictures_in(&conn, &View::All, sort, Some(2)).unwrap(),
+                all[..2],
+                "{by:?} {reverse}"
+            );
+        }
     }
 }
 
