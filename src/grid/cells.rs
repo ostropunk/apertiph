@@ -220,7 +220,12 @@ impl LibraryView {
         self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.grid.grab_focus();
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
-        crate::organise::popup_menu(cell, &crate::organise::picture_menu(self.in_album(), true, misnamed), x, y);
+        crate::organise::popup_menu(
+            cell,
+            &crate::organise::picture_menu(self.in_album(), true, misnamed),
+            x,
+            y,
+        );
     }
 
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.

@@ -94,7 +94,9 @@ pub(super) fn widgets() -> Widgets {
         .title(t!("viewer.cant_show"))
         .build();
     let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
-    spinner.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);
+    spinner
+        .upcast_ref::<gtk::Widget>()
+        .update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);
 
     let stack = gtk::Stack::new();
     stack.add_named(&empty, Some("empty"));
@@ -111,8 +113,12 @@ pub(super) fn widgets() -> Widgets {
         .build();
     let info_scroller =
         gtk::ScrolledWindow::builder().child(&info_box).hscrollbar_policy(gtk::PolicyType::Never).build();
-    let more: [gtk::Widget; 4] =
-        [zoom_box.clone().upcast(), fullscreen.clone().upcast(), info_toggle.clone().upcast(), menu_button.clone().upcast()];
+    let more: [gtk::Widget; 4] = [
+        zoom_box.clone().upcast(),
+        fullscreen.clone().upcast(),
+        info_toggle.clone().upcast(),
+        menu_button.clone().upcast(),
+    ];
     let (overlay, controls) = controls::build(&stack, &more);
     let split = adw::OverlaySplitView::builder()
         .content(&overlay)
@@ -127,7 +133,8 @@ pub(super) fn widgets() -> Widgets {
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&split));
 
-    let page = adw::NavigationPage::builder().title(t!("viewer.picture")).tag("viewer").child(&toolbar).build();
+    let page =
+        adw::NavigationPage::builder().title(t!("viewer.picture")).tag("viewer").child(&toolbar).build();
     let actions = gio::SimpleActionGroup::new();
     page.insert_action_group("viewer", Some(&actions));
     page.add_controller(keys::page_keys("viewer."));

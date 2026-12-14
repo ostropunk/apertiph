@@ -12,17 +12,33 @@ const KEEP: usize = 50;
 
 /// A change, with what it takes to put things back.
 pub(super) enum Step {
-    Rotate { files: Vec<PathBuf>, by: u32 },
+    Rotate {
+        files: Vec<PathBuf>,
+        by: u32,
+    },
     /// Each picture's rating / favourite before.
     Rating(Vec<(PathBuf, u8)>),
     Favourite(Vec<(PathBuf, bool)>),
     /// The pictures that got the tag (not those that had it) / lost it.
-    Tagged { name: String, paths: Vec<PathBuf> },
-    Untagged { name: String, paths: Vec<PathBuf> },
+    Tagged {
+        name: String,
+        paths: Vec<PathBuf>,
+    },
+    Untagged {
+        name: String,
+        paths: Vec<PathBuf>,
+    },
     /// The pictures that went into the album (and whether it was made for them).
-    IntoAlbum { album: i64, paths: Vec<PathBuf>, made: bool },
+    IntoAlbum {
+        album: i64,
+        paths: Vec<PathBuf>,
+        made: bool,
+    },
     /// The pictures taken out, with their places in it.
-    OutOfAlbum { album: i64, places: Vec<(PathBuf, i64)> },
+    OutOfAlbum {
+        album: i64,
+        places: Vec<(PathBuf, i64)>,
+    },
     /// (from, to)
     Moved(Vec<(PathBuf, PathBuf)>),
     /// The copies made.
@@ -149,7 +165,8 @@ impl Organiser {
     fn move_back(self: &Rc<Self>, pairs: Vec<(PathBuf, PathBuf)>, undone: String) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let back: Vec<(PathBuf, PathBuf)> = pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+            let back: Vec<(PathBuf, PathBuf)> =
+                pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
             let work = back.clone();
             let results = gio::spawn_blocking(move || {
                 work.into_iter()
@@ -254,7 +271,8 @@ fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), 
         let Ok(entries) = std::fs::read_dir(dir.join("info")) else { continue };
         for e in entries.flatten() {
             let info = e.path();
-            let Some(name) = info.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".trashinfo"))
+            let Some(name) =
+                info.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".trashinfo"))
             else {
                 continue;
             };
@@ -321,7 +339,9 @@ mod tests {
         std::fs::create_dir_all(&pics).unwrap();
         let orig = pics.join("a.jpg");
         let escaped = orig.to_string_lossy().replace(' ', "%20");
-        for (name, when, body) in [("a.jpg", "2026-12-01T10:00:00", "old"), ("a.2.jpg", "2026-12-13T10:00:00", "new")] {
+        for (name, when, body) in
+            [("a.jpg", "2026-12-01T10:00:00", "old"), ("a.2.jpg", "2026-12-13T10:00:00", "new")]
+        {
             std::fs::write(trash.join("files").join(name), body).unwrap();
             std::fs::write(
                 trash.join("info").join(format!("{name}.trashinfo")),

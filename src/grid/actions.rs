@@ -103,18 +103,23 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             let (View::Album(id), old) = v.current.borrow().clone() else { return };
             let w = Rc::downgrade(&v);
-            v.organiser.ask_name(&t!("files.rename_title", name = old), &t!("files.rename"), &old, move |name| {
-                let Some(v) = w.upgrade() else { return };
-                match library::rename_album(&v.conn, id, &name) {
-                    Ok(true) => {
-                        v.current.borrow_mut().1 = name.clone();
-                        v.organiser.tell(&t!("albums.renamed", name = name));
-                        v.refresh();
+            v.organiser.ask_name(
+                &t!("files.rename_title", name = old),
+                &t!("files.rename"),
+                &old,
+                move |name| {
+                    let Some(v) = w.upgrade() else { return };
+                    match library::rename_album(&v.conn, id, &name) {
+                        Ok(true) => {
+                            v.current.borrow_mut().1 = name.clone();
+                            v.organiser.tell(&t!("albums.renamed", name = name));
+                            v.refresh();
+                        }
+                        Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
+                        Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
                     }
-                    Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
-                    Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
-                }
-            });
+                },
+            );
         });
         group.add_action(&rename);
         let weak = Rc::downgrade(self);
@@ -179,7 +184,11 @@ impl LibraryView {
         group.add_action(&sidecars);
         group.add_action(&simple("import-pictures", |v| v.organiser.import_dialog()));
         for (name, get, set) in [
-            ("import-move", crate::settings::import_move as fn() -> bool, crate::settings::set_import_move as fn(bool)),
+            (
+                "import-move",
+                crate::settings::import_move as fn() -> bool,
+                crate::settings::set_import_move as fn(bool),
+            ),
             ("places-online", crate::settings::places_online, crate::settings::set_places_online),
         ] {
             let a = gio::SimpleAction::new_stateful(name, None, &get().to_variant());
@@ -365,7 +374,13 @@ impl LibraryView {
         let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
         let state = (chosen, self.in_album(), pictures, folder, misnamed);
         if *self.menu_state.borrow() != state {
-            let menu = build::content_menu(chosen, state.1, pictures, state.3.as_ref().map(|(f, o, b)| (f.as_path(), *o, *b)), misnamed);
+            let menu = build::content_menu(
+                chosen,
+                state.1,
+                pictures,
+                state.3.as_ref().map(|(f, o, b)| (f.as_path(), *o, *b)),
+                misnamed,
+            );
             self.menu_button.set_menu_model(Some(&menu));
             *self.menu_state.borrow_mut() = state;
         }

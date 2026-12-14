@@ -42,11 +42,8 @@ impl Viewer {
     pub(super) fn update_zoom_label(&self) {
         let pct = zoom::percent(self.scale());
         self.zoom_button.set_label(&pct);
-        let what = if self.zoomed() {
-            t!("zoom.zoomed", percent = pct)
-        } else {
-            t!("zoom.fitted", percent = pct)
-        };
+        let what =
+            if self.zoomed() { t!("zoom.zoomed", percent = pct) } else { t!("zoom.fitted", percent = pct) };
         self.zoom_button.set_tooltip_text(Some(&what));
         self.zoom_button.update_property(&[gtk::accessible::Property::Label(&what)]);
     }

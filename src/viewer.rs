@@ -233,7 +233,10 @@ impl Viewer {
             Err(e) => {
                 let what = paths.first().map(|p| p.display().to_string()).unwrap_or_default();
                 self.files.borrow_mut().clear();
-                self.show_error_page(&t!("viewer.cant_open"), &t!("viewer.what_error", what = what, error = e));
+                self.show_error_page(
+                    &t!("viewer.cant_open"),
+                    &t!("viewer.what_error", what = what, error = e),
+                );
             }
         }
     }

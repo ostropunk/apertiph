@@ -290,8 +290,11 @@ mod tests {
     fn library_pictures_go_straight_in() {
         let (_d, mut conn, lib, _) = setup("bring-inside");
         let r = run(&mut conn, &plan("Trip", &[lib.join("a.png")], None, None)).unwrap();
-        assert!(matches!(&r, Outcome::Done { album, added: 1, roots_added, made: true, .. }
-            if album == "Trip" && roots_added.is_empty()), "{r:?}");
+        assert!(
+            matches!(&r, Outcome::Done { album, added: 1, roots_added, made: true, .. }
+            if album == "Trip" && roots_added.is_empty()),
+            "{r:?}"
+        );
         assert_eq!(names(&conn, "trip"), ["a.png"]);
         // Again: nothing new.
         let r = run(&mut conn, &plan("trip", &[lib.join("a.png")], None, None)).unwrap();
@@ -353,8 +356,11 @@ mod tests {
         let (_d, mut conn, _, out) = setup("bring-folder");
         picture(&out.join("other.png"), 4);
         let r = run(&mut conn, &plan("Shots", &[out.join("shot.png")], Some(How::AddFolder), None)).unwrap();
-        assert!(matches!(&r, Outcome::Done { album, added: 1, roots_added, .. }
-            if album == "Shots" && roots_added == &vec![out.clone()]), "{r:?}");
+        assert!(
+            matches!(&r, Outcome::Done { album, added: 1, roots_added, .. }
+            if album == "Shots" && roots_added == &vec![out.clone()]),
+            "{r:?}"
+        );
         assert!(library::roots(&conn).unwrap().contains(&out));
         assert!(library::known(&conn, &out.join("other.png")).unwrap());
         assert_eq!(names(&conn, "Shots"), ["shot.png"]);

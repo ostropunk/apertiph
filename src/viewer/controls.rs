@@ -77,7 +77,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         }
         bar.append(w);
     }
-    let fade = adw::TimedAnimation::new(&bar, 0.0, 1.0, 200, adw::PropertyAnimationTarget::new(&bar, "opacity"));
+    let fade =
+        adw::TimedAnimation::new(&bar, 0.0, 1.0, 200, adw::PropertyAnimationTarget::new(&bar, "opacity"));
     let overlay = gtk::Overlay::builder().child(content).build();
     overlay.add_overlay(&bar);
     let controls = Controls {

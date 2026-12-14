@@ -300,7 +300,9 @@ impl Organiser {
                 Box::new(move |o, t| {
                     let before: Vec<(PathBuf, u8)> = t
                         .iter()
-                        .filter_map(|p| library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.rating)))
+                        .filter_map(|p| {
+                            library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.rating))
+                        })
                         .filter(|(_, r)| *r != n)
                         .collect();
                     let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
@@ -320,7 +322,9 @@ impl Organiser {
                     t.iter().all(|p| library::marks(&o.conn, p).ok().flatten().is_some_and(|m| m.favourite));
                 let before: Vec<(PathBuf, bool)> = t
                     .iter()
-                    .filter_map(|p| library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.favourite)))
+                    .filter_map(|p| {
+                        library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.favourite))
+                    })
                     .filter(|(_, f)| *f == all)
                     .collect();
                 let step = (!before.is_empty()).then_some(undo::Step::Favourite(before));

@@ -61,7 +61,8 @@ pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
     let mut head = [0u8; 32];
     let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
     let f = image::guess_format(&head[..n]).ok()?;
-    matches!(f, F::Jpeg | F::Png | F::WebP | F::Gif | F::Bmp | F::Tiff | F::Ico | F::Qoi | F::Pnm).then_some(f)
+    matches!(f, F::Jpeg | F::Png | F::WebP | F::Gif | F::Bmp | F::Tiff | F::Ico | F::Qoi | F::Pnm)
+        .then_some(f)
 }
 
 fn is_hidden(path: &Path) -> bool {

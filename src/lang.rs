@@ -13,10 +13,8 @@ use std::fmt::Display;
 use std::sync::OnceLock;
 
 /// The languages Snaps comes with: (code, file).
-pub const BUILT_IN: &[(&str, &str)] = &[
-    ("en", include_str!("../data/languages/en.toml")),
-    ("sv", include_str!("../data/languages/sv.toml")),
-];
+pub const BUILT_IN: &[(&str, &str)] =
+    &[("en", include_str!("../data/languages/en.toml")), ("sv", include_str!("../data/languages/sv.toml"))];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Text {
@@ -56,7 +54,11 @@ fn chosen() -> String {
         .flat_map(|v| v.split(':').map(str::to_string).collect::<Vec<_>>())
         .map(|v| short(&v))
         .find(|v| !v.is_empty());
-    crate::settings::language().map(|v| short(&v)).filter(|v| !v.is_empty()).or(from_env).unwrap_or_else(|| "en".into())
+    crate::settings::language()
+        .map(|v| short(&v))
+        .filter(|v| !v.is_empty())
+        .or(from_env)
+        .unwrap_or_else(|| "en".into())
 }
 
 fn short(v: &str) -> String {
@@ -97,7 +99,9 @@ fn walk(t: &toml::Table, prefix: &str, out: &mut Texts) {
             toml::Value::Table(sub) if !sub.is_empty() && sub.keys().all(|k| FORMS.contains(&k.as_str())) => {
                 let forms: HashMap<String, String> = sub
                     .iter()
-                    .filter_map(|(k, v)| v.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string())))
+                    .filter_map(|(k, v)| {
+                        v.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))
+                    })
                     .collect();
                 if !forms.is_empty() {
                     out.insert(key, Text::Forms(forms));
@@ -115,7 +119,11 @@ pub fn form(code: &str, n: u64) -> &'static str {
     match code {
         "ja" | "zh" | "ko" | "th" | "vi" | "id" => "other",
         "fr" | "pt" => {
-            if n <= 1 { "one" } else { "other" }
+            if n <= 1 {
+                "one"
+            } else {
+                "other"
+            }
         }
         "pl" => match n {
             1 => "one",
@@ -138,7 +146,11 @@ pub fn form(code: &str, n: u64) -> &'static str {
             _ => "other",
         },
         _ => {
-            if n == 1 { "one" } else { "other" }
+            if n == 1 {
+                "one"
+            } else {
+                "other"
+            }
         }
     }
 }
@@ -319,10 +331,19 @@ mod tests {
 
     #[test]
     fn every_english_text_is_used() {
-        let mut used: std::collections::HashSet<String> = keys_in_code().into_iter().map(|(k, _)| k).collect();
+        let mut used: std::collections::HashSet<String> =
+            keys_in_code().into_iter().map(|(k, _)| k).collect();
         used.extend(crate::keys::KEYS.iter().flat_map(|k| [k.section.to_string(), k.what.to_string()]));
         // Keys put together in the code: every key starting so counts as used.
-        let made = ["rotate.right_", "rotate.left_", "rotate.half_", "date.month_", "info.field.", "format.", "names.token."];
+        let made = [
+            "rotate.right_",
+            "rotate.left_",
+            "rotate.half_",
+            "date.month_",
+            "info.field.",
+            "format.",
+            "names.token.",
+        ];
         let unused: Vec<_> = english()
             .into_keys()
             .filter(|k| !used.contains(k) && !made.iter().any(|m| k.starts_with(m)))
@@ -358,7 +379,9 @@ mod tests {
 
     #[test]
     fn forms_fill_and_fall_back() {
-        let t = parse("[count]\npictures = { one = \"{count} picture\", other = \"{count} pictures\" }\nx = \"\"\n");
+        let t = parse(
+            "[count]\npictures = { one = \"{count} picture\", other = \"{count} pictures\" }\nx = \"\"\n",
+        );
         assert!(!t.contains_key("count.x"));
         let p = &t["count.pictures"];
         assert_eq!(fill(pick(p, "en", Some(1)), &[("count", &1)]), "1 picture");

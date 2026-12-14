@@ -206,7 +206,11 @@ pub fn add_to_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlit
 
 /// Puts pictures at the end of an album, saying which went in (those already in it stay where
 /// they are, and aren't listed).
-pub fn add_to_album_listed(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<PathBuf>> {
+pub fn add_to_album_listed(
+    conn: &Connection,
+    album: i64,
+    paths: &[PathBuf],
+) -> rusqlite::Result<Vec<PathBuf>> {
     let mut added = vec![];
     for p in paths {
         let Some(id) = ids(conn, std::slice::from_ref(p))?.first().copied() else { continue };
@@ -223,7 +227,11 @@ pub fn add_to_album_listed(conn: &Connection, album: i64, paths: &[PathBuf]) -> 
 }
 
 /// Where these pictures are in an album (for putting them back after taking them out).
-pub fn album_places(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<(PathBuf, i64)>> {
+pub fn album_places(
+    conn: &Connection,
+    album: i64,
+    paths: &[PathBuf],
+) -> rusqlite::Result<Vec<(PathBuf, i64)>> {
     let mut st = conn.prepare_cached(
         "SELECT ap.position FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
          WHERE ap.album = ?1 AND p.path = ?2",

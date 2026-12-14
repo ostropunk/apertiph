@@ -150,13 +150,16 @@ impl Organiser {
             return;
         }
         let (title, go_label) = match &job {
-            Job::Rename(p) if p.len() == 1 => (t!("files.rename_title", name = name_of(&p[0])), t!("files.rename")),
+            Job::Rename(p) if p.len() == 1 => {
+                (t!("files.rename_title", name = name_of(&p[0])), t!("files.rename"))
+            }
             Job::Rename(p) => (tn!("names.rename_many", p.len()), t!("files.rename")),
             Job::Export(p) => (tn!("names.export_title", p.len()), t!("names.export")),
             Job::Import => (t!("names.import_title"), t!("names.import")),
         };
         let dialog = adw::Dialog::builder().title(&title).content_width(540).content_height(680).build();
-        let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
+        let header =
+            adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
         let cancel = gtk::Button::with_label(&t!("common.cancel"));
         let go = gtk::Button::builder().label(&go_label).sensitive(false).build();
         go.add_css_class("suggested-action");
@@ -174,7 +177,15 @@ impl Organiser {
         folder_row.add_suffix(&choose);
         let into = adw::ComboRow::builder()
             .title(t!("names.into"))
-            .model(&gtk::StringList::new(&roots.iter().map(|r| short(r)).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>()))
+            .model(&gtk::StringList::new(
+                &roots
+                    .iter()
+                    .map(|r| short(r))
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            ))
             .build();
         let album = adw::EntryRow::builder().title(t!("names.into_album")).build();
         let moving = adw::SwitchRow::builder()
@@ -223,7 +234,11 @@ impl Organiser {
         };
         let name_group = adw::PreferencesGroup::builder()
             .title(t!("names.name"))
-            .description(if matches!(job, Job::Rename(_)) { t!("names.help") } else { t!("names.help_folders") })
+            .description(if matches!(job, Job::Rename(_)) {
+                t!("names.help")
+            } else {
+                t!("names.help_folders")
+            })
             .build();
         let pattern = adw::EntryRow::builder().title(t!("names.pattern")).text(&start).build();
         name_group.add(&pattern);
@@ -445,7 +460,9 @@ impl Organiser {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let results = gio::spawn_blocking(move || {
-                plan.into_iter().map(|(from, to)| export_one(&from, &to, size).map(|()| to)).collect::<Vec<_>>()
+                plan.into_iter()
+                    .map(|(from, to)| export_one(&from, &to, size).map(|()| to))
+                    .collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
@@ -477,8 +494,9 @@ impl Organiser {
                             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                         }
                         let r = if moving {
-                            std::fs::rename(&from, &to)
-                                .or_else(|_| std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from)))
+                            std::fs::rename(&from, &to).or_else(|_| {
+                                std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from))
+                            })
                         } else {
                             std::fs::copy(&from, &to).map(|_| ())
                         };
@@ -662,8 +680,17 @@ impl Naming {
         let base = |p: &Path| -> String {
             match &self.job {
                 Job::Rename(_) => name_of(p),
-                Job::Export(_) => self.folder.borrow().as_ref().and_then(|d| p.strip_prefix(d).ok()).map_or_else(|| name_of(p), |r| r.display().to_string()),
-                Job::Import => self.roots.get(self.into.selected() as usize).and_then(|d| p.strip_prefix(d).ok()).map_or_else(|| name_of(p), |r| r.display().to_string()),
+                Job::Export(_) => self
+                    .folder
+                    .borrow()
+                    .as_ref()
+                    .and_then(|d| p.strip_prefix(d).ok())
+                    .map_or_else(|| name_of(p), |r| r.display().to_string()),
+                Job::Import => self
+                    .roots
+                    .get(self.into.selected() as usize)
+                    .and_then(|d| p.strip_prefix(d).ok())
+                    .map_or_else(|| name_of(p), |r| r.display().to_string()),
             }
         };
         const SHOWN: usize = 30;
@@ -711,7 +738,8 @@ mod tests {
         let d = crate::testutil::TempDir::new("under");
         std::fs::create_dir_all(d.path().join("DCIM/100CANON")).unwrap();
         std::fs::create_dir_all(d.path().join(".thumbs")).unwrap();
-        for n in ["DCIM/100CANON/IMG_2.JPG", "DCIM/100CANON/IMG_1.JPG", ".thumbs/t.jpg", "notes.txt", "a.png"] {
+        for n in ["DCIM/100CANON/IMG_2.JPG", "DCIM/100CANON/IMG_1.JPG", ".thumbs/t.jpg", "notes.txt", "a.png"]
+        {
             std::fs::write(d.path().join(n), b"x").unwrap();
         }
         let found: Vec<String> = pictures_under(d.path())

@@ -41,7 +41,8 @@ pub fn now() -> i64 {
 /// then), else its date; never later than now. What "Recently Added" goes by: a folder added to
 /// the library brings its old pictures in as old.
 pub(crate) fn arrived_of(meta: &std::fs::Metadata) -> i64 {
-    let created = meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+    let created =
+        meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
     created.unwrap_or_else(|| mtime_of(meta)).min(now())
 }
 

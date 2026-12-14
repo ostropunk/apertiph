@@ -93,7 +93,10 @@ impl Organiser {
             (false, Some(e), Some(u)) => self.tell(&t!("sentence.then", text = u, more = e)),
             (false, None, Some(u)) => self.tell(&u),
             (false, Some(e), None) => {
-                self.tell_done(&t!("sentence.then", text = text, more = e), undo::Step::Rotate { files: done.clone(), by });
+                self.tell_done(
+                    &t!("sentence.then", text = text, more = e),
+                    undo::Step::Rotate { files: done.clone(), by },
+                );
             }
             (false, None, None) => self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by }),
             (true, None, _) => {}

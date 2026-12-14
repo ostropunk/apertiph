@@ -187,7 +187,8 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
             img
         }
         Preview::Rgb { width, height, data } => {
-            let rgb = image::RgbImage::from_raw(width, height, data).ok_or_else(|| t!("decode.broken_preview"))?;
+            let rgb =
+                image::RgbImage::from_raw(width, height, data).ok_or_else(|| t!("decode.broken_preview"))?;
             let mut img = DynamicImage::ImageRgb8(rgb);
             if let Some(o) = raw_orientation(path) {
                 img.apply_orientation(o);

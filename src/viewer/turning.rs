@@ -62,12 +62,12 @@ impl Viewer {
         self.show_turns();
         let degrees = (t.file.get() + t.pending.get()) % 4 * 90;
         if !turn::can_turn(&path) {
-            let format = decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("rotate.this_kind"));
+            let format =
+                decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("rotate.this_kind"));
             if self.turns.said_unsupported.replace(true) {
                 self.announce(&t!("rotate.degrees_screen", degrees = degrees));
             } else {
-                self.organiser
-                    .tell(&t!("rotate.unsupported", format = format));
+                self.organiser.tell(&t!("rotate.unsupported", format = format));
             }
             return;
         }

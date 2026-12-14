@@ -106,14 +106,15 @@ pub fn position_and_camera(path: &Path) -> Option<(Option<Position>, Option<Stri
         return Some((None, Some(camera(&f.make, &f.model)).filter(|c| !c.is_empty())));
     };
     let field = |tag| ex.get_field(tag, In::PRIMARY).map(|f| &f.value);
-    let position = match (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees)) {
-        (Some(lat), Some(lon)) => {
-            let south = field(Tag::GPSLatitudeRef).map(ascii).is_some_and(|r| r.starts_with('S'));
-            let west = field(Tag::GPSLongitudeRef).map(ascii).is_some_and(|r| r.starts_with('W'));
-            Some((if south { -lat } else { lat }, if west { -lon } else { lon }))
-        }
-        _ => None,
-    };
+    let position =
+        match (field(Tag::GPSLatitude).and_then(degrees), field(Tag::GPSLongitude).and_then(degrees)) {
+            (Some(lat), Some(lon)) => {
+                let south = field(Tag::GPSLatitudeRef).map(ascii).is_some_and(|r| r.starts_with('S'));
+                let west = field(Tag::GPSLongitudeRef).map(ascii).is_some_and(|r| r.starts_with('W'));
+                Some((if south { -lat } else { lat }, if west { -lon } else { lon }))
+            }
+            _ => None,
+        };
     let make = field(Tag::Make).map(ascii).unwrap_or_default();
     let model = field(Tag::Model).map(ascii).unwrap_or_default();
     Some((position, Some(camera(&make, &model)).filter(|c| !c.is_empty())))

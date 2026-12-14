@@ -58,7 +58,8 @@ pub fn nearest(lat: f64, lon: f64) -> Option<(String, String)> {
         .map(|t| (km((lat, lon), (t.lat, t.lon)), t))
         .filter(|(d, _)| *d <= NEAR_KM)
         .collect();
-    let within = near.iter().filter(|(d, t)| *d <= t.reach_km).max_by(|a, b| a.1.reach_km.total_cmp(&b.1.reach_km));
+    let within =
+        near.iter().filter(|(d, t)| *d <= t.reach_km).max_by(|a, b| a.1.reach_km.total_cmp(&b.1.reach_km));
     within
         .or_else(|| near.iter().min_by(|a, b| a.0.total_cmp(&b.0)))
         .map(|(_, t)| (t.name.to_string(), t.country.to_string()))

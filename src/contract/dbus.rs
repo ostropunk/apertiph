@@ -68,8 +68,7 @@ fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
         "AddToAlbum" => {
             let (album, files, how, to) =
                 params.get::<(String, Vec<String>, String, String)>().ok_or_else(bad)?;
-            let how: Option<How> = How::parse(&how)
-                .ok_or_else(|| t!("dbus.bad_how", how = how))?;
+            let how: Option<How> = How::parse(&how).ok_or_else(|| t!("dbus.bad_how", how = how))?;
             let to = if to.is_empty() { None } else { Some(paths(vec![to])?.remove(0)) };
             Request::AddToAlbum(PlanArgs { album, files: paths(files)?, how, to })
         }

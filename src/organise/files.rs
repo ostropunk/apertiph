@@ -7,7 +7,11 @@ impl Organiser {
     pub(super) fn copy_or_move(self: &Rc<Self>, targets: Vec<PathBuf>, moving: bool) {
         let what = count(targets.len());
         let dialog = gtk::FileDialog::builder()
-            .title(if moving { t!("files.move_title", pictures = what) } else { t!("files.copy_title", pictures = what) })
+            .title(if moving {
+                t!("files.move_title", pictures = what)
+            } else {
+                t!("files.copy_title", pictures = what)
+            })
             .accept_label(if moving { t!("files.move_here") } else { t!("files.copy_here") })
             .modal(true)
             .build();

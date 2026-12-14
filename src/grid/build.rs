@@ -180,7 +180,8 @@ pub(super) fn widgets() -> Widgets {
     // Renaming and exporting several chosen pictures: fades in with more than one.
     let many_box = gtk::Box::builder().css_classes(["linked"]).build();
     for (label, action) in [(t!("menu.rename"), "pic.rename"), (t!("menu.export_pictures"), "pic.export")] {
-        many_box.append(&gtk::Button::builder().label(&label).action_name(action).focus_on_click(false).build());
+        many_box
+            .append(&gtk::Button::builder().label(&label).action_name(action).focus_on_click(false).build());
     }
     let many = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::Crossfade)
@@ -200,7 +201,8 @@ pub(super) fn widgets() -> Widgets {
         .max_sidebar_width(320.0)
         .show_content(true)
         .build();
-    let page = adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&split).build();
+    let page =
+        adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&split).build();
 
     Widgets {
         page,

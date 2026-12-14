@@ -19,7 +19,9 @@ impl Viewer {
                             .css_classes(["property"])
                             .build()
                     };
-                    let list = |l: &[String]| if l.is_empty() { t!("info.none") } else { l.join(&t!("info.list_comma")) };
+                    let list = |l: &[String]| {
+                        if l.is_empty() { t!("info.none") } else { l.join(&t!("info.list_comma")) }
+                    };
                     let rating = if m.rating == 0 { t!("info.none") } else { tn!("menu.stars", m.rating) };
                     marks_group.add(&row(t!("menu.rating"), rating));
                     let fav = if m.favourite { t!("info.yes") } else { t!("info.no") };

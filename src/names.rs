@@ -115,12 +115,17 @@ pub fn fill(pattern: &str, path: &Path, facts: &Facts, given: &Given, n: usize, 
     out.push_str(rest);
     let parts: Vec<String> = out.split('/').map(tidy).filter(|p| !p.is_empty()).collect();
     let name = parts.join("/");
-    if name.is_empty() { path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { name }
+    if name.is_empty() {
+        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        name
+    }
 }
 
 /// A token's value as a part of a name: no `/`, no control signs, no leading dot.
 fn clean(v: &str) -> String {
-    let v: String = v.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
+    let v: String =
+        v.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
     v.trim().trim_start_matches('.').to_string()
 }
 
@@ -174,10 +179,20 @@ pub fn plan(
         .enumerate()
         .map(|(i, (from, facts))| {
             let mut name = fill(pattern, from, facts, given, i + 1, total);
-            let dir = dest.map(Path::to_path_buf).or_else(|| from.parent().map(Path::to_path_buf)).unwrap_or_default();
-            let ending = ending.map(str::to_string).or_else(|| self::ending(from)).map(|e| format!(".{e}")).unwrap_or_default();
+            let dir = dest
+                .map(Path::to_path_buf)
+                .or_else(|| from.parent().map(Path::to_path_buf))
+                .unwrap_or_default();
+            let ending = ending
+                .map(str::to_string)
+                .or_else(|| self::ending(from))
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
             // The ending typed too ("trip.jpg"): once.
-            if !ending.is_empty() && name.len() > ending.len() && name.to_lowercase().ends_with(&ending.to_lowercase()) {
+            if !ending.is_empty()
+                && name.len() > ending.len()
+                && name.to_lowercase().ends_with(&ending.to_lowercase())
+            {
                 name.truncate(name.len() - ending.len());
             }
             let mut to = dir.join(format!("{name}{ending}"));
@@ -218,7 +233,10 @@ mod tests {
         let g = Given::default();
         let f = uppsala();
         assert_eq!(fill("{date}_{place}_{n}", p, &f, &g, 7, 120), "2024-05-01_Uppsala_007");
-        assert_eq!(fill("trip-{date:%Y%m%d}-{time}-{name}", p, &f, &g, 1, 1), "trip-20240501-140300-IMG_0001");
+        assert_eq!(
+            fill("trip-{date:%Y%m%d}-{time}-{name}", p, &f, &g, 1, 1),
+            "trip-20240501-140300-IMG_0001"
+        );
         assert_eq!(fill("{country} {camera} {n:2}", p, &f, &g, 3, 9), "SE Pixel 7 03");
         assert_eq!(fill("{date:%Y}/{date}_{n}", p, &f, &g, 1, 2), "2024/2024-05-01_1");
         // Given for all: over the picture's own.
@@ -283,10 +301,8 @@ mod tests {
     #[test]
     fn plans_without_clashes() {
         let d = TempDir::new("names");
-        let pics: Vec<(PathBuf, Facts)> = ["b.jpg", "a.png", "c"]
-            .iter()
-            .map(|n| (d.path().join(n), uppsala()))
-            .collect();
+        let pics: Vec<(PathBuf, Facts)> =
+            ["b.jpg", "a.png", "c"].iter().map(|n| (d.path().join(n), uppsala())).collect();
         for (p, _) in &pics {
             std::fs::write(p, b"x").unwrap();
         }
@@ -307,7 +323,8 @@ mod tests {
         assert_eq!(names("x.JPG"), ["x.jpg", "x.JPG.png", "x.JPG"]);
         // Into another folder, with folders from the pattern and one ending for all.
         let out = d.path().join("out");
-        let to: Vec<PathBuf> = plan("{date:%Y}/x", &pics, &g, Some(&out), Some("jpg")).into_iter().map(|(_, t)| t).collect();
+        let to: Vec<PathBuf> =
+            plan("{date:%Y}/x", &pics, &g, Some(&out), Some("jpg")).into_iter().map(|(_, t)| t).collect();
         assert_eq!(to, [out.join("2024/x.jpg"), out.join("2024/x (2).jpg"), out.join("2024/x (3).jpg")]);
     }
 }

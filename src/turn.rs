@@ -67,7 +67,9 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
     let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = fs::canonicalize(path)?; // a link: turn the picture it points to, keep the link
     if crate::heif::kind(&path).is_some() || crate::raw::is_raw(&path) {
-        return Err(Error::Unsupported(crate::decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("turn.these"))));
+        return Err(Error::Unsupported(
+            crate::decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("turn.these")),
+        ));
     }
     let data = fs::read(&path)?;
     let format = image::guess_format(&data).map_err(picture_err)?;
@@ -657,8 +659,11 @@ fn webp(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
         None => {
             if !chunks.iter().any(|(k, _)| k == b"VP8X") {
                 // The simple format: an extended header first, which can say there is EXIF.
-                let vp8 =
-                    &chunks.iter().find(|(k, _)| k == b"VP8 ").ok_or_else(|| picture_err(t!("turn.no_data")))?.1;
+                let vp8 = &chunks
+                    .iter()
+                    .find(|(k, _)| k == b"VP8 ")
+                    .ok_or_else(|| picture_err(t!("turn.no_data")))?
+                    .1;
                 let (w, h) = match (u16_at(vp8, 6, false), u16_at(vp8, 8, false)) {
                     (Some(w), Some(h)) => ((w & 0x3FFF) as u32, (h & 0x3FFF) as u32),
                     _ => return Err(picture_err(t!("turn.no_data"))),
