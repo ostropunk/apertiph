@@ -149,8 +149,10 @@ impl Organiser {
     pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let mut moved = vec![];
         let mut error = None;
+        let mut tried = 0;
         for from in paths {
             let Some(to) = crate::folder::repaired_name(&from) else { continue };
+            tried += 1;
             if to.exists() {
                 error = Some(t!("files.there_already", name = name_of(&to)));
                 continue;
@@ -165,7 +167,7 @@ impl Organiser {
         }
         let text = match (&error, moved.len()) {
             (Some(e), 0) => t!("files.couldnt_repair", error = e),
-            (Some(e), n) => t!("files.partly_done", done = n, of = n + 1, error = e),
+            (Some(e), n) => t!("files.partly_done", done = n, of = tried, error = e),
             (None, n) => tn!("files.repaired", n),
         };
         if moved.is_empty() {

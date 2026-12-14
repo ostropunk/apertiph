@@ -481,7 +481,7 @@ impl Viewer {
         } else {
             // Only "3 of 9" changes.
             let n = self.files.borrow().len();
-            self.title.set_subtitle(&format!("{} of {n}", self.index.get() + 1));
+            self.title.set_subtitle(&t!("viewer.of", index = self.index.get() + 1, count = n));
         }
     }
 }

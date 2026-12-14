@@ -244,7 +244,7 @@ impl Organiser {
 
     /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
     /// thread; only a failure is told).
-    fn write_sidecars(&self, paths: &[PathBuf]) {
+    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf]) {
         if !crate::settings::sidecars() {
             return;
         }
@@ -254,19 +254,18 @@ impl Organiser {
                 library::marks(&self.conn, p).ok().flatten().map(|m| (p.clone(), m.rating, m.tags))
             })
             .collect();
-        let toasts = self.toasts.clone();
+        let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let failed = gio::spawn_blocking(move || {
                 marks.iter().filter_map(|(p, r, t)| crate::xmp::write(p, *r, t).err()).collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            if let Some(e) = failed.first() {
-                let text = t!("marks.couldnt_write_sidecar", error = e);
-                toasts.add_toast(
-                    adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build(),
-                );
-            }
+            let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
+            let text = t!("marks.couldnt_write_sidecar", error = e);
+            // Through `toast`, so the viewer's bar makes room for it too.
+            o.toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build());
+            o.announce(&text);
         });
     }
 

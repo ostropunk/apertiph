@@ -36,8 +36,18 @@ impl Window {
             .content(&toasts)
             .build();
         let db = crate::library::default_path();
-        let conn = Rc::new(crate::library::open(&db).expect("the library file"));
+        // A library file that can't be opened (locked, damaged): the viewer still works, on an
+        // empty library kept in memory, and says why.
+        let (conn, failed) = match crate::library::open(&db) {
+            Ok(c) => (c, None),
+            Err(e) => (crate::library::open_in_memory().expect("a library in memory"), Some(e)),
+        };
+        let conn = Rc::new(conn);
         let organiser = Organiser::new(conn.clone(), &window, &toasts);
+        if let Some(e) = failed {
+            glib::g_warning!("snaps", "library {}: {e}", db.display());
+            organiser.tell(&t!("library.couldnt_open", error = e));
+        }
         let library = LibraryView::new(&window, conn.clone(), &db, organiser.clone());
         let viewer = Viewer::new(&window, &nav, conn, organiser.clone());
         nav.add(&library.page);

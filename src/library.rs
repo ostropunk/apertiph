@@ -67,6 +67,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// An empty library kept in memory, for when the file can't be opened.
+pub fn open_in_memory() -> rusqlite::Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    schema::bring_up_to_date(&conn)?;
+    Ok(conn)
+}
+
 /// Where the library lives: `~/.local/share/snaps/library.db`.
 pub fn default_path() -> PathBuf {
     gtk::glib::user_data_dir().join("snaps").join("library.db")

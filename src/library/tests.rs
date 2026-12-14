@@ -508,3 +508,11 @@ fn export_and_import_into_another_library() {
     std::fs::write(d.path().join("x.toml"), "hello = 1").unwrap();
     assert!(transfer::import(&mut other, &d.path().join("x.toml")).is_err());
 }
+
+/// The fallback when the file can't be opened: an empty library that works.
+#[test]
+fn library_in_memory_works() {
+    let conn = open_in_memory().unwrap();
+    assert!(roots(&conn).unwrap().is_empty());
+    assert_eq!(create_album(&conn, "Trip").unwrap(), Some(1));
+}

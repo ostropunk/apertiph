@@ -944,6 +944,19 @@ mod tests {
         );
     }
 
+    /// Cut-off EXIF data: no orientation, and nothing written past its end.
+    #[test]
+    fn truncated_exif_is_left_alone() {
+        let whole = exif_with_orientation(6);
+        for len in 0..whole.len() {
+            let mut cut = whole[..len].to_vec();
+            assert_eq!(orientation(&cut), None, "{len} bytes");
+            assert!(!set_orientation(&mut cut, 1), "{len} bytes");
+            drop_exif_thumbnail(&mut cut);
+        }
+        assert_eq!(orientation(&whole), Some(6));
+    }
+
     #[test]
     fn others_are_refused() {
         let d = TempDir::new("turn-gif");

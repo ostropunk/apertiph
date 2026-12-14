@@ -430,6 +430,7 @@ impl Organiser {
         if plan.is_empty() {
             return;
         }
+        let total = plan.len();
         let mut moved = vec![];
         let mut error = None;
         for (from, to) in plan {
@@ -443,7 +444,7 @@ impl Organiser {
         }
         let text = match (&error, moved.len()) {
             (Some(e), 0) => t!("files.couldnt_rename", error = e),
-            (Some(e), n) => t!("files.partly_done", done = n, of = n + 1, error = e),
+            (Some(e), n) => t!("files.partly_done", done = n, of = total, error = e),
             (None, 1) => t!("files.renamed", name = name_of(&moved[0].1)),
             (None, n) => tn!("names.renamed_many", n),
         };
@@ -467,10 +468,11 @@ impl Organiser {
             .await
             .unwrap_or_default();
             let Some(o) = weak.upgrade() else { return };
+            let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<PathBuf> = done.into_iter().flatten().collect();
             let text = match errors.into_iter().find_map(Result::err) {
-                Some(e) => t!("files.partly_done", done = done.len(), of = done.len() + 1, error = e),
+                Some(e) => t!("files.partly_done", done = done.len(), of = total, error = e),
                 None => t!("names.exported", pictures = count(done.len()), folder = name_of(&dir)),
             };
             if done.is_empty() {
@@ -521,10 +523,11 @@ impl Organiser {
             .await
             .unwrap_or_default();
             let Some(o) = weak.upgrade() else { return };
+            let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<(PathBuf, PathBuf)> = done.into_iter().flatten().collect();
             let mut text = match errors.into_iter().find_map(Result::err) {
-                Some(e) => t!("files.partly_done", done = done.len(), of = done.len() + 1, error = e),
+                Some(e) => t!("files.partly_done", done = done.len(), of = total, error = e),
                 None => t!("names.imported", pictures = count(done.len())),
             };
             if let (Some(name), Some(_)) = (&album_name, album_id) {
