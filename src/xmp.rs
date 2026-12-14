@@ -48,9 +48,7 @@ pub fn write(picture: &Path, rating: u8, tags: &[String]) -> std::io::Result<()>
     if old.as_deref() == Some(new.as_str()) {
         return Ok(());
     }
-    let tmp = path.with_extension("xmp.snaps-tmp");
-    std::fs::write(&tmp, &new)?;
-    std::fs::rename(&tmp, &path)
+    crate::fsx::write_atomic(&path, new.as_bytes(), None)
 }
 
 fn is(name: &[u8], local: &[u8]) -> bool {

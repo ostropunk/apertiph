@@ -8,6 +8,7 @@ mod canvas;
 mod contract;
 mod decode;
 mod folder;
+mod fsx;
 mod grid;
 mod heif;
 mod info;

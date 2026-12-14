@@ -1,6 +1,7 @@
 //! The grid's cells: a thumbnail and the file name; thumbnails asked for while a cell is shown.
 
 use super::*;
+use crate::fsx::name_of;
 
 impl LibraryView {
     pub(super) fn setup_grid_factory(self: &Rc<Self>, factory: &gtk::SignalListItemFactory) {
@@ -110,8 +111,6 @@ impl LibraryView {
                 marks.remove(&c);
             }
             let icon = |name: &str| gtk::Image::builder().icon_name(name).pixel_size(12).build();
-            let name_of =
-                |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
             item.set_selectable(folder_of(&obj).is_none());
             if let Some(folder) = folder_of(&obj) {
@@ -184,8 +183,7 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             // A sub-folder's tile: into the folder, as from the sidebar.
             if let Some(folder) = v.pictures.item(pos).and_then(|o| folder_of(&o)) {
-                let name =
-                    folder.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = name_of(&folder.path);
                 v.grid_sel.unselect_all();
                 v.show_view(View::Folder(folder.path), name);
                 return;

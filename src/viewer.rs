@@ -23,6 +23,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::canvas::Canvas;
+use crate::fsx::name_of;
 use crate::info::Info;
 use crate::organise::{self, Change, Organiser};
 use crate::{decode, folder, info, keys, library, zoom};
@@ -81,10 +82,6 @@ pub struct Viewer {
     header: build::Header,
     /// What the ☰ menu was made for: (a file, shown, more than one).
     menu_state: Cell<(bool, bool, bool, bool)>,
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 impl Viewer {
@@ -327,7 +324,7 @@ impl Viewer {
             self.set_info(None);
             return;
         };
-        let name = file_name(&path);
+        let name = name_of(&path);
         let count = t!("viewer.of", index = self.index.get() + 1, count = self.files.borrow().len());
         self.title.set_title(&name);
         self.title.set_subtitle(&count);

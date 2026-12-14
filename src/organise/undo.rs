@@ -174,9 +174,7 @@ impl Organiser {
                         if to.exists() {
                             return Err(t!("undo.there_again", name = name_of(&to)));
                         }
-                        std::fs::rename(&from, &to)
-                            .or_else(|_| std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from)))
-                            .map_err(|e| e.to_string())
+                        fsx::move_file(&from, &to).map_err(|e| e.to_string())
                     })
                     .collect::<Vec<_>>()
             })

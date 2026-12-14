@@ -34,7 +34,7 @@ impl Info {
 /// File facts and EXIF. Never fails: what can't be read is left out.
 pub fn read(path: &Path) -> Info {
     let mut info = Info::default();
-    info.push("name", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    info.push("name", crate::fsx::name_of(path));
     info.push("folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default());
     if let Ok(meta) = std::fs::metadata(path) {
         info.push("size", human_size(meta.len()));

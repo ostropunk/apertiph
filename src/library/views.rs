@@ -248,7 +248,7 @@ fn build(dir: &Path, counts: &HashMap<PathBuf, usize>) -> FolderNode {
         .into_iter()
         .collect();
     subs.sort_by(|a, b| {
-        let n = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let n = crate::fsx::name_of;
         folder::natural_cmp(&n(a), &n(b))
     });
     FolderNode {

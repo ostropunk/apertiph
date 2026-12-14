@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::names::{self, Facts, Given};
+use files::batch_text;
 use undo::Step;
 
 /// What the dialog is for.
@@ -431,29 +432,13 @@ impl Organiser {
             return;
         }
         let total = plan.len();
-        let mut moved = vec![];
-        let mut error = None;
-        for (from, to) in plan {
-            match std::fs::rename(&from, &to) {
-                Ok(()) => {
-                    let _ = library::moved(&self.conn, &from, &to);
-                    moved.push((from, to));
-                }
-                Err(e) => error = Some(e.to_string()),
-            }
-        }
+        let (moved, error) = self.rename_files(plan);
         let text = match (&error, moved.len()) {
             (Some(e), 0) => t!("files.couldnt_rename", error = e),
-            (Some(e), n) => t!("files.partly_done", done = n, of = total, error = e),
             (None, 1) => t!("files.renamed", name = name_of(&moved[0].1)),
-            (None, n) => tn!("names.renamed_many", n),
+            (e, n) => batch_text(n, total, e.as_ref(), || tn!("names.renamed_many", n)),
         };
-        if moved.is_empty() {
-            self.tell(&text);
-        } else {
-            self.tell_done(&text, Step::Moved(moved.clone()));
-            self.changed(Change::Files { moved, removed: vec![] });
-        }
+        self.files_moved(&text, moved);
     }
 
     fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
@@ -471,15 +456,11 @@ impl Organiser {
             let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<PathBuf> = done.into_iter().flatten().collect();
-            let text = match errors.into_iter().find_map(Result::err) {
-                Some(e) => t!("files.partly_done", done = done.len(), of = total, error = e),
-                None => t!("names.exported", pictures = count(done.len()), folder = name_of(&dir)),
-            };
-            if done.is_empty() {
-                o.tell(&text);
-            } else {
-                o.tell_done(&text, Step::Copied(done));
-            }
+            let error = errors.into_iter().find_map(Result::err);
+            let text = batch_text(done.len(), total, error.as_ref(), || {
+                t!("names.exported", pictures = count(done.len()), folder = name_of(&dir))
+            });
+            o.finish(&text, (!done.is_empty()).then_some(Step::Copied(done)));
         });
     }
 
@@ -495,13 +476,7 @@ impl Organiser {
                         if let Some(dir) = to.parent() {
                             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                         }
-                        let r = if moving {
-                            std::fs::rename(&from, &to).or_else(|_| {
-                                std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from))
-                            })
-                        } else {
-                            std::fs::copy(&from, &to).map(|_| ())
-                        };
+                        let r = if moving { fsx::move_file(&from, &to) } else { fsx::copy_new(&from, &to) };
                         r.map(|()| (from, to)).map_err(|e| e.to_string())
                     })
                     .collect();
@@ -526,18 +501,21 @@ impl Organiser {
             let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<(PathBuf, PathBuf)> = done.into_iter().flatten().collect();
-            let mut text = match errors.into_iter().find_map(Result::err) {
-                Some(e) => t!("files.partly_done", done = done.len(), of = total, error = e),
-                None => t!("names.imported", pictures = count(done.len())),
-            };
+            let error = errors.into_iter().find_map(Result::err);
+            let mut text = batch_text(done.len(), total, error.as_ref(), || {
+                t!("names.imported", pictures = count(done.len()))
+            });
             if let (Some(name), Some(_)) = (&album_name, album_id) {
                 text = t!("names.imported_album", text = text, album = name);
             }
-            match done.len() {
-                0 => o.tell(&text),
-                _ if moving => o.tell_done(&text, Step::Moved(done)),
-                _ => o.tell_done(&text, Step::Copied(done.into_iter().map(|(_, to)| to).collect())),
-            }
+            let step = if done.is_empty() {
+                None
+            } else if moving {
+                Some(Step::Moved(done))
+            } else {
+                Some(Step::Copied(done.into_iter().map(|(_, to)| to).collect()))
+            };
+            o.finish(&text, step);
             o.changed(Change::Marks);
         });
     }
@@ -550,7 +528,7 @@ fn export_one(from: &Path, to: &Path, size: u32) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     if size == 0 {
-        return std::fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string());
+        return fsx::copy_new(from, to).map_err(|e| e.to_string());
     }
     let decoded = crate::decode::decode(from)?;
     let first = decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?;

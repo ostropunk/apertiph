@@ -4,6 +4,8 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::fsx::name_of;
+
 /// File name endings Snaps lists in a folder. A file opened by name is shown whatever its name.
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "gif", "bmp", "tif", "tiff", "ico", "tga", "qoi",
@@ -67,10 +69,6 @@ pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
 
 fn is_hidden(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))
-}
-
-fn name_of(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The pictures directly in `dir` (not in sub-folders), hidden files left out, in natural

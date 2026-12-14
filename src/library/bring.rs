@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use crate::fsx::{self, name_of};
 use crate::{folder, library};
 
 /// Why pictures couldn't be put into the album. Shown to the user as it says.
@@ -83,10 +84,6 @@ pub enum Outcome {
     },
 }
 
-fn name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
 /// `dir/name`, or `dir/stem (2).ext`… if that is taken by another file. The same picture already
 /// there (same size and fingerprint) is used as it is: sending a screenshot twice makes no copy.
 fn place_in(dir: &Path, from: &Path) -> std::io::Result<(PathBuf, bool)> {
@@ -128,13 +125,7 @@ fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<PathBuf, Error>
         }
         return Ok(to);
     }
-    if moving {
-        std::fs::rename(from, &to)
-            .or_else(|_| std::fs::copy(from, &to).and_then(|_| std::fs::remove_file(from)))
-            .map_err(fail)?;
-    } else {
-        std::fs::copy(from, &to).map_err(fail)?;
-    }
+    if moving { fsx::move_file(from, &to) } else { fsx::copy_new(from, &to) }.map_err(fail)?;
     Ok(to)
 }
 

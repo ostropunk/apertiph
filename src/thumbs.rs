@@ -3,7 +3,7 @@
 //! <https://specifications.freedesktop.org/thumbnail-spec/latest/>
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -149,14 +149,12 @@ pub fn make(path: &Path, size: Size) -> Result<RgbaImage, String> {
 /// Writes a thumbnail the way the spec asks: PNG with the picture's URI and date, readable only
 /// by the user, put in place in one step.
 fn write(dest: &Path, img: &RgbaImage, uri: &str, mtime: u64) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let dir = dest.parent().expect("a folder");
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let tmp = dir.join(format!(".snaps-{}-{}", std::process::id(), file_name(uri)));
+    let mut png_bytes = vec![];
     {
-        let f = File::create(&tmp)?;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        let mut enc = png::Encoder::new(BufWriter::new(f), img.width(), img.height());
+        let mut enc = png::Encoder::new(&mut png_bytes, img.width(), img.height());
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         let text = |e: &mut png::Encoder<_>, k: &str, v: &str| e.add_text_chunk(k.into(), v.into());
@@ -167,7 +165,7 @@ fn write(dest: &Path, img: &RgbaImage, uri: &str, mtime: u64) -> std::io::Result
         w.write_image_data(img.as_raw()).map_err(std::io::Error::other)?;
         w.finish().map_err(std::io::Error::other)?;
     }
-    std::fs::rename(&tmp, dest)
+    crate::fsx::write_atomic(dest, &png_bytes, Some(0o600))
 }
 
 #[cfg(test)]

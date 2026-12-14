@@ -90,7 +90,7 @@ impl Viewer {
                 let l = l.clone();
                 drop(cache);
                 self.canvas.set_texture(Some(&l.frames[0].0));
-                let name = file_name(path);
+                let name = name_of(path);
                 self.canvas.update_property(&[gtk::accessible::Property::Label(&name)]);
                 if let Some(dims) = l.info.get("dimensions") {
                     self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);

@@ -134,9 +134,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
         toml::to_string(&file)?
     );
     // Whole or not at all.
-    let tmp = to.with_extension("snaps-export-tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, to)?;
+    crate::fsx::write_atomic(to, text.as_bytes(), None)?;
     Ok(done)
 }
 

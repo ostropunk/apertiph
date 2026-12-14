@@ -31,17 +31,8 @@ impl Organiser {
                 jobs.into_iter()
                     .map(|from| {
                         let to = d.join(from.file_name().unwrap_or_default());
-                        let r = if to.exists() {
-                            Err(t!("files.there_already", name = name_of(&to)))
-                        } else if moving {
-                            std::fs::rename(&from, &to)
-                                .or_else(|_| {
-                                    std::fs::copy(&from, &to).and_then(|_| std::fs::remove_file(&from))
-                                })
-                                .map_err(|e| e.to_string())
-                        } else {
-                            std::fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string())
-                        };
+                        let r = if moving { fsx::move_file(&from, &to) } else { fsx::copy_new(&from, &to) };
+                        let r = r.map_err(|e| e.to_string());
                         (from, to, r)
                     })
                     .collect::<Vec<_>>()
@@ -69,18 +60,17 @@ impl Organiser {
             }
             let folder = name_of(&dest);
             let done = moved.len() + copies.len();
-            let text = match errors.first() {
-                Some(e) => t!("files.partly_done", done = done, of = done + errors.len(), error = e),
-                None if moving => t!("files.moved_to", pictures = count(done), folder = folder),
-                None => t!("files.copied_to", pictures = count(done), folder = folder),
-            };
-            match done {
-                0 => o.tell(&text),
-                _ if moving => o.tell_done(&text, Step::Moved(moved.clone())),
-                _ => o.tell_done(&text, Step::Copied(copies)),
-            }
+            let text = batch_text(done, done + errors.len(), errors.first(), || {
+                if moving {
+                    t!("files.moved_to", pictures = count(done), folder = folder)
+                } else {
+                    t!("files.copied_to", pictures = count(done), folder = folder)
+                }
+            });
             if moving {
-                o.changed(Change::Files { moved, removed: vec![] });
+                o.files_moved(&text, moved);
+            } else {
+                o.finish(&text, (!copies.is_empty()).then_some(Step::Copied(copies)));
             }
         });
     }
@@ -115,11 +105,7 @@ impl Organiser {
                     Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
                     None => t!("files.trashed", pictures = count(removed.len())),
                 };
-                if removed.is_empty() {
-                    o.tell(&text);
-                } else {
-                    o.tell_done(&text, Step::Trashed(removed.clone()));
-                }
+                o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
                 o.changed(Change::Files { moved: vec![], removed });
             });
         });
@@ -147,34 +133,67 @@ impl Organiser {
     /// Gives pictures the ending their contents call for (`folder::repaired_name`); Undo puts the
     /// old names back.
     pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let plan: Vec<(PathBuf, PathBuf)> =
+            paths.into_iter().filter_map(|p| crate::folder::repaired_name(&p).map(|to| (p, to))).collect();
+        let total = plan.len();
+        let (moved, error) = self.rename_files(plan);
+        let text = match (&error, moved.len()) {
+            (Some(e), 0) => t!("files.couldnt_repair", error = e),
+            (e, n) => batch_text(n, total, e.as_ref(), || tn!("files.repaired", n)),
+        };
+        self.files_moved(&text, moved);
+    }
+
+    /// Renames files where they are, the library's records with them: those renamed (from, to),
+    /// and the first error.
+    pub(super) fn rename_files(
+        &self,
+        plan: Vec<(PathBuf, PathBuf)>,
+    ) -> (Vec<(PathBuf, PathBuf)>, Option<String>) {
         let mut moved = vec![];
         let mut error = None;
-        let mut tried = 0;
-        for from in paths {
-            let Some(to) = crate::folder::repaired_name(&from) else { continue };
-            tried += 1;
-            if to.exists() {
-                error = Some(t!("files.there_already", name = name_of(&to)));
-                continue;
-            }
-            match std::fs::rename(&from, &to) {
+        for (from, to) in plan {
+            match fsx::move_file(&from, &to) {
                 Ok(()) => {
                     let _ = library::moved(&self.conn, &from, &to);
                     moved.push((from, to));
                 }
-                Err(e) => error = Some(e.to_string()),
+                Err(e) => {
+                    error.get_or_insert(e.to_string());
+                }
             }
         }
-        let text = match (&error, moved.len()) {
-            (Some(e), 0) => t!("files.couldnt_repair", error = e),
-            (Some(e), n) => t!("files.partly_done", done = n, of = tried, error = e),
-            (None, n) => tn!("files.repaired", n),
-        };
-        if moved.is_empty() {
-            self.tell(&text);
-        } else {
-            self.tell_done(&text, Step::Moved(moved.clone()));
-            self.changed(Change::Files { moved, removed: vec![] });
+        (moved, error)
+    }
+
+    /// Says how a change went: with Undo when something was done (`step`), else only the words.
+    pub(super) fn finish(self: &Rc<Self>, text: &str, step: Option<Step>) {
+        match step {
+            Some(s) => self.tell_done(text, s),
+            None => self.tell(text),
         }
+    }
+
+    /// Says how moving or renaming went, and the pages follow the files that moved.
+    pub(super) fn files_moved(self: &Rc<Self>, text: &str, moved: Vec<(PathBuf, PathBuf)>) {
+        if moved.is_empty() {
+            return self.tell(text);
+        }
+        self.tell_done(text, Step::Moved(moved.clone()));
+        self.changed(Change::Files { moved, removed: vec![] });
+    }
+}
+
+/// What a batch of file actions says: `all` when every one went, else the first error, with how
+/// many of `total` went.
+pub(super) fn batch_text(
+    done: usize,
+    total: usize,
+    error: Option<&String>,
+    all: impl FnOnce() -> String,
+) -> String {
+    match error {
+        None => all(),
+        Some(e) => t!("files.partly_done", done = done, of = total, error = e),
     }
 }

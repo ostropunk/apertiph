@@ -17,6 +17,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use rusqlite::Connection;
 
+use crate::fsx::{self, name_of};
 use crate::library;
 use crate::library::bring::{self, How, Outcome, Plan};
 
@@ -148,10 +149,6 @@ pub struct Organiser {
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
 }
 
-fn name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
 fn count(n: usize) -> String {
     tn!("count.pictures", n)
 }
@@ -231,10 +228,7 @@ impl Organiser {
         match what {
             Ok(0) => self.tell(&t!("marks.not_in_library")),
             Ok(n) => {
-                match step {
-                    Some(s) => self.tell_done(&done(n), s),
-                    None => self.tell(&done(n)),
-                }
+                self.finish(&done(n), step);
                 self.changed(Change::Marks);
                 self.write_sidecars(paths);
             }

@@ -20,7 +20,7 @@ fn write(t: &toml::Table) {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = std::fs::write(&p, t.to_string()) {
+    if let Err(e) = crate::fsx::write_atomic(&p, t.to_string().as_bytes(), None) {
         gtk::glib::g_warning!("snaps", "couldn't save {}: {e}", p.display());
     }
 }

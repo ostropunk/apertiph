@@ -10,9 +10,9 @@
 //! No GTK here.
 
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use image::{DynamicImage, ImageFormat};
@@ -82,27 +82,9 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
         f => return Err(Error::Unsupported(crate::decode::format_name(f).to_string())),
     };
     if let Some(out) = out {
-        write_over(&path, &out)?;
+        crate::fsx::write_atomic(&path, &out, None)?;
     }
     Ok(how)
-}
-
-/// Replaces the file in one step: a new file next to it, renamed over it. Interrupted, the old
-/// file is still there whole.
-fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp: PathBuf = path.with_file_name(format!(".{name}.snaps-turning"));
-    let result = (|| {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::set_permissions(&tmp, fs::metadata(path)?.permissions())?;
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
 }
 
 // --- turns and mirrors ---------------------------------------------------------------------
@@ -709,6 +691,7 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
+    use std::path::PathBuf;
 
     /// A picture whose pixels all differ, so any wrong turn shows.
     fn pattern(w: u32, h: u32) -> RgbaImage {
