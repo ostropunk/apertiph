@@ -28,6 +28,8 @@ pub(super) struct Controls {
     any: Cell<bool>,
     /// The bar shows once, when the next picture is up (a viewer just opened).
     greet: Cell<bool>,
+    /// When it last did.
+    greeted: Cell<Option<Instant>>,
     /// Hides the bar (None: no hiding pending).
     timer: RefCell<Option<glib::SourceId>>,
     /// The focus is in the bar, or its menu is open: it stays.
@@ -91,6 +93,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         shown: Cell::new(false),
         any: Cell::new(false),
         greet: Cell::new(false),
+        greeted: Cell::new(None),
         timer: RefCell::default(),
         focused: Cell::new(false),
         menu_open: Cell::new(false),
@@ -281,8 +284,12 @@ impl Viewer {
         }
     }
 
+    /// Hides the bar after a moment. What a page sliding in brings with it (the focus passing
+    /// through the bar, the pointer leaving) doesn't cut its first showing short.
     fn hide_controls_in(self: &Rc<Self>, after: Duration) {
         self.cancel_hide();
+        let greeting = self.controls.greeted.get().map(|t| SHOWN_FOR.saturating_sub(t.elapsed()));
+        let after = after.max(greeting.unwrap_or_default());
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(after, move || {
             let Some(v) = weak.upgrade() else { return };
@@ -315,6 +322,7 @@ impl Viewer {
         if !c.any.get() {
             self.set_shown(false);
         } else if c.greet.replace(false) {
+            c.greeted.set(Some(Instant::now()));
             self.set_shown(true);
             self.hide_controls_in(SHOWN_FOR);
         }

@@ -83,6 +83,12 @@ shot 73-viewer-bar 0.1
 sleep 3.5
 want "$(state)" hidden "viewer: the bar fades after a while"
 shot 74-viewer-rested 0.1
+# Opened again, and the pointer leaves the window at once: the bar still stays its 2.5 seconds.
+k -k Escape; sleep 1; to 640 300; nudge
+k -k Return; to 640 10; nudge; sleep 0.5
+want "$(state)" shown "viewer: the bar went early when the pointer left"
+sleep 3
+want "$(state)" hidden "viewer: the bar stayed after the pointer left"
 # Only the title in the header: each control once, on the bar.
 want "$(python3 "$T/a11y.py" | grep -c "button: 'Next picture'")" 1 "viewer: Next picture more than once"
 want "$(python3 "$T/a11y.py" | grep -c "button: 'Zoom in'")" 1 "viewer: Zoom in more than once"
