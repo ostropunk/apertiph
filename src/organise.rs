@@ -20,6 +20,7 @@ use rusqlite::Connection;
 use crate::fsx::{self, name_of};
 use crate::library;
 use crate::library::bring::{self, How, Outcome, Plan};
+use crate::ui;
 
 /// Told how bringing pictures into an album ended: what to say, or why it didn't happen.
 pub type BringDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
@@ -274,18 +275,15 @@ impl Organiser {
         let targets: Rc<Targets> = Rc::new(Box::new(targets));
         let album: Rc<dyn Fn() -> Option<i64>> = Rc::new(album);
         let add = |name: &str, f: Action| {
-            let action = gio::SimpleAction::new(name, None);
-            let (weak, targets) = (Rc::downgrade(self), targets.clone());
-            action.connect_activate(move |_, _| {
-                let Some(o) = weak.upgrade() else { return };
+            let targets = targets.clone();
+            group.add_action(&ui::action(name, self, move |o| {
                 let t = targets();
                 if t.is_empty() {
                     o.tell(&t!("marks.choose_first"));
                     return;
                 }
-                f(&o, t);
-            });
-            group.add_action(&action);
+                f(o, t);
+            }));
         };
         for n in 0..=5u8 {
             add(
@@ -353,14 +351,7 @@ impl Organiser {
         add("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
         add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
         // Undo needs no picture chosen: it takes back the latest change.
-        let undo = gio::SimpleAction::new("undo", None);
-        let weak = Rc::downgrade(self);
-        undo.connect_activate(move |_, _| {
-            if let Some(o) = weak.upgrade() {
-                o.undo_last();
-            }
-        });
-        group.add_action(&undo);
+        group.add_action(&ui::action("undo", self, |o| o.undo_last()));
         if crate::settings::share_command().is_none() {
             if let Some(a) = group.lookup_action("send-to").and_downcast::<gio::SimpleAction>() {
                 a.set_enabled(false);

@@ -7,6 +7,13 @@ use std::sync::LazyLock;
 /// A town further than this from the picture isn't its place (at sea, in the wilds).
 const NEAR_KM: f64 = 50.0;
 
+/// A place's name, and its country's code (ISO 3166-1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceName {
+    pub town: String,
+    pub country: String,
+}
+
 struct Town {
     lat: f64,
     lon: f64,
@@ -45,9 +52,9 @@ fn km(a: (f64, f64), b: (f64, f64)) -> f64 {
     2.0 * 6371.0 * h.sqrt().asin()
 }
 
-/// The town at (lat, lon) and its country code (ISO 3166-1): the biggest whose reach it is in,
+/// The town at (lat, lon): the biggest whose reach it is in,
 /// else the nearest within 50 km.
-pub fn nearest(lat: f64, lon: f64) -> Option<(String, String)> {
+pub fn nearest(lat: f64, lon: f64) -> Option<PlaceName> {
     let towns = &*TOWNS;
     // Only towns within NEAR_KM north or south (a degree of latitude is 111 km).
     let span = NEAR_KM / 111.0;
@@ -62,18 +69,13 @@ pub fn nearest(lat: f64, lon: f64) -> Option<(String, String)> {
         near.iter().filter(|(d, t)| *d <= t.reach_km).max_by(|a, b| a.1.reach_km.total_cmp(&b.1.reach_km));
     within
         .or_else(|| near.iter().min_by(|a, b| a.0.total_cmp(&b.0)))
-        .map(|(_, t)| (t.name.to_string(), t.country.to_string()))
+        .map(|(_, t)| PlaceName { town: t.name.to_string(), country: t.country.to_string() })
 }
 
 /// The place of a position: Nominatim's answer when looking up online is chosen (kept in the
 /// library; one question a second at most, as its terms ask), else, and when that fails, the
 /// nearest town here. (`look_up_online`: the setting, read once by the caller.)
-pub fn place(
-    conn: &rusqlite::Connection,
-    lat: f64,
-    lon: f64,
-    look_up_online: bool,
-) -> Option<(String, String)> {
+pub fn place(conn: &rusqlite::Connection, lat: f64, lon: f64, look_up_online: bool) -> Option<PlaceName> {
     if look_up_online {
         if let Some(p) = online(conn, lat, lon) {
             return Some(p);
@@ -87,12 +89,12 @@ fn key(v: f64) -> i64 {
     (v * 1000.0).round() as i64
 }
 
-fn online(conn: &rusqlite::Connection, lat: f64, lon: f64) -> Option<(String, String)> {
+fn online(conn: &rusqlite::Connection, lat: f64, lon: f64) -> Option<PlaceName> {
     use rusqlite::OptionalExtension;
     let (klat, klon) = (key(lat), key(lon));
-    let kept: Option<(String, String)> = conn
+    let kept: Option<PlaceName> = conn
         .query_row("SELECT name, country FROM places WHERE lat = ?1 AND lon = ?2", [klat, klon], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+            Ok(PlaceName { town: r.get(0)?, country: r.get(1)? })
         })
         .optional()
         .ok()
@@ -103,14 +105,14 @@ fn online(conn: &rusqlite::Connection, lat: f64, lon: f64) -> Option<(String, St
     let found = ask_nominatim(klat as f64 / 1000.0, klon as f64 / 1000.0)?;
     let _ = conn.execute(
         "INSERT OR REPLACE INTO places (lat, lon, name, country) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![klat, klon, found.0, found.1],
+        rusqlite::params![klat, klon, found.town, found.country],
     );
     Some(found)
 }
 
 /// One question to Nominatim, at least a second after the last; after a refusal (429 and
 /// such) no more this session.
-fn ask_nominatim(lat: f64, lon: f64) -> Option<(String, String)> {
+fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -145,28 +147,30 @@ fn ask_nominatim(lat: f64, lon: f64) -> Option<(String, String)> {
 }
 
 /// The town (city, town, village…) and country code in Nominatim's answer.
-fn parse_nominatim(body: &str) -> Option<(String, String)> {
+fn parse_nominatim(body: &str) -> Option<PlaceName> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let a = v.get("address")?;
     let name = ["city", "town", "village", "municipality", "hamlet", "suburb", "county"]
         .iter()
         .find_map(|k| a.get(k).and_then(|n| n.as_str()))?;
     let country = a.get("country_code").and_then(|c| c.as_str()).unwrap_or_default().to_uppercase();
-    Some((name.to_string(), country))
+    Some(PlaceName { town: name.to_string(), country })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn named(town: &str, country: &str) -> Option<PlaceName> {
+        Some(PlaceName { town: town.into(), country: country.into() })
+    }
+
     #[test]
     fn finds_the_nearest_town() {
-        let (name, cc) = nearest(59.8586, 17.6389).unwrap();
-        assert_eq!((name.as_str(), cc.as_str()), ("Uppsala", "SE"));
-        let (name, cc) = nearest(48.8584, 2.2945).unwrap(); // the Eiffel Tower
-        assert_eq!((name.as_str(), cc.as_str()), ("Paris", "FR"));
+        assert_eq!(nearest(59.8586, 17.6389), named("Uppsala", "SE"));
+        assert_eq!(nearest(48.8584, 2.2945), named("Paris", "FR")); // the Eiffel Tower
         // A small town near a big city is itself.
-        assert_eq!(nearest(59.6195, 17.7238).map(|p| p.0).as_deref(), Some("Sigtuna"));
+        assert_eq!(nearest(59.6195, 17.7238), named("Sigtuna", "SE"));
         // The middle of the Atlantic: no town.
         assert_eq!(nearest(30.0, -40.0), None);
     }
@@ -174,7 +178,7 @@ mod tests {
     #[test]
     fn reads_nominatim() {
         let body = r#"{"address":{"town":"Sigtuna","municipality":"Sigtuna kommun","country_code":"se"}}"#;
-        assert_eq!(parse_nominatim(body), Some(("Sigtuna".into(), "SE".into())));
+        assert_eq!(parse_nominatim(body), named("Sigtuna", "SE"));
         assert_eq!(parse_nominatim(r#"{"error":"Unable to geocode"}"#), None);
     }
 }

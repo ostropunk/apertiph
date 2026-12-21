@@ -148,13 +148,7 @@ pub(super) fn widgets() -> Widgets {
     tab_hints(&switcher);
     let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
     side_header.set_title_widget(Some(&title));
-    let menu_button = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
-        .tooltip_text(t!("common.menu"))
-        .menu_model(&content_menu(false, false, false, None, false))
-        .primary(true)
-        .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
+    let menu_button = ui::menu_button(&content_menu(&MenuState::default()));
     content_header.pack_end(&menu_button);
     // Rotating the chosen pictures: fades in once a picture is chosen.
     let turns = gtk::Box::builder().css_classes(["linked"]).build();
@@ -162,14 +156,7 @@ pub(super) fn widgets() -> Widgets {
         ("snaps-turn-left-symbolic", t!("rotate.left_button"), "pic.turn-left"),
         ("snaps-turn-right-symbolic", t!("rotate.right_button"), "pic.turn-right"),
     ] {
-        let b = gtk::Button::builder()
-            .icon_name(icon)
-            .tooltip_text(&label)
-            .action_name(action)
-            .focus_on_click(false)
-            .build();
-        b.update_property(&[gtk::accessible::Property::Label(&label)]);
-        turns.append(&b);
+        turns.append(&ui::icon_button(icon, &label, action));
     }
     let rotate = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::Crossfade)
@@ -343,27 +330,24 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 }
 
 /// The grid's ☰ menu, holding only what can be done now: the picture menu with pictures chosen,
-/// the album's in an album, an album from a folder (`folder`: its path, whether it holds pictures
-/// of its own and whether its sub-folders do), sorting, the slideshow and
-/// Select All with pictures shown; and the rest.
-pub(super) fn content_menu(
-    chosen: bool,
-    in_album: bool,
-    pictures: bool,
-    folder: Option<(&Path, bool, bool)>,
-    misnamed: bool,
-) -> gio::Menu {
-    let menu = if chosen { organise::picture_menu(in_album, true, misnamed) } else { gio::Menu::new() };
-    if let Some((f, own, below)) = folder.filter(|(_, own, below)| *own || *below) {
-        menu.append_section(None, &folder_menu(f, own, below));
+/// the album's in an album, an album from a folder, sorting, the slideshow and Select All with
+/// pictures shown; and the rest.
+pub(super) fn content_menu(state: &MenuState) -> gio::Menu {
+    let menu = if state.chosen {
+        organise::picture_menu(state.in_album, true, state.misnamed)
+    } else {
+        gio::Menu::new()
+    };
+    if let Some(f) = &state.folder {
+        menu.append_section(None, &folder_menu(&f.path, state.pictures, f.below));
     }
-    if in_album {
+    if state.in_album {
         let album_section = gio::Menu::new();
         album_section.append(Some(&t!("menu.rename_album")), Some("library.rename-album"));
         album_section.append(Some(&t!("menu.delete_album")), Some("library.delete-album"));
         menu.append_section(None, &album_section);
     }
-    if pictures {
+    if state.pictures {
         menu.append_section(None, &sort_menu());
         menu.append_section(None, &crate::viewer::slideshow_menu());
     }
@@ -379,7 +363,7 @@ pub(super) fn content_menu(
     transfer.append(Some(&t!("menu.sidecars")), Some("library.sidecars"));
     menu.append_section(None, &transfer);
     let other = gio::Menu::new();
-    if pictures {
+    if state.pictures {
         other.append(Some(&t!("menu.select_all")), Some("library.select-all"));
     }
     other.append(Some(&t!("menu.shortcuts")), Some("win.shortcuts"));

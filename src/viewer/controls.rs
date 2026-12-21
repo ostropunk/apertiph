@@ -54,7 +54,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         .can_target(false)
         .build();
     bar.update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
-    let button = |icon: &str, label: &str, action: &str| build::icon_button(icon, label, action);
+    let button = ui::icon_button;
     let play = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
     let stop = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
     stop.set_visible(false);
@@ -103,19 +103,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
 
 impl Viewer {
     pub(super) fn connect_controls(self: &Rc<Self>) {
-        for (name, handler) in [
-            ("play-pause", (|v: &Rc<Viewer>| v.play_pause()) as fn(&Rc<Viewer>)),
-            ("stop-slideshow", |v| v.stop_slideshow()),
-        ] {
-            let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, _| {
-                if let Some(v) = weak.upgrade() {
-                    handler(&v);
-                }
-            });
-            self.actions.add_action(&action);
-        }
+        self.actions.add_action(&ui::action("play-pause", self, |v| v.play_pause()));
+        self.actions.add_action(&ui::action("stop-slideshow", self, |v| v.stop_slideshow()));
 
         // The pointer near the bar brings it; away from it, the bar goes after a moment.
         let motion = gtk::EventControllerMotion::new();

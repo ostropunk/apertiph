@@ -53,15 +53,13 @@ impl Organiser {
             for (tag, k) in &mine {
                 let row = adw::ActionRow::builder().title(glib::markup_escape_text(tag)).build();
                 if *k < n {
-                    row.set_subtitle(&format!("On {k} of {n}"));
+                    row.set_subtitle(&t!("tags.on_some", some = k, all = n));
                 }
-                let b = gtk::Button::builder()
-                    .icon_name("list-remove-symbolic")
-                    .valign(gtk::Align::Center)
-                    .css_classes(["flat"])
-                    .build();
-                b.set_tooltip_text(Some(&t!("tags.remove", name = tag)));
-                b.update_property(&[gtk::accessible::Property::Label(&t!("tags.remove_spoken", name = tag))]);
+                let b = ui::row_button(
+                    "list-remove-symbolic",
+                    &t!("tags.remove", name = tag),
+                    &t!("tags.remove_spoken", name = tag),
+                );
                 let (w, f, t, tag) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), tag.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
@@ -91,13 +89,11 @@ impl Organiser {
                     .title(glib::markup_escape_text(&t.name))
                     .activatable(true)
                     .build();
-                let b = gtk::Button::builder()
-                    .icon_name("list-add-symbolic")
-                    .valign(gtk::Align::Center)
-                    .css_classes(["flat"])
-                    .build();
-                b.set_tooltip_text(Some(&t!("tags.add", name = t.name)));
-                b.update_property(&[gtk::accessible::Property::Label(&t!("tags.add_spoken", name = t.name))]);
+                let b = ui::row_button(
+                    "list-add-symbolic",
+                    &t!("tags.add", name = t.name),
+                    &t!("tags.add_spoken", name = t.name),
+                );
                 row.add_suffix(&b);
                 row.set_activatable_widget(Some(&b));
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());

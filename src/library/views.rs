@@ -304,9 +304,16 @@ pub fn dates(conn: &Connection) -> rusqlite::Result<Vec<Year>> {
     Ok(out)
 }
 
-/// How many pictures each of the fixed views holds: favourites, recently added, and rated at
-/// least 1–5 (index 0 = at least 1).
-pub fn view_counts(conn: &Connection) -> rusqlite::Result<(usize, usize, [usize; 5])> {
+/// How many pictures each of the fixed views holds.
+#[derive(Debug, Default, PartialEq)]
+pub struct ViewCounts {
+    pub favourites: usize,
+    pub recent: usize,
+    /// Rated at least 1–5 (index 0 = at least 1).
+    pub rated: [usize; 5],
+}
+
+pub fn view_counts(conn: &Connection) -> rusqlite::Result<ViewCounts> {
     // One pass over the pictures, every count at once.
     conn.query_row(
         "SELECT COUNT(*) FILTER (WHERE favourite = 1), COUNT(*) FILTER (WHERE added >= ?1),
@@ -317,7 +324,7 @@ pub fn view_counts(conn: &Connection) -> rusqlite::Result<(usize, usize, [usize;
         [now() - RECENT_SECS],
         |r| {
             let n = |i| r.get::<_, i64>(i).map(|n| n as usize);
-            Ok((n(0)?, n(1)?, [n(2)?, n(3)?, n(4)?, n(5)?, n(6)?]))
+            Ok(ViewCounts { favourites: n(0)?, recent: n(1)?, rated: [n(2)?, n(3)?, n(4)?, n(5)?, n(6)?] })
         },
     )
 }

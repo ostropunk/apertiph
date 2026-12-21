@@ -303,8 +303,8 @@ fn ratings_and_favourites() {
     let best_first = Sort { by: SortBy::Rating, reverse: false };
     assert_eq!(sorted_names(&conn, &View::Rated(4), best_first), ["b", "a"]);
     assert_eq!(view_names(&conn, &View::Favourites), ["c"]);
-    let (fav, recent, rated) = view_counts(&conn).unwrap();
-    assert_eq!((fav, recent, rated), (1, 3, [2, 2, 2, 2, 1]));
+    let want = ViewCounts { favourites: 1, recent: 3, rated: [2, 2, 2, 2, 1] };
+    assert_eq!(view_counts(&conn).unwrap(), want);
     let pics = pictures_in(&conn, &View::All, Sort::default()).unwrap();
     assert!(pics.iter().any(|x| x.rating == 5 && !x.favourite));
     // Not in the library: skipped.

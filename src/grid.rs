@@ -27,11 +27,53 @@ use rusqlite::Connection;
 use crate::library::{self, FolderNode, Picture, View};
 use crate::organise::{self, Change, Organiser};
 use crate::scanner::{Command, Event, Scanner};
-use crate::thumbs;
+use crate::{thumbs, ui};
 
-/// What the ☰ menu was made for: chosen, in an album, pictures shown, the folder shown (with
-/// pictures of its own, with sub-folders), misnamed pictures chosen.
-type MenuState = (bool, bool, bool, Option<(PathBuf, bool, bool)>, bool);
+/// What the ☰ menu is made for.
+#[derive(Default, PartialEq)]
+struct MenuState {
+    /// Pictures are chosen; some of them misnamed.
+    chosen: bool,
+    misnamed: bool,
+    in_album: bool,
+    /// Pictures are shown (not only sub-folders).
+    pictures: bool,
+    /// The folder shown, if it or its sub-folders hold pictures.
+    folder: Option<ShownFolder>,
+}
+
+/// The folder the grid shows.
+#[derive(PartialEq)]
+struct ShownFolder {
+    path: PathBuf,
+    /// Its sub-folders hold pictures.
+    below: bool,
+}
+
+/// The thumbnails kept ready to draw, and the order they came in (the oldest go first).
+#[derive(Default)]
+struct Textures {
+    by_path: HashMap<PathBuf, gdk::Paintable>,
+    order: VecDeque<PathBuf>,
+}
+
+impl Textures {
+    fn insert(&mut self, path: PathBuf, texture: gdk::Paintable) {
+        if self.by_path.insert(path.clone(), texture).is_none() {
+            self.order.push_back(path);
+        }
+        while self.order.len() > KEEP_THUMBS {
+            if let Some(old) = self.order.pop_front() {
+                self.by_path.remove(&old);
+            }
+        }
+    }
+
+    fn remove(&mut self, path: &Path) {
+        self.by_path.remove(path);
+        self.order.retain(|p| p != path);
+    }
+}
 
 /// What opens a picture: the list to step through and where in it to start.
 type OpenFn = Box<dyn Fn(Vec<PathBuf>, usize)>;
@@ -64,7 +106,7 @@ pub struct LibraryView {
     pic_actions: RefCell<Option<gio::SimpleActionGroup>>,
     rebuilding: Cell<bool>,
     loader: ThumbLoader,
-    textures: RefCell<(HashMap<PathBuf, gdk::Paintable>, VecDeque<PathBuf>)>,
+    textures: RefCell<Textures>,
     bound: RefCell<HashMap<PathBuf, Vec<glib::WeakRef<gtk::Picture>>>>,
     on_open: RefCell<Option<OpenFn>>,
     /// Moving through the sidebar: when the grid last changed, and the change waiting.
@@ -83,7 +125,7 @@ pub struct LibraryView {
     rotate: gtk::Revealer,
     /// Rename… and Export… (only with more than one chosen).
     many: gtk::Revealer,
-    /// What the ☰ menu was made for: (chosen, in an album, pictures shown).
+    /// What the ☰ menu was last made for.
     menu_state: RefCell<MenuState>,
 }
 
@@ -167,7 +209,7 @@ impl LibraryView {
             rotate,
             many,
             tile_cells: RefCell::new(vec![]),
-            menu_state: RefCell::new((false, false, false, None, false)),
+            menu_state: RefCell::default(),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
@@ -242,8 +284,7 @@ impl LibraryView {
     fn thumbs_changed(&self, paths: &[PathBuf]) {
         let mut t = self.textures.borrow_mut();
         for p in paths {
-            t.0.remove(p);
-            t.1.retain(|q| q != p);
+            t.remove(p);
             if self.bound.borrow().get(p).is_some_and(|l| !l.is_empty()) {
                 let pos = (0..self.pictures.n_items()).find(|&i| {
                     self.pictures.item(i).and_then(|o| picture_of(&o)).is_some_and(|q| &q.path == p)

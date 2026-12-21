@@ -261,7 +261,7 @@ impl LibraryView {
     /// item, so those in view come first).
     fn show_thumb(&self, widget: &gtk::Picture, path: &Path, pos: u32) {
         self.bound.borrow_mut().entry(path.to_path_buf()).or_default().push(widget.downgrade());
-        let cached = self.textures.borrow().0.get(path).cloned();
+        let cached = self.textures.borrow().by_path.get(path).cloned();
         match cached {
             Some(t) => widget.set_paintable(Some(&t)),
             None => {

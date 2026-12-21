@@ -26,7 +26,7 @@ use crate::canvas::Canvas;
 use crate::fsx::name_of;
 use crate::info::Info;
 use crate::organise::{self, Change, Organiser};
-use crate::{decode, folder, info, keys, library, zoom};
+use crate::{decode, folder, info, keys, library, ui, zoom};
 use rusqlite::Connection;
 
 /// Told the picture on screen.
@@ -80,8 +80,8 @@ pub struct Viewer {
     overlay: gtk::Overlay,
     controls: controls::Controls,
     header: build::Header,
-    /// What the ☰ menu was made for: (a file, shown, more than one).
-    menu_state: Cell<(bool, bool, bool, bool)>,
+    /// What the ☰ menu was last made for.
+    menu_state: Cell<build::MenuState>,
 }
 
 impl Viewer {
@@ -140,7 +140,7 @@ impl Viewer {
             overlay,
             controls,
             header,
-            menu_state: Cell::new((true, true, true, true)),
+            menu_state: Cell::default(),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
@@ -389,9 +389,9 @@ impl Viewer {
             self.split.set_show_sidebar(false);
         }
         let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
-        let state = (file, shown, many, misnamed);
+        let state = build::MenuState { file, shown, many, misnamed };
         if self.menu_state.replace(state) != state {
-            h.menu.set_menu_model(Some(&build::menu(file, shown, many, misnamed)));
+            h.menu.set_menu_model(Some(&build::menu(state)));
         }
         self.update_bar(shown, many, file);
     }

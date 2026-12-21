@@ -40,17 +40,7 @@ impl LibraryView {
                     }
                     Err(_) => v.broken_icon(),
                 };
-                {
-                    let mut t = v.textures.borrow_mut();
-                    if t.0.insert(path.clone(), tex.clone()).is_none() {
-                        t.1.push_back(path.clone());
-                    }
-                    while t.1.len() > KEEP_THUMBS {
-                        if let Some(old) = t.1.pop_front() {
-                            t.0.remove(&old);
-                        }
-                    }
-                }
+                v.textures.borrow_mut().insert(path.clone(), tex.clone());
                 if let Some(list) = v.bound.borrow().get(&path) {
                     for p in list.iter().filter_map(|w| w.upgrade()) {
                         p.set_paintable(Some(&tex));

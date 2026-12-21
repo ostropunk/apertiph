@@ -24,6 +24,7 @@ mod settings;
 mod testutil;
 mod thumbs;
 mod turn;
+mod ui;
 mod viewer;
 mod window;
 mod xmp;

@@ -26,20 +26,10 @@ impl Viewer {
     /// The `pic` group's turns are the viewer's: on screen at once, the file a moment later.
     pub(super) fn override_turn_actions(self: &Rc<Self>, group: &gio::SimpleActionGroup) {
         for (name, by) in [("turn-right", 1), ("turn-left", 3)] {
-            let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, _| {
-                if let Some(v) = weak.upgrade() {
-                    v.turn(by);
-                }
-            });
-            group.add_action(&action);
+            group.add_action(&ui::action(name, self, move |v| v.turn(by)));
         }
         // Undo: turns on screen that the file hasn't had yet just go; else the last turn.
-        let undo = gio::SimpleAction::new("undo", None);
-        let weak = Rc::downgrade(self);
-        undo.connect_activate(move |_, _| {
-            let Some(v) = weak.upgrade() else { return };
+        group.add_action(&ui::action("undo", self, |v| {
             if v.turns.pending.get() != 0 {
                 v.stop_turn_timer();
                 v.turns.pending.set(0);
@@ -48,8 +38,7 @@ impl Viewer {
             } else {
                 v.organiser.undo_last();
             }
-        });
-        group.add_action(&undo);
+        }));
     }
 
     fn turn(self: &Rc<Self>, by: u32) {

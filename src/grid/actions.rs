@@ -9,45 +9,16 @@ type FolderFn = fn(&Rc<LibraryView>, &Path, Vec<PathBuf>);
 impl LibraryView {
     pub(super) fn add_actions(self: &Rc<Self>, pictures_dir: Option<PathBuf>) {
         let group = gio::SimpleActionGroup::new();
-        let add = gio::SimpleAction::new("add-folder", None);
-        let weak = Rc::downgrade(self);
-        add.connect_activate(move |_, _| {
-            let Some(v) = weak.upgrade() else { return };
-            let dialog = gtk::FileDialog::builder().title(t!("library.add_folder_title")).modal(true).build();
-            glib::spawn_future_local(async move {
-                if let Some(path) =
-                    dialog.select_folder_future(Some(&v.window)).await.ok().and_then(|f| f.path())
-                {
-                    v.add_root(path);
-                }
-            });
-        });
-        group.add_action(&add);
-        let add_pics = gio::SimpleAction::new("add-pictures-dir", None);
-        let weak = Rc::downgrade(self);
-        add_pics.connect_activate(move |_, _| {
-            if let (Some(v), Some(dir)) = (weak.upgrade(), pictures_dir.clone()) {
-                v.add_root(dir);
+        let add = |name: &str, f: fn(&Rc<LibraryView>)| group.add_action(&ui::action(name, self, f));
+        add("add-folder", |v| v.add_folder_dialog());
+        group.add_action(&ui::action("add-pictures-dir", self, move |v| {
+            if let Some(dir) = &pictures_dir {
+                v.add_root(dir.clone());
             }
-        });
-        group.add_action(&add_pics);
-        let remove = self.remove_action.clone();
-        let weak = Rc::downgrade(self);
-        remove.connect_activate(move |_, _| {
-            let Some(v) = weak.upgrade() else { return };
-            v.confirm_remove();
-        });
-        group.add_action(&remove);
-        let simple = |name: &str, f: fn(&Rc<LibraryView>)| {
-            let a = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(self);
-            a.connect_activate(move |_, _| {
-                let Some(v) = weak.upgrade() else { return };
-                f(&v);
-            });
-            a
-        };
-        group.add_action(&simple("new-album", |v| {
+        }));
+        ui::on_activate(&self.remove_action, self, |v| v.confirm_remove());
+        group.add_action(&self.remove_action);
+        add("new-album", |v| {
             let weak = Rc::downgrade(v);
             v.organiser.ask_name(&t!("albums.new_title"), &t!("albums.make"), "", move |name| {
                 let Some(v) = weak.upgrade() else { return };
@@ -60,7 +31,7 @@ impl LibraryView {
                     Err(e) => v.organiser.tell(&t!("albums.couldnt_make", error = e)),
                 }
             });
-        }));
+        });
         // A folder's pictures (the folder's path the target: the ☰ menu's is the folder shown,
         // the sidebar's and the grid's the folder right-clicked): into an album, renamed,
         // exported; or with its sub-folders' pictures (below), into an album.
@@ -93,59 +64,15 @@ impl LibraryView {
             group.add_action(&a);
         }
         // The pictures, not the sub-folders' tiles before them.
-        group.add_action(&simple("select-all", |v| {
+        add("select-all", |v| {
             let tiles = v.tile_count();
             v.grid_sel.select_range(tiles, v.pictures.n_items() - tiles, true);
-        }));
-        let [rename, delete] = self.album_actions.clone();
-        let weak = Rc::downgrade(self);
-        rename.connect_activate(move |_, _| {
-            let Some(v) = weak.upgrade() else { return };
-            let (View::Album(id), old) = v.current.borrow().clone() else { return };
-            let w = Rc::downgrade(&v);
-            v.organiser.ask_name(
-                &t!("files.rename_title", name = old),
-                &t!("files.rename"),
-                &old,
-                move |name| {
-                    let Some(v) = w.upgrade() else { return };
-                    match library::rename_album(&v.conn, id, &name) {
-                        Ok(true) => {
-                            v.current.borrow_mut().1 = name.clone();
-                            v.organiser.tell(&t!("albums.renamed", name = name));
-                            v.refresh();
-                        }
-                        Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
-                        Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
-                    }
-                },
-            );
         });
-        group.add_action(&rename);
-        let weak = Rc::downgrade(self);
-        delete.connect_activate(move |_, _| {
-            let Some(v) = weak.upgrade() else { return };
-            let (View::Album(id), name) = v.current.borrow().clone() else { return };
-            let dialog = adw::AlertDialog::new(
-                Some(&t!("albums.delete_title", name = name)),
-                Some(&t!("albums.delete_body")),
-            );
-            dialog.add_responses(&[("cancel", &t!("common.cancel")), ("delete", &t!("albums.delete"))]);
-            dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-            dialog.set_default_response(Some("cancel"));
-            dialog.set_close_response("cancel");
-            let w = Rc::downgrade(&v);
-            dialog.connect_response(None, move |_, r| {
-                if let Some(v) = w.upgrade().filter(|_| r == "delete") {
-                    let _ = library::delete_album(&v.conn, id);
-                    *v.current.borrow_mut() = (View::All, t!("place.all"));
-                    v.organiser.tell(&t!("albums.deleted", name = name));
-                    v.refresh();
-                }
-            });
-            dialog.present(Some(&v.window));
-        });
-        group.add_action(&delete);
+        let [rename, delete] = &self.album_actions;
+        ui::on_activate(rename, self, |v| v.rename_album_dialog());
+        ui::on_activate(delete, self, |v| v.confirm_delete_album());
+        group.add_action(rename);
+        group.add_action(delete);
         // Sorting: by what (library.sort, "taken", "name" …) and turned round
         // (library.sort-reverse); remembered.
         let sort = self.sort.get();
@@ -162,53 +89,25 @@ impl LibraryView {
             v.set_sort(library::Sort { by, ..v.sort.get() });
         });
         group.add_action(&by);
-        let reverse = gio::SimpleAction::new_stateful("sort-reverse", None, &sort.reverse.to_variant());
         let weak = Rc::downgrade(self);
-        reverse.connect_change_state(move |a, value| {
+        group.add_action(&ui::switch_action("sort-reverse", sort.reverse, move |reverse| {
             let Some(v) = weak.upgrade() else { return };
-            let Some(on) = value.and_then(|x| x.get::<bool>()) else { return };
-            a.set_state(&on.to_variant());
-            v.set_sort(library::Sort { reverse: on, ..v.sort.get() });
-        });
-        group.add_action(&reverse);
-        group.add_action(&simple("export", |v| v.export_dialog()));
-        group.add_action(&simple("import", |v| v.import_dialog()));
-        // Ratings and tags also next to the pictures, for other programs (off by default).
-        let sidecars =
-            gio::SimpleAction::new_stateful("sidecars", None, &crate::settings::sidecars().to_variant());
-        sidecars.connect_activate(|a, _| {
-            let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
-            a.set_state(&on.to_variant());
-            crate::settings::set_sidecars(on);
-        });
-        group.add_action(&sidecars);
-        group.add_action(&simple("import-pictures", |v| v.organiser.import_dialog()));
-        for (name, get, set) in [
-            (
-                "import-move",
-                crate::settings::import_move as fn() -> bool,
-                crate::settings::set_import_move as fn(bool),
-            ),
-            ("places-online", crate::settings::places_online, crate::settings::set_places_online),
-        ] {
-            let a = gio::SimpleAction::new_stateful(name, None, &get().to_variant());
-            a.connect_activate(move |a, _| {
-                let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
-                a.set_state(&on.to_variant());
-                set(on);
-            });
-            group.add_action(&a);
-        }
+            v.set_sort(library::Sort { reverse, ..v.sort.get() });
+        }));
+        add("export", |v| v.export_dialog());
+        add("import", |v| v.import_dialog());
+        add("import-pictures", |v| v.organiser.import_dialog());
+        // The settings in the ☰ menu. Sidecars: ratings and tags also next to the pictures, for
+        // other programs.
+        use crate::settings as s;
+        group.add_action(&ui::switch_action("sidecars", s::sidecars(), s::set_sidecars));
+        group.add_action(&ui::switch_action("import-move", s::import_move(), s::set_import_move));
+        group.add_action(&ui::switch_action("places-online", s::places_online(), s::set_places_online));
         for tab in Tab::ALL {
-            let a = gio::SimpleAction::new(&format!("tab-{}", tab.key()), None);
-            let weak = Rc::downgrade(self);
-            a.connect_activate(move |_, _| {
-                if let Some(v) = weak.upgrade() {
-                    v.tabs.set_visible_child_name(tab.key());
-                    v.organiser.announce(&t!("tab.spoken", name = tab.title()));
-                }
-            });
-            group.add_action(&a);
+            group.add_action(&ui::action(&format!("tab-{}", tab.key()), self, move |v| {
+                v.tabs.set_visible_child_name(tab.key());
+                v.organiser.announce(&t!("tab.spoken", name = tab.title()));
+            }));
         }
         self.page.insert_action_group("library", Some(&group));
         self.page.add_controller(crate::keys::page_keys("library."));
@@ -236,6 +135,55 @@ impl LibraryView {
             if asked && v.menu_from_keys() { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         self.page.add_controller(keys);
+    }
+
+    fn add_folder_dialog(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder().title(t!("library.add_folder_title")).modal(true).build();
+        let v = self.clone();
+        glib::spawn_future_local(async move {
+            if let Some(path) = dialog.select_folder_future(Some(&v.window)).await.ok().and_then(|f| f.path())
+            {
+                v.add_root(path);
+            }
+        });
+    }
+
+    fn rename_album_dialog(self: &Rc<Self>) {
+        let (View::Album(id), old) = self.current.borrow().clone() else { return };
+        let weak = Rc::downgrade(self);
+        self.organiser.ask_name(
+            &t!("files.rename_title", name = old),
+            &t!("files.rename"),
+            &old,
+            move |name| {
+                let Some(v) = weak.upgrade() else { return };
+                match library::rename_album(&v.conn, id, &name) {
+                    Ok(true) => {
+                        v.current.borrow_mut().1 = name.clone();
+                        v.organiser.tell(&t!("albums.renamed", name = name));
+                        v.refresh();
+                    }
+                    Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
+                    Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
+                }
+            },
+        );
+    }
+
+    fn confirm_delete_album(self: &Rc<Self>) {
+        let (View::Album(id), name) = self.current.borrow().clone() else { return };
+        let (weak, window) = (Rc::downgrade(self), self.window.clone());
+        glib::spawn_future_local(async move {
+            let (heading, body) = (t!("albums.delete_title", name = name), t!("albums.delete_body"));
+            if !ui::confirm(&window, &heading, &body, &t!("albums.delete"), ui::Return::Cancels).await {
+                return;
+            }
+            let Some(v) = weak.upgrade() else { return };
+            let _ = library::delete_album(&v.conn, id);
+            *v.current.borrow_mut() = (View::All, t!("place.all"));
+            v.organiser.tell(&t!("albums.deleted", name = name));
+            v.refresh();
+        });
     }
 
     fn set_sort(&self, sort: library::Sort) {
@@ -339,22 +287,16 @@ impl LibraryView {
     pub(super) fn confirm_remove(self: &Rc<Self>) {
         let Some(Place::Folder { node, root: true }) = self.selected_place() else { return };
         let name = Place::Folder { node: node.clone(), root: true }.label();
-        let dialog = adw::AlertDialog::new(
-            Some(&t!("library.remove_title", name = name)),
-            Some(&t!("library.remove_body")),
-        );
-        dialog.add_responses(&[("cancel", &t!("common.cancel")), ("remove", &t!("library.remove"))]);
-        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, response| {
-            if let Some(v) = weak.upgrade().filter(|_| response == "remove") {
-                *v.current.borrow_mut() = (View::All, t!("place.all"));
-                v.scanner.send(Command::RemoveRoot(node.path.clone()));
+        let (weak, window) = (Rc::downgrade(self), self.window.clone());
+        glib::spawn_future_local(async move {
+            let (heading, body) = (t!("library.remove_title", name = name), t!("library.remove_body"));
+            if !ui::confirm(&window, &heading, &body, &t!("library.remove"), ui::Return::Cancels).await {
+                return;
             }
+            let Some(v) = weak.upgrade() else { return };
+            *v.current.borrow_mut() = (View::All, t!("place.all"));
+            v.scanner.send(Command::RemoveRoot(node.path));
         });
-        dialog.present(Some(&self.window));
     }
 
     pub(super) fn in_album(&self) -> bool {
@@ -368,20 +310,15 @@ impl LibraryView {
         let tiles = self.tile_count();
         let pictures = self.pictures.n_items() > tiles;
         let folder = match &self.current.borrow().0 {
-            View::Folder(f) => Some((f.clone(), pictures, tiles > 0)),
+            View::Folder(f) if pictures || tiles > 0 => {
+                Some(ShownFolder { path: f.clone(), below: tiles > 0 })
+            }
             _ => None,
         };
         let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
-        let state = (chosen, self.in_album(), pictures, folder, misnamed);
+        let state = MenuState { chosen, misnamed, in_album: self.in_album(), pictures, folder };
         if *self.menu_state.borrow() != state {
-            let menu = build::content_menu(
-                chosen,
-                state.1,
-                pictures,
-                state.3.as_ref().map(|(f, o, b)| (f.as_path(), *o, *b)),
-                misnamed,
-            );
-            self.menu_button.set_menu_model(Some(&menu));
+            self.menu_button.set_menu_model(Some(&build::content_menu(&state)));
             *self.menu_state.borrow_mut() = state;
         }
         self.rotate.set_reveal_child(chosen);
@@ -392,7 +329,7 @@ impl LibraryView {
         let root = matches!(self.selected_place(), Some(Place::Folder { root: true, .. }));
         self.remove_action.set_enabled(root);
         self.remove_button.set_visible(root);
-        let album = matches!(self.current.borrow().0, View::Album(_));
+        let album = self.in_album();
         for a in &self.album_actions {
             a.set_enabled(album);
         }

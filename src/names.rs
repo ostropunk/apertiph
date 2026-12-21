@@ -9,6 +9,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::places::PlaceName;
+
 /// The tokens, in the order the dialogs offer them: token, its default format.
 pub const TOKENS: &[&str] = &["date", "time", "place", "country", "camera", "n", "name"];
 
@@ -25,7 +27,7 @@ pub struct Facts {
     /// Latitude, longitude (EXIF GPS).
     pub position: Option<(f64, f64)>,
     /// The nearest town and its country code, when looked up.
-    pub place: Option<(String, String)>,
+    pub place: Option<PlaceName>,
     pub camera: Option<String>,
 }
 
@@ -86,8 +88,8 @@ pub fn fill(pattern: &str, path: &Path, facts: &Facts, given: &Given, n: usize, 
         let value = match token {
             "date" => taken.and_then(|t| format_time(t, arg.unwrap_or(DATE))),
             "time" => taken.and_then(|t| format_time(t, arg.unwrap_or(TIME))),
-            "place" => given.place.clone().or_else(|| facts.place.as_ref().map(|p| p.0.clone())),
-            "country" => facts.place.as_ref().map(|p| p.1.clone()),
+            "place" => given.place.clone().or_else(|| facts.place.as_ref().map(|p| p.town.clone())),
+            "country" => facts.place.as_ref().map(|p| p.country.clone()),
             "camera" => facts.camera.clone(),
             "name" => path.file_stem().map(|s| s.to_string_lossy().into_owned()),
             "n" => {
@@ -212,7 +214,7 @@ mod tests {
         Facts {
             taken: at(2024, 5, 1, 14, 3),
             position: Some((59.86, 17.64)),
-            place: Some(("Uppsala".into(), "SE".into())),
+            place: Some(PlaceName { town: "Uppsala".into(), country: "SE".into() }),
             camera: Some("Pixel 7".into()),
         }
     }
@@ -274,8 +276,8 @@ mod tests {
         assert_eq!(facts.camera.as_deref(), Some("Canon EOS R6"));
         let (lat, lon) = facts.position.unwrap();
         assert!((lat + 22.9).abs() < 0.01 && (lon + 43.2).abs() < 0.01, "{lat} {lon}");
-        let (town, cc) = crate::places::nearest(lat, lon).unwrap();
-        assert_eq!((town.as_str(), cc.as_str()), ("Rio de Janeiro", "BR"));
+        let place = crate::places::nearest(lat, lon).unwrap();
+        assert_eq!((place.town.as_str(), place.country.as_str()), ("Rio de Janeiro", "BR"));
     }
 
     #[test]

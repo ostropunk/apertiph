@@ -158,7 +158,7 @@ impl Tab {
 pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
     let tree = library::folder_tree(conn).unwrap_or_default();
     let total: usize = tree.iter().map(FolderNode::total).sum();
-    let (fav, recent, rated) = library::view_counts(conn).unwrap_or_default();
+    let counts = library::view_counts(conn).unwrap_or_default();
     let view = |view: View, label: &str, count: usize| Place::View {
         view,
         label: label.into(),
@@ -196,18 +196,18 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         Tab::Library => {}
     }
     let mut out = vec![view(View::All, &t!("place.all"), total)];
-    if fav > 0 {
-        out.push(view(View::Favourites, &t!("place.favourites"), fav));
+    if counts.favourites > 0 {
+        out.push(view(View::Favourites, &t!("place.favourites"), counts.favourites));
     }
-    if recent > 0 {
-        out.push(view(View::Recent, &t!("place.recent"), recent));
+    if counts.recent > 0 {
+        out.push(view(View::Recent, &t!("place.recent"), counts.recent));
     }
     let ratings: Vec<Place> = (1..=5u8)
         .rev()
-        .filter(|&r| rated[r as usize - 1] > 0)
+        .filter(|&r| counts.rated[r as usize - 1] > 0)
         .map(|r| {
             let label = if r == 5 { tn!("menu.stars", r) } else { tn!("place.stars_and_up", r) };
-            view(View::Rated(r), &label, rated[r as usize - 1])
+            view(View::Rated(r), &label, counts.rated[r as usize - 1])
         })
         .collect();
     if !ratings.is_empty() {

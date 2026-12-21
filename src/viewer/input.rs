@@ -26,13 +26,7 @@ impl Viewer {
             ("info", |v| v.split.set_show_sidebar(!v.split.shows_sidebar())),
         ];
         for (name, handler) in actions {
-            let action = gio::SimpleAction::new(name, None);
-            let (weak, handler) = (Rc::downgrade(self), *handler);
-            action.connect_activate(move |_, _| {
-                let Some(v) = weak.upgrade() else { return };
-                handler(&v);
-            });
-            self.actions.add_action(&action);
+            self.actions.add_action(&ui::action(name, self, *handler));
         }
     }
 

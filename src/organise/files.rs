@@ -82,34 +82,28 @@ impl Organiser {
             tn!("files.trash_many", targets.len())
         };
         let body = tn!("files.trash_body", targets.len());
-        let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
-        dialog.add_responses(&[("cancel", &t!("common.cancel")), ("trash", &t!("menu.trash"))]);
-        dialog.set_response_appearance("trash", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("trash"));
-        dialog.set_close_response("cancel");
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, r| {
-            let Some(o) = weak.upgrade().filter(|_| r == "trash") else { return };
-            let targets = targets.clone();
-            glib::spawn_future_local(async move {
-                let mut removed = vec![];
-                let mut error = None;
-                for p in targets {
-                    match gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await {
-                        Ok(()) => removed.push(p),
-                        Err(e) => error = Some(e.to_string()),
-                    }
+        let (weak, window) = (Rc::downgrade(self), self.window.clone());
+        glib::spawn_future_local(async move {
+            if !ui::confirm(&window, &heading, &body, &t!("menu.trash"), ui::Return::Confirms).await {
+                return;
+            }
+            let Some(o) = weak.upgrade() else { return };
+            let mut removed = vec![];
+            let mut error = None;
+            for p in targets {
+                match gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await {
+                    Ok(()) => removed.push(p),
+                    Err(e) => error = Some(e.to_string()),
                 }
-                let _ = library::mark_missing(&o.conn, &removed);
-                let text = match &error {
-                    Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
-                    None => t!("files.trashed", pictures = count(removed.len())),
-                };
-                o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
-                o.changed(Change::Files { moved: vec![], removed });
-            });
+            }
+            let _ = library::mark_missing(&o.conn, &removed);
+            let text = match &error {
+                Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
+                None => t!("files.trashed", pictures = count(removed.len())),
+            };
+            o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
+            o.changed(Change::Files { moved: vec![], removed });
         });
-        dialog.present(Some(&self.window));
     }
 
     /// Pictures whose names lack their ending were found: a toast offers to repair them.

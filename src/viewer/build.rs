@@ -29,11 +29,26 @@ pub(super) struct Header {
     pub menu: gtk::MenuButton,
 }
 
+/// What the ☰ menu is made for.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct MenuState {
+    /// A picture is open; it is on screen (decoded); its name's ending is wrong.
+    pub file: bool,
+    pub shown: bool,
+    pub misnamed: bool,
+    /// More than one picture to step through.
+    pub many: bool,
+}
+
 /// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
 /// slideshow with more than one, and the rest.
-pub(super) fn menu(file: bool, shown: bool, many: bool, misnamed: bool) -> gio::Menu {
-    let menu = if file { organise::picture_menu(false, shown, misnamed) } else { gio::Menu::new() };
-    if many {
+pub(super) fn menu(state: MenuState) -> gio::Menu {
+    let menu = if state.file {
+        organise::picture_menu(false, state.shown, state.misnamed)
+    } else {
+        gio::Menu::new()
+    };
+    if state.many {
         menu.append_section(None, &slideshow_menu());
     }
     menu.append_section(None, &organise::open_menu());
@@ -54,14 +69,9 @@ pub(super) fn widgets() -> Widgets {
         .focus_on_click(false)
         .build();
     info_toggle.update_property(&[gtk::accessible::Property::Label(&t!("viewer.information"))]);
-    let menu_button = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
-        .tooltip_text(t!("common.menu"))
-        .menu_model(&menu(false, false, false, false))
-        .primary(true)
-        .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
-    let fullscreen = icon_button("view-fullscreen-symbolic", &t!("viewer.fullscreen"), "viewer.fullscreen");
+    let menu_button = ui::menu_button(&menu(MenuState::default()));
+    let fullscreen =
+        ui::icon_button("view-fullscreen-symbolic", &t!("viewer.fullscreen"), "viewer.fullscreen");
     let zoom_box = gtk::Box::builder().css_classes(["linked"]).build();
     let zoom_button = gtk::Button::builder()
         .label("100%")
@@ -69,9 +79,9 @@ pub(super) fn widgets() -> Widgets {
         .focus_on_click(false)
         .width_request(64)
         .build();
-    zoom_box.append(&icon_button("zoom-out-symbolic", &t!("zoom.out"), "viewer.zoom-out"));
+    zoom_box.append(&ui::icon_button("zoom-out-symbolic", &t!("zoom.out"), "viewer.zoom-out"));
     zoom_box.append(&zoom_button);
-    zoom_box.append(&icon_button("zoom-in-symbolic", &t!("zoom.in"), "viewer.zoom-in"));
+    zoom_box.append(&ui::icon_button("zoom-in-symbolic", &t!("zoom.in"), "viewer.zoom-in"));
 
     let canvas = Canvas::default();
     canvas.set_focusable(true);
@@ -155,15 +165,4 @@ pub(super) fn widgets() -> Widgets {
         controls,
         header: Header { zoom: zoom_box, fullscreen, info: info_toggle, menu: menu_button },
     }
-}
-
-pub(super) fn icon_button(icon: &str, label: &str, action: &str) -> gtk::Button {
-    let b = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(label)
-        .action_name(action)
-        .focus_on_click(false)
-        .build();
-    b.update_property(&[gtk::accessible::Property::Label(label)]);
-    b
 }

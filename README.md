@@ -214,6 +214,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   buttons (it moves the pointer with Hyprland and ydotool);
   `tests/names-shots.sh target/release/snaps DIR OUT` renames many by a pattern (also from the header buttons and a folder's right-click menu), exports (smaller)
   and imports from a card, each with Undo;
+  `tests/asking-shots.sh target/release/snaps DIR OUT` turns the settings in ☰ on and off, and
+  deletes an album and removes a folder, each first cancelled;
   `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
   file of the user's own and the `language` setting (the other tests run Snaps in English);
   `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes

@@ -1,0 +1,94 @@
+//! Small GTK pieces the pages and dialogs share: actions, buttons, a yes-or-no question.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::gio;
+
+/// An action that calls `f` with `this`, for as long as `this` is there.
+pub fn action<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) -> gio::SimpleAction {
+    let action = gio::SimpleAction::new(name, None);
+    on_activate(&action, this, f);
+    action
+}
+
+/// The same for an action made already (one kept, to switch it on and off).
+pub fn on_activate<T: 'static>(action: &gio::SimpleAction, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) {
+    let weak = Rc::downgrade(this);
+    action.connect_activate(move |_, _| {
+        if let Some(this) = weak.upgrade() {
+            f(&this);
+        }
+    });
+}
+
+/// An on/off action: `on` now, and `set` told each change.
+pub fn switch_action(name: &str, on: bool, set: impl Fn(bool) + 'static) -> gio::SimpleAction {
+    let action = gio::SimpleAction::new_stateful(name, None, &on.to_variant());
+    // Without a handler of its own, activating turns a bool state round.
+    action.connect_change_state(move |a, value| {
+        let Some(on) = value.and_then(|v| v.get::<bool>()) else { return };
+        a.set_state(&on.to_variant());
+        set(on);
+    });
+    action
+}
+
+/// A button with an icon that runs `action`; `label` is its tooltip and what a screen reader says.
+pub fn icon_button(icon: &str, label: &str, action: &str) -> gtk::Button {
+    let b = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(label)
+        .action_name(action)
+        .focus_on_click(false)
+        .build();
+    b.update_property(&[gtk::accessible::Property::Label(label)]);
+    b
+}
+
+/// A flat icon button for the end of a list's row; `spoken` is what a screen reader says.
+pub fn row_button(icon: &str, tooltip: &str, spoken: &str) -> gtk::Button {
+    let b = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    b.update_property(&[gtk::accessible::Property::Label(spoken)]);
+    b
+}
+
+/// A page's ☰ button (F10).
+pub fn menu_button(menu: &gio::Menu) -> gtk::MenuButton {
+    let b = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text(t!("common.menu"))
+        .menu_model(menu)
+        .primary(true)
+        .build();
+    b.update_property(&[gtk::accessible::Property::Label(&t!("common.menu"))]);
+    b
+}
+
+/// What Return does in `confirm`.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Return {
+    Confirms,
+    Cancels,
+}
+
+/// Asks before something is taken away: true once the button named `button` is chosen.
+pub async fn confirm(
+    parent: &impl IsA<gtk::Widget>,
+    heading: &str,
+    body: &str,
+    button: &str,
+    ret: Return,
+) -> bool {
+    let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    dialog.add_responses(&[("cancel", &t!("common.cancel")), ("yes", button)]);
+    dialog.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some(if ret == Return::Confirms { "yes" } else { "cancel" }));
+    dialog.set_close_response("cancel");
+    dialog.choose_future(Some(parent)).await == "yes"
+}

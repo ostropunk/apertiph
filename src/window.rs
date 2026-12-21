@@ -9,6 +9,7 @@ use gtk::{gdk, gio, glib};
 use crate::contract::cli::{Request, Show};
 use crate::grid::LibraryView;
 use crate::organise::{BringDone, Organiser};
+use crate::ui;
 use crate::viewer::Viewer;
 
 /// Told how a request ended: what to say (and how many pictures were added), or why it failed.
@@ -70,13 +71,7 @@ impl Window {
         });
 
         let add = |name: &str, f: fn(&Rc<Viewer>)| {
-            let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(&viewer);
-            action.connect_activate(move |_, _| {
-                let Some(v) = weak.upgrade() else { return };
-                f(&v);
-            });
-            window.add_action(&action);
+            window.add_action(&ui::action(name, &viewer, f));
         };
         add("open", |v| v.open_dialog(false));
         add("open-folder", |v| v.open_dialog(true));
