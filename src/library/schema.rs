@@ -74,6 +74,18 @@ pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 7 {
+        // Version 7: a picture's quick edits (`SavedEdits`).
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS edits (
+                 picture INTEGER PRIMARY KEY REFERENCES pictures(id) ON DELETE CASCADE,
+                 svg TEXT NOT NULL,
+                 fingerprint TEXT NOT NULL);
+             PRAGMA user_version = 7;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 

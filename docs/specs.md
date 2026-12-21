@@ -11,6 +11,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | libadwaita | 1.10 | LGPL-2.1-or-later | light/dark, accent, adaptive layout |
 | libheif (system, shared) | 1.23 | LGPL-3.0-or-later | HEIC and AVIF (its decoders: libde265, aom/dav1d) |
 | LibRaw (system, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | camera RAW previews, through Snaps' own few lines of FFI (`raw.rs`): the Rust LibRaw crates bundle their own LibRaw, and `rawler` (LGPL-2.1, compiled in) would put LGPL terms on Snaps' binary |
+| librsvg (system, shared) | 2.63 | LGPL-2.1-or-later | drawing quick edits (SVG); GTK needs it already |
 | crate `gtk4` | 0.11 | MIT | Rust bindings |
 | crate `libadwaita` | 0.9 | MIT | Rust bindings |
 | crate `glib` | 0.22 | MIT | main loop, async tasks |
@@ -30,8 +31,9 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
 | `toml` | 0.9 | MIT OR Apache-2.0 | settings; export/import |
 | `serde` (feature `derive`) | 1 | MIT OR Apache-2.0 | the export file's shape |
-| `quick-xml` | 0.41 | MIT | XMP sidecars: reading one that is there, writing it back with only rating and tags changed |
+| `quick-xml` | 0.41 | MIT | XMP sidecars: reading one that is there, writing it back with only rating and tags changed; reading quick edits (SVG) |
 | `libheif-rs` (feature `v1_17`) | 3 | MIT | libheif from Rust |
+| `librsvg-rebind` | 0.3 | MIT | the system's librsvg from Rust |
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
@@ -52,6 +54,7 @@ Three layers. The lower ones never use the higher ones.
 | `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
+| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels) |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step |
 | `settings.rs` | `settings.toml` |
 | `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
@@ -94,13 +97,14 @@ How the parts are written:
 
 ## The library file
 
-SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to date on opening):
+SQLite, schema version 7 (`PRAGMA user_version`; older files are brought up to date on opening):
 
 | Table | Holds |
 |---|---|
 | `roots` | the folders added to the library |
 | `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4) |
 | `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
+| `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on (version 7) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
 

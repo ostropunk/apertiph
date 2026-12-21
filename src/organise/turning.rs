@@ -58,7 +58,7 @@ impl Organiser {
         for (p, r) in results {
             match r {
                 Ok(how) => {
-                    trimmed += (how == turn::How::Trimmed) as usize;
+                    trimmed += matches!(how, turn::How::Trimmed { .. }) as usize;
                     tagged += (how == turn::How::Tag) as usize;
                     done.push(p);
                 }

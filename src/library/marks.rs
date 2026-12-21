@@ -336,6 +336,43 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
     }))
 }
 
+/// A picture's quick edits, as the library keeps them.
+#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedEdits {
+    /// The drawing `edits::Edits` reads.
+    pub svg: String,
+    /// The `fingerprint` of the file they were made on. If the file has another now, its picture
+    /// may have changed, and what was hidden may be somewhere else in it.
+    pub fingerprint: String,
+}
+
+/// None if the picture has no quick edits.
+#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
+pub fn edits(conn: &Connection, path: &Path) -> rusqlite::Result<Option<SavedEdits>> {
+    conn.query_row(
+        "SELECT e.svg, e.fingerprint FROM edits e JOIN pictures p ON p.id = e.picture WHERE p.path = ?1",
+        [path.to_string_lossy()],
+        |r| Ok(SavedEdits { svg: r.get(0)?, fingerprint: r.get(1)? }),
+    )
+    .optional()
+}
+
+/// Keeps the picture's quick edits, or with None takes them away. False if the library doesn't
+/// have the picture: nothing was kept.
+#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
+pub fn set_edits(conn: &Connection, path: &Path, edits: Option<&SavedEdits>) -> rusqlite::Result<bool> {
+    let Some(id) = id_of(conn, path)? else { return Ok(false) };
+    match edits {
+        Some(e) => conn.execute(
+            "INSERT OR REPLACE INTO edits (picture, svg, fingerprint) VALUES (?1, ?2, ?3)",
+            params![id, e.svg, e.fingerprint],
+        )?,
+        None => conn.execute("DELETE FROM edits WHERE picture = ?1", [id])?,
+    };
+    Ok(true)
+}
+
 /// Snaps moved or renamed a picture: the record follows it (with its marks).
 pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
     let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();

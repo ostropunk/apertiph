@@ -263,7 +263,7 @@ fn an_old_library_is_brought_up_to_date() {
         c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((added, rating), (42, 0));
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 6);
+    assert_eq!(v, 7);
     let folder: Option<String> =
         c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
     assert_eq!(folder, None); // the column is there
@@ -393,6 +393,27 @@ fn marks_follow_a_move_and_survive_the_trash() {
     std::fs::write(&to, held).unwrap();
     scan(&mut conn, true).unwrap();
     assert_eq!(marks(&conn, &to).unwrap().unwrap().tags, ["Cat"]);
+}
+
+/// Quick edits belong to the picture: they follow a move and go when it is forgotten.
+#[test]
+fn edits_follow_their_picture() {
+    let (_d, conn, p) = three("lib-edits");
+    let some = |svg: &str| SavedEdits { svg: svg.into(), fingerprint: "f".into() };
+    assert_eq!(edits(&conn, &p[0]).unwrap(), None);
+    assert!(set_edits(&conn, &p[0], Some(&some("<svg/>"))).unwrap());
+    assert!(set_edits(&conn, &p[0], Some(&some("<svg></svg>"))).unwrap());
+    let to = p[0].with_file_name("z.png");
+    moved(&conn, &p[0], &to).unwrap();
+    assert_eq!(edits(&conn, &to).unwrap(), Some(some("<svg></svg>")));
+    assert_eq!(edits(&conn, &p[1]).unwrap(), None);
+    assert!(set_edits(&conn, &to, None).unwrap());
+    assert_eq!(edits(&conn, &to).unwrap(), None);
+    assert!(!set_edits(&conn, Path::new("/not/there.png"), Some(&some("<svg/>"))).unwrap());
+    set_edits(&conn, &p[1], Some(&some("<svg/>"))).unwrap();
+    conn.execute("DELETE FROM pictures", []).unwrap();
+    let left: i64 = conn.query_row("SELECT COUNT(*) FROM edits", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
 }
 
 #[test]

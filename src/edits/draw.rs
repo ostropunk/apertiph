@@ -1,0 +1,170 @@
+//! The picture with its edits, as pixels. What is hidden is changed in the pixels themselves, first
+//! and in whole pixels, so nothing of it is left under or beside the cover; librsvg draws the rest
+//! on top.
+
+use gtk::cairo;
+use image::{Rgba, RgbaImage, imageops};
+use librsvg_rebind::{Handle, Rectangle, prelude::*};
+
+use super::{Area, Colour, Cover, Edits, Error, Item, Rect};
+
+/// Drawn a piece at a time: cairo draws at most 32767 pixels a side, and a large picture would
+/// need its size in memory once more.
+const TILE: u32 = 1024;
+
+impl Edits {
+    /// The picture with these edits, cropped.
+    pub fn draw(&self, mut picture: RgbaImage) -> Result<RgbaImage, Error> {
+        if picture.dimensions() != self.size {
+            return Err(Error::OtherSize);
+        }
+        self.cover(&mut picture);
+        if let Some(Area { x, y, w, h }) = self.crop {
+            picture = imageops::crop_imm(&picture, x, y, w, h).to_image();
+        }
+        if let Some(svg) = self.overlay() {
+            lay_over(&svg, self.bounds_known(), &mut picture).map_err(|e| Error::NotDrawn(e.to_string()))?;
+        }
+        Ok(picture)
+    }
+
+    /// Puts the covers on what is hidden, in the whole picture's own pixels.
+    pub fn cover(&self, picture: &mut RgbaImage) {
+        let size = picture.dimensions();
+        let covers: Vec<(Area, Cover)> = self
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Hide { area, cover } => Some((area.pixels(size)?, *cover)),
+                _ => None,
+            })
+            .collect();
+        // The solid ones before the blurred ones too, or a blur beside one would spread what is under it.
+        for &(area, cover) in &covers {
+            if let Cover::Solid(c) = cover {
+                fill(picture, area, c);
+            }
+        }
+        for &(area, cover) in &covers {
+            match cover {
+                Cover::Blur(by) => blur(picture, area, by),
+                Cover::Solid(c) => fill(picture, area, c),
+            }
+        }
+    }
+
+    /// Whether only Snaps' own items are drawn on top, whose bounds librsvg knows (another
+    /// program's may reach beyond them, by a filter).
+    fn bounds_known(&self) -> bool {
+        !self.items.iter().any(|i| matches!(i, Item::Other(_)))
+    }
+}
+
+fn fill(picture: &mut RgbaImage, a: Area, Colour([r, g, b]): Colour) {
+    for y in a.y..a.y + a.h {
+        for x in a.x..a.x + a.w {
+            picture.put_pixel(x, y, Rgba([r, g, b, 255]));
+        }
+    }
+}
+
+fn blur(picture: &mut RgbaImage, area: Area, by: f64) {
+    // With what is around it, as far as the blur reaches.
+    let reach = by.max(0.0) * 3.0;
+    let r = Rect::from(area);
+    let around = Rect { x: r.x - reach, y: r.y - reach, w: r.w + 2.0 * reach, h: r.h + 2.0 * reach };
+    let Some(around) = around.pixels(picture.dimensions()) else { return };
+    let mut part = imageops::crop_imm(picture, around.x, around.y, around.w, around.h).to_image();
+    // Blurred by how much each pixel shows: a see-through one's colour doesn't count.
+    for p in part.pixels_mut().filter(|p| p[3] != 255) {
+        let a = u32::from(p[3]);
+        (0..3).for_each(|i| p[i] = ((u32::from(p[i]) * a + 127) / 255) as u8);
+    }
+    // A strong blur has no fine detail: made on a smaller picture, it looks the same and takes a
+    // fraction of the time.
+    let smaller = (by / 4.0).floor().max(1.0);
+    if smaller > 1.0 {
+        let less = |v: u32| (f64::from(v) / smaller).ceil() as u32;
+        part = imageops::thumbnail(&part, less(around.w), less(around.h));
+    }
+    let part = imageops::fast_blur(&part, (by / smaller) as f32);
+    // Where the middle of a pixel is in the smaller picture.
+    let at = |v: u32, start: u32, len: u32, small: u32| {
+        let v = (f64::from(v - start) + 0.5) * f64::from(small) / f64::from(len) - 0.5;
+        v.clamp(0.0, f64::from(small - 1)) as f32
+    };
+    for y in area.y..area.y + area.h {
+        let part_y = at(y, around.y, around.h, part.height());
+        for x in area.x..area.x + area.w {
+            let part_x = at(x, around.x, around.w, part.width());
+            let mut p = imageops::interpolate_bilinear(&part, part_x, part_y).expect("within it");
+            if p[3] != 255 {
+                let a = u32::from(p[3]);
+                (0..3).for_each(|i| {
+                    p[i] = (u32::from(p[i]) * 255).checked_div(a).unwrap_or(0).min(255) as u8;
+                });
+            }
+            picture.put_pixel(x, y, p);
+        }
+    }
+}
+
+/// Draws `svg`, the size of the picture, on top of it. `bounds_known`: only where librsvg says
+/// there is something.
+fn lay_over(
+    svg: &str,
+    bounds_known: bool,
+    picture: &mut RgbaImage,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = Handle::from_data(svg.as_bytes())?;
+    let (w, h) = picture.dimensions();
+    let mut drawn = Area { x: 0, y: 0, w, h };
+    if bounds_known {
+        let whole = Rectangle::new(0.0, 0.0, f64::from(w), f64::from(h));
+        let (ink, _) = handle.geometry_for_layer(None, &whole)?;
+        // A pixel more on each side, for soft edges.
+        let ink = Rect { x: ink.x() - 1.0, y: ink.y() - 1.0, w: ink.width() + 2.0, h: ink.height() + 2.0 };
+        let Some(ink) = ink.pixels((w, h)) else { return Ok(()) };
+        drawn = ink;
+    }
+    let (right, bottom) = (drawn.x + drawn.w, drawn.y + drawn.h);
+    for top in (drawn.y..bottom).step_by(TILE as usize) {
+        for left in (drawn.x..right).step_by(TILE as usize) {
+            let (tile_w, tile_h) = (TILE.min(right - left), TILE.min(bottom - top));
+            let mut surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, tile_w as i32, tile_h as i32)?;
+            {
+                let ctx = cairo::Context::new(&surface)?;
+                let whole = Rectangle::new(-f64::from(left), -f64::from(top), f64::from(w), f64::from(h));
+                handle.render_document(&ctx, &whole)?;
+            }
+            let stride = surface.stride() as usize;
+            let data = surface.data()?;
+            for y in 0..tile_h {
+                let row = &data[y as usize * stride..][..tile_w as usize * 4];
+                for (x, over) in (0..tile_w).zip(row.chunks_exact(4)) {
+                    let over = u32::from_ne_bytes([over[0], over[1], over[2], over[3]]);
+                    if over != 0 {
+                        put_over(picture.get_pixel_mut(left + x, top + y), over);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One of cairo's pixels (ARGB, the colour times its alpha) on top of `under`.
+fn put_over(under: &mut Rgba<u8>, over: u32) {
+    let [a, r, g, b] = over.to_be_bytes().map(u32::from);
+    if a == 255 {
+        *under = Rgba([r as u8, g as u8, b as u8, 255]);
+        return;
+    }
+    let left = u32::from(under[3]) * (255 - a); // how much of `under` still shows, times 255
+    let alpha = a * 255 + left;
+    for (i, c) in [r, g, b].into_iter().enumerate() {
+        under[i] = ((c * 255 * 255 + u32::from(under[i]) * left + alpha / 2) / alpha).min(255) as u8;
+    }
+    under[3] = ((alpha + 127) / 255) as u8;
+}

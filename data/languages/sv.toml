@@ -365,6 +365,13 @@ no_frames = "bilden har inga bildrutor"
 no_preview = "ingen förhandsvisning i filen: {error}"
 preview_form = "förhandsvisningen har en form Snaps inte kan läsa"
 
+[edits]
+hidden_changed = "det som döljer en del av bilden har ändrats av ett annat program"
+no_picture = "det finns ingen bild i den"
+not_drawn = "redigeringarna kunde inte ritas: {error}"
+other_size = "bilden har inte samma storlek som när den redigerades"
+unreadable = "redigeringarna kan inte läsas: {error}"
+
 [thumbs]
 cant_read = "kan inte läsa bilden"
 gone = "filen är borta"

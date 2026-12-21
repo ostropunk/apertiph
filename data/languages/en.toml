@@ -366,6 +366,13 @@ no_frames = "the picture has no frames"
 no_preview = "no preview in the file: {error}"
 preview_form = "the preview is in a form Snaps can't read"
 
+[edits]
+hidden_changed = "what hides a part of the picture was changed by another program"
+no_picture = "there is no picture in it"
+not_drawn = "the edits couldn't be drawn: {error}"
+other_size = "the picture isn't the size it was when it was edited"
+unreadable = "the edits can't be read: {error}"
+
 [thumbs]
 cant_read = "can't read this picture"
 gone = "the file is gone"

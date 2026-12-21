@@ -46,8 +46,8 @@ pub enum How {
     /// Its pixels, without any loss.
     Pixels,
     /// Its pixels, without loss, but a JPEG whose size isn't a whole number of blocks lost a
-    /// strip of a few pixels at an edge.
-    Trimmed,
+    /// strip of a few pixels: this many at its left and top edge, as it shows now.
+    Trimmed { left: u32, top: u32 },
     /// Only its orientation tag.
     Tag,
 }
@@ -370,7 +370,13 @@ fn jpeg(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
         Err(_) => {
             t.perfect = false;
             t.trim = true;
-            (turbojpeg::transform(&t, data).map_err(picture_err)?.to_vec(), How::Trimmed)
+            let out = turbojpeg::transform(&t, data).map_err(picture_err)?.to_vec();
+            // The partial blocks are at the stored right and bottom edges, and stay there unless
+            // the transform mirrors that side: then they would come first, which JPEG can't do.
+            let size = |d: &[u8]| turbojpeg::read_header(d).map(|h| (h.width, h.height)).map_err(picture_err);
+            let ((w, h), (new_w, new_h)) = (size(data)?, size(&out)?);
+            let (full_w, full_h) = op.size(w, h);
+            (out, How::Trimmed { left: (full_w - new_w) as u32, top: (full_h - new_h) as u32 })
         }
     };
     for (m, r) in jpeg_segments(&out) {
@@ -689,7 +695,7 @@ fn tiff(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::TempDir;
+    use crate::testutil::{TempDir, turned};
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
     use std::path::PathBuf;
 
@@ -701,10 +707,6 @@ mod tests {
     /// The picture as Snaps shows it (its orientation applied).
     fn shown(path: &Path) -> RgbaImage {
         crate::decode::decode(path).unwrap().frames.remove(0).image
-    }
-
-    fn turned(img: &RgbaImage, quarters: u32) -> RgbaImage {
-        Op::NONE.then_turn(quarters).apply(DynamicImage::ImageRgba8(img.clone())).into_rgba8()
     }
 
     #[test]
@@ -792,9 +794,21 @@ mod tests {
     fn jpeg_odd_size_is_trimmed() {
         let d = TempDir::new("turn-jpeg-trim");
         let p = jpeg_file(&d, "a.jpg", 70, 50, None);
-        assert_eq!(turn_file(&p, 1).unwrap(), How::Trimmed);
-        let (w, h) = shown(&p).dimensions();
-        assert!(w <= 50 && w > 40 && h == 70, "{w} × {h}");
+        assert_eq!(turn_file(&p, 1).unwrap(), How::Trimmed { left: 2, top: 0 });
+        assert_eq!(shown(&p).dimensions(), (48, 70));
+        // Whatever the camera's orientation, the strip is gone where `How::Trimmed` says.
+        for v in 1..=8 {
+            for q in 1..4 {
+                let p = jpeg_file(&d, &format!("{v}-{q}.jpg"), 70, 50, Some(v));
+                let whole = turned(&shown(&p), q);
+                let (left, top) = match turn_file(&p, q).unwrap() {
+                    How::Trimmed { left, top } => (left, top),
+                    _ => (0, 0),
+                };
+                let (w, h) = (whole.width() - left, whole.height() - top);
+                assert_close(&shown(&p), &image::imageops::crop_imm(&whole, left, top, w, h).to_image());
+            }
+        }
     }
 
     #[test]

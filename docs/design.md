@@ -95,9 +95,9 @@ the library: Snaps then is just a viewer.
   comes back.
 - **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
   (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
-  Files can change outside Snaps, so file operations aren't kept past the session. Later edit
-  modes (developing RAW, quick edits) keep their edits in the library, not in the file, like
-  darktable: their history survives a restart, and the original is always there.
+  Files can change outside Snaps, so file operations aren't kept past the session. Edits (below,
+  and developing RAW if that comes) are kept in the library, not in the file, like darktable: they
+  survive a restart, and the original is always there.
 - **Rotating the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it rotated. JPEG
   through libjpeg-turbo's lossless transform (trimming a partial block strip if it must), PNG,
   lossless WebP and BMP by saving their pixels rotated with their other data kept, lossy WebP and
@@ -125,8 +125,28 @@ the library: Snaps then is just a viewer.
 - **Export** (user, 2026-12-13): the chosen pictures copied to a folder, named by the pattern;
   optionally smaller (the longest side 3840, 2048 or 1280) and as JPEG, for sharing, without the
   location then. The originals stay as they are.
-- **Not now:** editing pixels, faces, maps, search by content. Cropping and editing belong to other
-  programs, which "Open with…" reaches.
+- **Not now:** retouching, faces, maps, search by content. Editing beyond the quick edits below
+  belongs to other programs, which "Open with…" reaches.
+
+### Quick edits (being built; user, 2026-12-21)
+
+Text, hiding a part (blurred or solid), freehand drawing, arrows, shapes and a crop, for a
+screenshot or a picture about to be sent. The picture's file is never changed.
+
+- **A view of its own** (user, 2026-12-21), beside the grid and the viewer, with its own bar of
+  tools. Edit… (`e`) in the viewer opens it; Done or Escape goes back to the viewer, on the same
+  picture.
+
+- **One SVG drawing a picture**, in the library (SVG: no format of Snaps' own). The picture is a
+  link in it, the crop its `viewBox`. What another program added is shown and kept as it is.
+- **What is hidden stays hidden:** the cover replaces the picture's own pixels, whole ones, before
+  anything else is drawn. If another program changed a cover, or the picture is another size than
+  when it was edited, Snaps refuses to draw it rather than show what was hidden. The library also
+  keeps the fingerprint of the file that was edited, to tell when its picture may have changed. Blurring can
+  sometimes be undone by others; a solid cover can't.
+- **Colours** are told apart by brightness, not only by hue: amber, blue, white, black. Text has an
+  outline, so it reads on any background.
+- **Rotating the file** turns its edits with it.
 
 ### Pictures from outside the library
 
