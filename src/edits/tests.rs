@@ -296,6 +296,8 @@ fn steps_back_and_forward() {
     assert!(!h.undo());
     assert!(h.redo());
     assert_eq!(h.now(), &b);
+    h.amend(a.clone());
+    assert!(h.can_undo() && !h.can_redo());
     h.undo();
     h.change(Edits { crop: Some(Area { x: 0, y: 0, w: 1, h: 1 }), ..a.clone() });
     assert!(!h.redo()); // another way was taken
@@ -314,4 +316,35 @@ fn a_strong_blur_is_as_even() {
             assert_eq!(px, img.get_pixel(x, y));
         }
     }
+}
+
+#[test]
+fn saved_by_its_ending_without_what_was_see_through() {
+    let d = crate::testutil::TempDir::new("edits-save");
+    let mut img = picture(30, 20);
+    img.put_pixel(3, 3, Rgba([200, 0, 0, 0]));
+    for name in ["a.png", "a.webp", "a.JPG"] {
+        let to = d.path().join(name);
+        std::fs::write(&to, "older").unwrap();
+        save(&img, &to).unwrap();
+        let back = image::ImageReader::open(&to).unwrap().with_guessed_format().unwrap().decode().unwrap();
+        assert_eq!((back.width(), back.height()), (30, 20), "{name}");
+        if name != "a.JPG" {
+            assert_eq!(back.into_rgba8(), img, "{name}");
+        }
+    }
+    let clear = RgbaImage::from_pixel(16, 16, Rgba([200, 0, 0, 0]));
+    save(&clear, &d.path().join("b.jpg")).unwrap();
+    let back = image::open(d.path().join("b.jpg")).unwrap().into_rgb8();
+    assert!(back.pixels().all(|p| p.0.iter().all(|c| *c > 250)));
+    assert!(save(&img, &d.path().join("a.txt")).is_err());
+}
+
+#[test]
+fn the_topmost_cover_is_found() {
+    let hide = |x: f64| Item::Hide { area: r(x, 0.0, 10.0, 10.0), cover: Cover::Blur(8.0) };
+    let e = Edits { items: vec![hide(0.0), hide(5.0), Item::Other("<g/>".into())], ..Edits::new((40, 40)) };
+    assert_eq!(e.cover_at(p(7.0, 5.0)), Some(1));
+    assert_eq!(e.cover_at(p(2.0, 5.0)), Some(0));
+    assert_eq!(e.cover_at(p(30.0, 5.0)), None);
 }

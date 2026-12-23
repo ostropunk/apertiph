@@ -87,13 +87,7 @@ impl Viewer {
                 }
                 return glib::Propagation::Proceed;
             }
-            let (dx, dy) = match key {
-                gdk::Key::Left | gdk::Key::KP_Left => (-1.0, 0.0),
-                gdk::Key::Right | gdk::Key::KP_Right => (1.0, 0.0),
-                gdk::Key::Up | gdk::Key::KP_Up => (0.0, -1.0),
-                gdk::Key::Down | gdk::Key::KP_Down => (0.0, 1.0),
-                _ => return glib::Propagation::Proceed,
-            };
+            let Some((dx, dy)) = crate::keys::arrow(key) else { return glib::Propagation::Proceed };
             if v.zoomed() {
                 v.pan(dx, dy);
             } else if dx != 0.0 {

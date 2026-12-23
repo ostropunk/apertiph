@@ -134,16 +134,19 @@ Text, hiding a part (blurred or solid), freehand drawing, arrows, shapes and a c
 screenshot or a picture about to be sent. The picture's file is never changed.
 
 - **A view of its own** (user, 2026-12-21), beside the grid and the viewer, with its own bar of
-  tools. Edit… (`e`) in the viewer opens it; Done or Escape goes back to the viewer, on the same
-  picture.
-
+  tools. Edit… (`e`, the picture menu) opens it from the viewer, and from the grid with one picture
+  chosen; Done or Escape goes back to where it was opened, on the same picture.
 - **One SVG drawing a picture**, in the library (SVG: no format of Snaps' own). The picture is a
   link in it, the crop its `viewBox`. What another program added is shown and kept as it is.
 - **What is hidden stays hidden:** the cover replaces the picture's own pixels, whole ones, before
   anything else is drawn. If another program changed a cover, or the picture is another size than
-  when it was edited, Snaps refuses to draw it rather than show what was hidden. The library also
-  keeps the fingerprint of the file that was edited, to tell when its picture may have changed. Blurring can
+  when it was edited, the edits can't be used: the viewer shows the picture without them and says
+  so; nothing may be sent or exported that way. The library also keeps the fingerprint of the file
+  that was edited: if the file has changed since, Snaps says to check the covers. Blurring can
   sometimes be undone by others; a solid cover can't.
+- **Leaving with unfinished edits asks** (keep, discard, go on), also when another picture is
+  opened from outside or the window is closed.
+- **Pictures outside the library** have nowhere to keep edits: only Save a Copy… there.
 - **Colours** are told apart by brightness, not only by hue: amber, blue, white, black. Text has an
   outline, so it reads on any background.
 - **Rotating the file** turns its edits with it.

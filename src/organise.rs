@@ -2,6 +2,7 @@
 //! trash). Both pages use it, each on its own pictures: the grid's selection, the viewer's picture.
 
 mod albums;
+mod editing;
 mod files;
 mod naming;
 mod send;
@@ -21,6 +22,8 @@ use crate::fsx::{self, name_of};
 use crate::library;
 use crate::library::bring::{self, How, Outcome, Plan};
 use crate::ui;
+
+pub use editing::can_edit;
 
 /// Told how bringing pictures into an album ended: what to say, or why it didn't happen.
 pub type BringDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
@@ -51,13 +54,32 @@ pub enum Change {
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
     /// viewer asked, for the picture it showed as its `viewer`th (it has turned it on screen).
     Turned { done: Vec<PathBuf>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
+    /// A picture's quick edits.
+    Edited(PathBuf),
 }
 
-/// The picture menu's items (`pic.*`), for a page's menu: only what can be done (Remove from
-/// This Album only in an album, Rotate only with a picture that can be shown).
-/// `misnamed`: a picture lacks its file ending (Repair File Name shows).
-pub fn picture_menu(in_album: bool, rotate: bool, misnamed: bool) -> gio::Menu {
+/// What the picture menu is for: only what can be done shows in it.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct MenuFor {
+    /// In an album: Remove from This Album.
+    pub in_album: bool,
+    /// A picture that can be shown: Rotate.
+    pub rotate: bool,
+    /// One picture, not animated: Edit.
+    pub edit: bool,
+    /// A picture lacks its file ending: Repair File Name.
+    pub misnamed: bool,
+}
+
+/// The picture menu's items (`pic.*`), for a page's menu.
+pub fn picture_menu(what: MenuFor) -> gio::Menu {
+    let MenuFor { in_album, rotate, edit, misnamed } = what;
     let menu = gio::Menu::new();
+    if edit {
+        let section = gio::Menu::new();
+        section.append(Some(&t!("menu.edit")), Some("pic.edit"));
+        menu.append_section(None, &section);
+    }
     if rotate {
         let turn = gio::Menu::new();
         turn.append(Some(&t!("menu.rotate_right")), Some("pic.turn-right"));
@@ -148,6 +170,7 @@ pub struct Organiser {
     /// makes room for them).
     toasts_up: Rc<Cell<usize>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
+    editing: editing::Editing,
 }
 
 fn count(n: usize) -> String {
@@ -168,6 +191,7 @@ impl Organiser {
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
+            editing: editing::Editing::default(),
         })
     }
 
@@ -350,12 +374,11 @@ impl Organiser {
         add("send-to", Box::new(|o, t| o.send_to(t)));
         add("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
         add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
+        add("edit", Box::new(|o, t| o.edit(t)));
         // Undo needs no picture chosen: it takes back the latest change.
         group.add_action(&ui::action("undo", self, |o| o.undo_last()));
         if crate::settings::share_command().is_none() {
-            if let Some(a) = group.lookup_action("send-to").and_downcast::<gio::SimpleAction>() {
-                a.set_enabled(false);
-            }
+            ui::enable(&group, "send-to", false);
         }
         group
     }

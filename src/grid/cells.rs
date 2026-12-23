@@ -200,6 +200,21 @@ impl LibraryView {
         });
     }
 
+    /// What the picture menu can do with what is chosen.
+    pub(super) fn menu_for(&self) -> crate::organise::MenuFor {
+        let chosen = self.selected_paths();
+        crate::organise::MenuFor {
+            in_album: self.in_album(),
+            rotate: true,
+            edit: crate::organise::can_edit(&chosen),
+            misnamed: crate::organise::any_misnamed(&chosen),
+        }
+    }
+
+    fn picture_menu(&self) -> gio::Menu {
+        crate::organise::picture_menu(self.menu_for())
+    }
+
     /// The picture menu over a cell, at (x, y) in `cell`.
     fn menu_on(&self, item: &gtk::ListItem, cell: &gtk::Box, x: f64, y: f64) {
         let pos = item.position();
@@ -217,13 +232,7 @@ impl LibraryView {
         // The keys go on from here once the menu closes.
         self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.grid.grab_focus();
-        let misnamed = crate::organise::any_misnamed(&self.selected_paths());
-        crate::organise::popup_menu(
-            cell,
-            &crate::organise::picture_menu(self.in_album(), true, misnamed),
-            x,
-            y,
-        );
+        crate::organise::popup_menu(cell, &self.picture_menu(), x, y);
     }
 
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
@@ -251,9 +260,7 @@ impl LibraryView {
         if self.grid_sel.selection().is_empty() {
             return false;
         }
-        let misnamed = crate::organise::any_misnamed(&self.selected_paths());
-        let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);
-        crate::organise::popup_menu(&focus, &menu, w / 2.0, h / 2.0);
+        crate::organise::popup_menu(&focus, &self.picture_menu(), w / 2.0, h / 2.0);
         true
     }
 

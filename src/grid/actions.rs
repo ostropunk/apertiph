@@ -315,8 +315,7 @@ impl LibraryView {
             }
             _ => None,
         };
-        let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
-        let state = MenuState { chosen, misnamed, in_album: self.in_album(), pictures, folder };
+        let state = MenuState { chosen, picture: self.menu_for(), pictures, folder };
         if *self.menu_state.borrow() != state {
             self.menu_button.set_menu_model(Some(&build::content_menu(&state)));
             *self.menu_state.borrow_mut() = state;
@@ -333,14 +332,8 @@ impl LibraryView {
         for a in &self.album_actions {
             a.set_enabled(album);
         }
-        if let Some(a) = self
-            .pic_actions
-            .borrow()
-            .as_ref()
-            .and_then(|g| g.lookup_action("remove-from-album"))
-            .and_downcast::<gio::SimpleAction>()
-        {
-            a.set_enabled(album);
+        if let Some(group) = self.pic_actions.borrow().as_ref() {
+            ui::enable(group, "remove-from-album", album);
         }
         self.update_controls();
     }

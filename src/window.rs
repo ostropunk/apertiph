@@ -1,4 +1,5 @@
-//! The window: the library page, with the viewer page on top of it while a picture is open.
+//! The window: the library page, with the viewer page on top of it while a picture is open, and
+//! the edit page on top of either while one is edited.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -7,6 +8,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::contract::cli::{Request, Show};
+use crate::editor::Editor;
 use crate::grid::LibraryView;
 use crate::organise::{BringDone, Organiser};
 use crate::ui;
@@ -22,6 +24,7 @@ pub struct Window {
     /// Held here: everything else only holds it weakly.
     pub library: Rc<LibraryView>,
     pub organiser: Rc<Organiser>,
+    editor: Rc<Editor>,
 }
 
 impl Window {
@@ -50,8 +53,42 @@ impl Window {
             organiser.tell(&t!("library.couldnt_open", error = e));
         }
         let library = LibraryView::new(&window, conn.clone(), &db, organiser.clone());
-        let viewer = Viewer::new(&window, &nav, conn, organiser.clone());
+        let viewer = Viewer::new(&window, &nav, conn.clone(), organiser.clone());
+        let editor = Editor::new(&window, &nav, conn, organiser.clone());
+        let weak = Rc::downgrade(&editor);
+        organiser.connect_edit(move |path| {
+            if let Some(e) = weak.upgrade() {
+                e.open(path);
+            }
+        });
+        let weak = Rc::downgrade(&editor);
+        window.connect_close_request(move |w| {
+            let Some(e) = weak.upgrade().filter(|e| e.unfinished()) else {
+                return glib::Propagation::Proceed;
+            };
+            let w = w.clone();
+            e.leave_then(move || w.close());
+            glib::Propagation::Stop
+        });
         nav.add(&library.page);
+
+        // The window is named after the page it shows: the picture's, or just Snaps.
+        let (w, home) = (window.clone(), library.page.clone());
+        let name_window = move |nav: &adw::NavigationView| {
+            let title = nav.visible_page().filter(|p| *p != home).map(|p| p.title());
+            w.set_title(Some(
+                &title.map_or("Snaps".to_string(), |name| t!("viewer.window_title", name = name)),
+            ));
+        };
+        nav.connect_visible_page_notify(name_window.clone());
+        for page in [&viewer.page, &editor.page] {
+            let (n, name_window) = (nav.downgrade(), name_window.clone());
+            page.connect_title_notify(move |_| {
+                if let Some(nav) = n.upgrade() {
+                    name_window(&nav);
+                }
+            });
+        }
 
         let weak = Rc::downgrade(&viewer);
         library.connect_open(move |files, index| {
@@ -59,22 +96,32 @@ impl Window {
             v.open_list(files, index);
         });
 
-        let (wv, wl, w) = (Rc::downgrade(&viewer), Rc::downgrade(&library), window.clone());
+        let (wv, wl, we) = (Rc::downgrade(&viewer), Rc::downgrade(&library), Rc::downgrade(&editor));
         nav.connect_popped(move |_, page| {
             if let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) {
                 if page == &v.page {
                     v.leave();
-                    w.set_title(Some("Snaps"));
                     l.focus_grid();
+                } else if let Some(e) = we.upgrade().filter(|e| page == &e.page) {
+                    e.leave();
+                    if v.showing() { v.focus_page() } else { l.focus_grid() }
                 }
             }
         });
 
-        let add = |name: &str, f: fn(&Rc<Viewer>)| {
-            window.add_action(&ui::action(name, &viewer, f));
-        };
-        add("open", |v| v.open_dialog(false));
-        add("open-folder", |v| v.open_dialog(true));
+        // From the edit page, its unfinished edits are settled first.
+        let (wv, we) = (Rc::downgrade(&viewer), Rc::downgrade(&editor));
+        let open = Rc::new(move |paths: Vec<PathBuf>| {
+            let (Some(v), Some(e)) = (wv.upgrade(), we.upgrade()) else { return };
+            e.leave_then(move || v.open(&paths));
+        });
+        for (name, folder) in [("open", false), ("open-folder", true)] {
+            let open = open.clone();
+            window.add_action(&ui::action(name, &viewer, move |v| {
+                let open = open.clone();
+                v.open_dialog(folder, move |paths| open(paths));
+            }));
+        }
         let shortcuts = gio::SimpleAction::new("shortcuts", None);
         let w = window.clone();
         shortcuts.connect_activate(move |_, _| crate::keys::shortcuts_dialog().present(Some(&w)));
@@ -82,7 +129,7 @@ impl Window {
         // F5: a slideshow of what is shown (the viewer's pictures, or the grid's), or its end.
         let slideshow = gio::SimpleAction::new("slideshow", None);
         let (wv, wl) = (Rc::downgrade(&viewer), Rc::downgrade(&library));
-        slideshow.connect_activate(move |_, _| {
+        let toggle = move || {
             let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) else { return };
             if v.slideshow_running() {
                 v.stop_slideshow();
@@ -96,6 +143,11 @@ impl Window {
                 v.open_list(files, start);
             }
             v.start_slideshow(crate::settings::slideshow_interval());
+        };
+        let (toggle, weak) = (Rc::new(toggle), Rc::downgrade(&editor));
+        slideshow.connect_activate(move |_, _| {
+            let (Some(e), toggle) = (weak.upgrade(), toggle.clone()) else { return };
+            e.leave_then(move || toggle());
         });
         window.add_action(&slideshow);
         let interval = gio::SimpleAction::new_stateful(
@@ -117,16 +169,14 @@ impl Window {
 
         // Drop files or folders onto the window.
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-        let weak = Rc::downgrade(&viewer);
         drop.connect_drop(move |_, value, _, _| {
-            let (Some(v), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
-            let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
-            v.open(&paths);
+            let Ok(list) = value.get::<gdk::FileList>() else { return false };
+            open(list.files().iter().filter_map(|f| f.path()).collect());
             true
         });
         window.add_controller(drop);
 
-        Rc::new(Window { window, nav, viewer, library, organiser })
+        Rc::new(Window { window, nav, viewer, library, organiser, editor })
     }
 
     /// Back to the library page (from the viewer).
@@ -138,6 +188,19 @@ impl Window {
 
     /// Does what the command line or D-Bus asked.
     pub fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
+        // These show something else than the picture being edited: that is settled first.
+        let elsewhere = matches!(
+            request,
+            Request::Open(_) | Request::ShowAlbum(_) | Request::ShowFolder(_) | Request::Slideshow(..)
+        );
+        if elsewhere && self.editor.showing() {
+            self.present();
+            let w = self.clone();
+            self.editor.finish_first(move |left| {
+                if left { w.handle(request, reply) } else { reply(Err(t!("edit.unfinished"))) }
+            });
+            return;
+        }
         let ok = |text: &str| Ok((text.to_string(), 0));
         match request {
             Request::Present => {

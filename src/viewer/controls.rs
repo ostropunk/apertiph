@@ -243,9 +243,8 @@ impl Viewer {
         if self.current().is_none() {
             return;
         }
-        let shown = self.stack.visible_child_name().as_deref() == Some("picture");
-        let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
-        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(false, shown, misnamed), x, y);
+        let what = self.menu_state.get().menu_for();
+        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(what), x, y);
         // Closed: the keys work on the picture again.
         let canvas = self.canvas.downgrade();
         menu.connect_closed(move |_| {

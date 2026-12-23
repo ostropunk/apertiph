@@ -1,9 +1,41 @@
 //! Small GTK pieces the pages and dialogs share: actions, buttons, a yes-or-no question.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gdk, gio, glib};
+use image::RgbaImage;
+
+/// The picture for GTK to draw; one kept in an `Arc` is shared, not copied. (Fine on any thread.)
+pub fn texture(image: impl Into<Arc<RgbaImage>>) -> gdk::Texture {
+    struct Pixels(Arc<RgbaImage>);
+    impl AsRef<[u8]> for Pixels {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_raw()
+        }
+    }
+    let image = image.into();
+    let (w, h) = image.dimensions();
+    let bytes = glib::Bytes::from_owned(Pixels(image));
+    gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, w as usize * 4).upcast()
+}
+
+/// What shows while a picture is read.
+pub fn spinner() -> adw::Spinner {
+    let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
+    spinner
+        .upcast_ref::<gtk::Widget>()
+        .update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);
+    spinner
+}
+
+/// Switches an action of the group on or off.
+pub fn enable(group: &gio::SimpleActionGroup, name: &str, on: bool) {
+    if let Some(a) = group.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+        a.set_enabled(on);
+    }
+}
 
 /// An action that calls `f` with `this`, for as long as `this` is there.
 pub fn action<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) -> gio::SimpleAction {

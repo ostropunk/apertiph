@@ -7,7 +7,7 @@ mod app;
 mod canvas;
 mod contract;
 mod decode;
-#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
+mod editor;
 mod edits;
 mod folder;
 mod fsx;

@@ -82,6 +82,24 @@ its first picture. Pictures can also be dropped onto the window.
 | Tab / Shift+Tab (library) | out of the grid or the sidebar, to the other parts (arrows move in them) |
 | q, Ctrl+w | close |
 
+**Editing.** `e` (or Edit… in the picture menu), in the viewer or on one picture chosen in the grid,
+opens the edit page; Done or Escape goes back. Drag over what should be hidden (or `h` for a cover
+in the middle), blurred or solid; a blur can sometimes be undone by others, so take Solid for
+passwords and the like. Your file is never changed: the library keeps the edits, and you can come
+back and change them. **Save a Copy…** writes a new picture (JPEG, PNG or WebP, without metadata).
+**Send To…, Export… and the grid's thumbnails still use the picture without its edits: send a
+saved copy.**
+
+| Key (edit page) | Does |
+|---|---|
+| h | a cover in the middle |
+| Space | choose the next cover |
+| arrows / Shift+arrows | move / size the chosen cover (with Ctrl by one pixel) |
+| Delete | remove it |
+| Ctrl+z / Ctrl+Shift+z | undo / redo |
+| Ctrl+s | save a copy |
+| Ctrl+Return | done |
+
 **Slideshow.** F5 (or ☰ → Slideshow) shows the viewer's pictures, or the grid's from the chosen
 one, in full screen, round and round. Space pauses, Escape or F5 stops; ☰ → Slideshow Interval
 sets the seconds (3, 5, 10 or 30, remembered).

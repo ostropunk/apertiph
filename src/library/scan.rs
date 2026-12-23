@@ -91,6 +91,11 @@ pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The fingerprint of the file as it is now ("" if it can't be read).
+pub fn fingerprint_now(path: &Path) -> String {
+    std::fs::metadata(path).and_then(|m| fingerprint(path, m.len())).unwrap_or_default()
+}
+
 /// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
 pub fn taken(path: &Path) -> Option<i64> {
     crate::info::shot(path).taken

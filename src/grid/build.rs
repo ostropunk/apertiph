@@ -333,15 +333,11 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 /// the album's in an album, an album from a folder, sorting, the slideshow and Select All with
 /// pictures shown; and the rest.
 pub(super) fn content_menu(state: &MenuState) -> gio::Menu {
-    let menu = if state.chosen {
-        organise::picture_menu(state.in_album, true, state.misnamed)
-    } else {
-        gio::Menu::new()
-    };
+    let menu = if state.chosen { organise::picture_menu(state.picture) } else { gio::Menu::new() };
     if let Some(f) = &state.folder {
         menu.append_section(None, &folder_menu(&f.path, state.pictures, f.below));
     }
-    if state.in_album {
+    if state.picture.in_album {
         let album_section = gio::Menu::new();
         album_section.append(Some(&t!("menu.rename_album")), Some("library.rename-album"));
         album_section.append(Some(&t!("menu.delete_album")), Some("library.delete-album"));

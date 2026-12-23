@@ -41,6 +41,7 @@ const MOVING: &str = "keys.section.moving";
 const ZOOM: &str = "keys.section.zoom";
 const LIBRARY: &str = "keys.section.library";
 const ORGANISING: &str = "keys.section.organising";
+const EDITING: &str = "keys.section.editing";
 const WINDOW: &str = "keys.section.window";
 
 #[rustfmt::skip]
@@ -83,12 +84,25 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "keys.add_to_album", "pic.add-to-album", &["<Ctrl>l"], "<Ctrl>l"),
     key(ORGANISING, "keys.rotate_right", "pic.turn-right", &["r"], "r"),
     key(ORGANISING, "keys.rotate_left", "pic.turn-left", &["<Shift>r"], "<Shift>r"),
+    key(ORGANISING, "keys.edit", "pic.edit", &["e"], "e"),
     key(ORGANISING, "keys.undo", "pic.undo", &["<Ctrl>z"], "<Ctrl>z"),
     key(ORGANISING, "keys.rename", "pic.rename", &["F2"], "F2"),
     key(ORGANISING, "keys.copy_to_folder", "pic.copy-to", &["<Ctrl><Shift>c"], "<Ctrl><Shift>c"),
     key(ORGANISING, "keys.move_to_folder", "pic.move-to", &["<Ctrl><Shift>m"], "<Ctrl><Shift>m"),
     key(ORGANISING, "keys.move_to_trash", "pic.trash", &["Delete"], "Delete"),
     key(ORGANISING, "keys.send_to", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
+
+    key(EDITING, "keys.edit_hide", "edit.hide", &["h"], "h"),
+    key(EDITING, "keys.edit_next", "edit.next", &["space"], "space"),
+    // In code (editor::input): Ctrl moves and sizes by one pixel.
+    listed(EDITING, "keys.edit_move", "Left Right Up Down"),
+    listed(EDITING, "keys.edit_size", "<Shift>Right <Shift>Down"),
+    key(EDITING, "keys.edit_delete", "edit.delete", &["Delete", "BackSpace"], "Delete"),
+    key(EDITING, "keys.undo", "edit.undo", &["<Ctrl>z"], "<Ctrl>z"),
+    key(EDITING, "keys.edit_redo", "edit.redo", &["<Ctrl><Shift>z", "<Ctrl>y"], "<Ctrl><Shift>z"),
+    key(EDITING, "keys.edit_save_copy", "edit.save-copy", &["<Ctrl>s"], "<Ctrl>s"),
+    key(EDITING, "keys.edit_done", "edit.done", &["<Ctrl>Return"], "<Ctrl>Return"),
+    listed(EDITING, "keys.edit_leave", "Escape"),
 
     listed(WINDOW, "keys.the_menu", "F10"),
     key(WINDOW, "keys.open_picture", "win.open", &["<Ctrl>o"], "<Ctrl>o"),
@@ -121,6 +135,18 @@ pub fn page_keys(prefix: &str) -> gtk::ShortcutController {
         }
     }
     c
+}
+
+/// Which way an arrow key points.
+pub fn arrow(key: gtk::gdk::Key) -> Option<(f64, f64)> {
+    use gtk::gdk::Key;
+    Some(match key {
+        Key::Left | Key::KP_Left => (-1.0, 0.0),
+        Key::Right | Key::KP_Right => (1.0, 0.0),
+        Key::Up | Key::KP_Up => (0.0, -1.0),
+        Key::Down | Key::KP_Down => (0.0, 1.0),
+        _ => return None,
+    })
 }
 
 /// The shortcuts window: the table, section by section.

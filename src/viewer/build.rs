@@ -36,18 +36,23 @@ pub(super) struct MenuState {
     pub file: bool,
     pub shown: bool,
     pub misnamed: bool,
+    /// It can be edited (not animated).
+    pub edit: bool,
     /// More than one picture to step through.
     pub many: bool,
+}
+
+impl MenuState {
+    pub fn menu_for(self) -> organise::MenuFor {
+        let MenuState { shown, misnamed, edit, .. } = self;
+        organise::MenuFor { in_album: false, rotate: shown, edit, misnamed }
+    }
 }
 
 /// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
 /// slideshow with more than one, and the rest.
 pub(super) fn menu(state: MenuState) -> gio::Menu {
-    let menu = if state.file {
-        organise::picture_menu(false, state.shown, state.misnamed)
-    } else {
-        gio::Menu::new()
-    };
+    let menu = if state.file { organise::picture_menu(state.menu_for()) } else { gio::Menu::new() };
     if state.many {
         menu.append_section(None, &slideshow_menu());
     }
@@ -103,10 +108,7 @@ pub(super) fn widgets() -> Widgets {
         .icon_name("snaps-picture-missing-symbolic")
         .title(t!("viewer.cant_show"))
         .build();
-    let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
-    spinner
-        .upcast_ref::<gtk::Widget>()
-        .update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);
+    let spinner = ui::spinner();
 
     let stack = gtk::Stack::new();
     stack.add_named(&empty, Some("empty"));

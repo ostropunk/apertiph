@@ -19,6 +19,8 @@ mod imp {
         pub zoom: Cell<Option<f64>>,
         /// Quarter turns clockwise.
         pub turns: Cell<u32>,
+        /// A frame drawn on top, in the picture's pixels (the edit page's chosen item).
+        pub frame: Cell<Option<graphene::Rect>>,
     }
 
     #[glib::object_subclass]
@@ -51,12 +53,8 @@ mod imp {
             let obj = self.obj();
             let Some(tex) = self.texture.borrow().clone() else { return };
             let Some((w, h)) = obj.image_size() else { return };
-            let (vw, vh) = (obj.width() as f64, obj.height() as f64);
-            let scale = self.zoom.get().unwrap_or_else(|| zoom::fit_scale(w, h, vw, vh));
+            let Some((x, y, scale)) = obj.placement() else { return };
             let (dw, dh) = (w * scale, h * scale);
-            // Whole pixels for the picture's corner, so 1:1 stays sharp.
-            let x = ((vw - dw) / 2.0).max(0.0).round();
-            let y = ((vh - dh) / 2.0).max(0.0).round();
             let filter = if scale >= 2.0 {
                 gsk::ScalingFilter::Nearest
             } else if scale < 1.0 {
@@ -71,7 +69,27 @@ mod imp {
             let rect = graphene::Rect::new((-tw / 2.0) as f32, (-th / 2.0) as f32, tw as f32, th as f32);
             snapshot.append_scaled_texture(&tex, filter, &rect);
             snapshot.restore();
+            if let Some(f) = self.frame.get() {
+                let s = scale as f32;
+                draw_frame(snapshot, f.scale(s, s).offset_r(x as f32, y as f32));
+            }
         }
+    }
+}
+
+/// A line around `r` with a square on each corner: amber between black, so it stands out on any
+/// picture by its brightness alone.
+fn draw_frame(snapshot: &gtk::Snapshot, r: graphene::Rect) {
+    let amber = gdk::RGBA::new(1.0, 0.69, 0.0, 1.0);
+    let border = |r: &graphene::Rect, width: f32, colour: gdk::RGBA| {
+        snapshot.append_border(&gsk::RoundedRect::from_rect(*r, 0.0), &[width; 4], &[colour; 4]);
+    };
+    border(&r.inset_r(-3.0, -3.0), 4.0, gdk::RGBA::BLACK);
+    border(&r.inset_r(-2.0, -2.0), 2.0, amber);
+    for (x, y) in [(0.0, 0.0), (r.width(), 0.0), (0.0, r.height()), (r.width(), r.height())] {
+        let at = |half: f32| graphene::Rect::new(r.x() + x - half, r.y() + y - half, half * 2.0, half * 2.0);
+        snapshot.append_color(&gdk::RGBA::BLACK, &at(6.0));
+        snapshot.append_color(&amber, &at(4.0));
     }
 }
 
@@ -94,6 +112,21 @@ impl Canvas {
         let tex = tex.as_ref()?;
         let (w, h) = (tex.width() as f64, tex.height() as f64);
         Some(if imp.turns.get() % 2 == 1 { (h, w) } else { (w, h) })
+    }
+
+    /// Where the picture is drawn: its left and top edge in the widget, and its scale.
+    pub fn placement(&self) -> Option<(f64, f64, f64)> {
+        let (w, h) = self.image_size()?;
+        let (vw, vh) = (self.width() as f64, self.height() as f64);
+        let scale = self.zoom().unwrap_or_else(|| zoom::fit_scale(w, h, vw, vh));
+        // Whole pixels for the picture's corner, so 1:1 stays sharp.
+        let edge = |view: f64, length: f64| ((view - length * scale) / 2.0).max(0.0).round();
+        Some((edge(vw, w), edge(vh, h), scale))
+    }
+
+    pub fn set_frame(&self, frame: Option<graphene::Rect>) {
+        self.imp().frame.set(frame);
+        self.queue_draw();
     }
 
     pub fn set_texture(&self, texture: Option<&gdk::Texture>) {

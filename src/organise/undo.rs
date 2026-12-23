@@ -45,6 +45,11 @@ pub(super) enum Step {
     Copied(Vec<PathBuf>),
     /// The pictures put in the trash.
     Trashed(Vec<PathBuf>),
+    /// The picture's quick edits before.
+    Edited {
+        path: PathBuf,
+        before: Option<library::SavedEdits>,
+    },
 }
 
 pub(super) struct Done {
@@ -156,6 +161,11 @@ impl Organiser {
             Step::Moved(pairs) => self.move_back(pairs, undone),
             Step::Copied(copies) => self.trash_quietly(copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
+            Step::Edited { path, before } => {
+                if self.set_edits(&path, before.as_ref()) {
+                    self.tell(&undone);
+                }
+            }
         }
     }
 

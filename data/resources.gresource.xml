@@ -8,6 +8,8 @@
     <file preprocess="xml-stripblanks" alias="snaps-star-symbolic.svg">icons/snaps-star-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-turn-left-symbolic.svg">icons/snaps-turn-left-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-turn-right-symbolic.svg">icons/snaps-turn-right-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-undo-symbolic.svg">icons/snaps-undo-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-redo-symbolic.svg">icons/snaps-redo-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-heart-symbolic.svg">icons/snaps-heart-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-library-symbolic.svg">icons/snaps-library-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-album-symbolic.svg">icons/snaps-album-symbolic.svg</file>

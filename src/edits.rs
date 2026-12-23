@@ -9,11 +9,16 @@
 //! its top left corner. No GTK widgets here.
 
 mod draw;
+mod save;
 mod svg;
 #[cfg(test)]
 mod tests;
 
+pub use save::save;
+
 use gtk::cairo;
+
+use crate::library::SavedEdits;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -56,6 +61,10 @@ impl Rect {
         Rect { x: a.x.min(b.x), y: a.y.min(b.y), w: (a.x - b.x).abs(), h: (a.y - b.y).abs() }
     }
 
+    pub fn contains(self, p: Point) -> bool {
+        (self.x..=self.x + self.w).contains(&p.x) && (self.y..=self.y + self.h).contains(&p.y)
+    }
+
     fn corners(self) -> (Point, Point) {
         (Point::new(self.x, self.y), Point::new(self.x + self.w, self.y + self.h))
     }
@@ -90,7 +99,9 @@ pub struct Colour(pub [u8; 3]);
 
 impl Colour {
     /// The colours to choose from, told apart by how bright they are, not only by hue.
+    #[allow(dead_code, reason = "for the tools to come: text, arrows, shapes")]
     pub const AMBER: Colour = Colour([0xff, 0xb0, 0x00]);
+    #[allow(dead_code, reason = "as above")]
     pub const BLUE: Colour = Colour([0x1f, 0x5f, 0xd0]);
     pub const WHITE: Colour = Colour([0xff; 3]);
     pub const BLACK: Colour = Colour([0; 3]);
@@ -187,6 +198,17 @@ impl Edits {
         self.crop.is_none() && self.items.is_empty()
     }
 
+    /// Kept edits, for a picture of this size.
+    pub fn read(saved: &SavedEdits, size: (u32, u32)) -> Result<Edits, Error> {
+        let edits = Edits::from_svg(&saved.svg)?;
+        if edits.size == size { Ok(edits) } else { Err(Error::OtherSize) }
+    }
+
+    /// The topmost cover at `p`: its place in `items`.
+    pub fn cover_at(&self, p: Point) -> Option<usize> {
+        self.items.iter().rposition(|i| matches!(i, Item::Hide { area, .. } if area.contains(p)))
+    }
+
     /// The part of the picture that shows.
     pub fn shown(&self) -> Area {
         self.crop.unwrap_or(Area { x: 0, y: 0, w: self.size.0, h: self.size.1 })
@@ -274,6 +296,20 @@ impl History {
             self.past.push(std::mem::replace(&mut self.now, new));
             self.future.clear();
         }
+    }
+
+    /// Part of the step before (a key held down): `new` instead, without a step of its own.
+    pub fn amend(&mut self, new: Edits) {
+        self.now = new;
+        self.future.clear();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
     }
 
     /// Whether there was a step to take back.

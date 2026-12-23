@@ -32,10 +32,9 @@ use crate::{thumbs, ui};
 /// What the ☰ menu is made for.
 #[derive(Default, PartialEq)]
 struct MenuState {
-    /// Pictures are chosen; some of them misnamed.
+    /// Pictures are chosen, and what their menu can do.
     chosen: bool,
-    misnamed: bool,
-    in_album: bool,
+    picture: organise::MenuFor,
     /// Pictures are shown (not only sub-folders).
     pictures: bool,
     /// The folder shown, if it or its sub-folders hold pictures.

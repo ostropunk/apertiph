@@ -14,7 +14,7 @@ mod zooming;
 pub use slideshow::slideshow_menu;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -35,6 +35,10 @@ type CurrentFn = Box<dyn Fn(Option<&Path>)>;
 struct Loaded {
     frames: Vec<(gdk::Texture, u32)>,
     info: Info,
+    /// Shown with its quick edits.
+    edited: bool,
+    /// Something to say about them, once.
+    note: RefCell<Option<String>>,
 }
 
 enum Entry {
@@ -63,7 +67,9 @@ pub struct Viewer {
     files: RefCell<Vec<PathBuf>>,
     index: Cell<usize>,
     cache: RefCell<HashMap<PathBuf, Entry>>,
-    loading: RefCell<HashSet<PathBuf>>,
+    /// Being read, each with a number of its own: a load that isn't here any more is dropped.
+    loading: RefCell<HashMap<PathBuf, u64>>,
+    loads: Cell<u64>,
     /// Bumped whenever another picture is shown; a running animation stops when it changes.
     shown: Cell<u64>,
     pending_scroll: Cell<(Option<f64>, Option<f64>)>,
@@ -129,6 +135,7 @@ impl Viewer {
             index: Cell::new(0),
             cache: RefCell::default(),
             loading: RefCell::default(),
+            loads: Cell::new(0),
             shown: Cell::new(0),
             pending_scroll: Cell::new((None, None)),
             pointer: Cell::new(None),
@@ -180,7 +187,7 @@ impl Viewer {
     }
 
     /// The picture takes the focus; without one, the first control of the page does.
-    fn focus_page(&self) {
+    pub fn focus_page(&self) {
         if self.stack.visible_child_name().as_deref() == Some("picture") && self.canvas.grab_focus() {
             return;
         }
@@ -238,7 +245,8 @@ impl Viewer {
         }
     }
 
-    pub fn open_dialog(self: &Rc<Self>, want_folder: bool) {
+    /// Asks for a picture or folder; `open` gets the one chosen.
+    pub fn open_dialog(self: &Rc<Self>, want_folder: bool, open: impl Fn(Vec<PathBuf>) + 'static) {
         let dialog = gtk::FileDialog::builder()
             .title(if want_folder { t!("viewer.open_folder") } else { t!("viewer.open_picture") })
             .modal(true)
@@ -266,7 +274,7 @@ impl Viewer {
                 dialog.open_future(Some(&v.window)).await
             };
             if let Some(path) = res.ok().and_then(|f| f.path()) {
-                v.open(&[path]);
+                open(vec![path]);
             }
         });
     }
@@ -291,6 +299,16 @@ impl Viewer {
         for f in self.on_current.borrow().iter() {
             f(path);
         }
+    }
+
+    /// "3 of 9"
+    fn count(&self) -> String {
+        t!("viewer.of", index = self.index.get() + 1, count = self.files.borrow().len())
+    }
+
+    fn show_count(&self, edited: bool) {
+        let count = self.count();
+        self.title.set_subtitle(&if edited { t!("viewer.edited", count = count) } else { count });
     }
 
     fn announce(&self, text: &str) {
@@ -325,11 +343,10 @@ impl Viewer {
             return;
         };
         let name = name_of(&path);
-        let count = t!("viewer.of", index = self.index.get() + 1, count = self.files.borrow().len());
+        let count = self.count();
         self.title.set_title(&name);
         self.title.set_subtitle(&count);
         self.page.set_title(&name);
-        self.window.set_title(Some(&t!("viewer.window_title", name = name)));
         self.announce(&t!("cell.and", text = name, more = count));
         self.begin_turns(&path);
         self.canvas.set_turns(0);
@@ -363,11 +380,7 @@ impl Viewer {
     /// Zoom and turn only make sense with a picture on screen.
     fn set_picture_actions(self: &Rc<Self>, on: bool) {
         for name in ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle"] {
-            if let Some(a) =
-                self.actions.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
-            {
-                a.set_enabled(on);
-            }
+            ui::enable(&self.actions, name, on);
         }
         self.update_chrome(on);
     }
@@ -389,7 +402,8 @@ impl Viewer {
             self.split.set_show_sidebar(false);
         }
         let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
-        let state = build::MenuState { file, shown, many, misnamed };
+        let still = self.loaded().is_some_and(|l| l.frames.len() == 1);
+        let state = build::MenuState { file, shown, many, misnamed, edit: shown && still };
         if self.menu_state.replace(state) != state {
             h.menu.set_menu_model(Some(&build::menu(state)));
         }
@@ -429,6 +443,13 @@ impl Viewer {
             .organiser
             .actions(move || weak.upgrade().and_then(|v| v.current()).into_iter().collect(), || None);
         self.override_turn_actions(&pic);
+        // The turns on screen are the file's before it is edited.
+        pic.add_action(&ui::action("edit", self, |v| {
+            let Some(path) = v.current() else { return };
+            v.stop_slideshow();
+            v.flush_turns();
+            v.organiser.edit(vec![path]);
+        }));
         self.page.insert_action_group("pic", Some(&pic));
         self.page.add_controller(keys::page_keys("pic."));
         let weak = Rc::downgrade(self);
@@ -438,9 +459,32 @@ impl Viewer {
                 Change::Marks => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
                 Change::Roots(_) => {}
+                Change::Edited(path) => v.edited(path),
                 Change::Turned { done, failed, by, viewer } => v.files_turned(done, failed, *by, *viewer),
             }
         });
+    }
+
+    /// The picture as read before is out of date, also one being read now.
+    fn forget(&self, path: &Path) {
+        self.cache.borrow_mut().remove(path);
+        self.loading.borrow_mut().remove(path);
+    }
+
+    /// The picture on screen, if it is read.
+    fn loaded(&self) -> Option<Rc<Loaded>> {
+        match self.cache.borrow().get(&self.current()?) {
+            Some(Entry::Ready(l)) => Some(l.clone()),
+            _ => None,
+        }
+    }
+
+    /// A picture's quick edits changed: read again with them.
+    fn edited(self: &Rc<Self>, path: &Path) {
+        self.forget(path);
+        if self.current().as_deref() == Some(path) && self.page.parent().is_some() {
+            self.show_current();
+        }
     }
 
     /// Snaps moved, renamed or trashed files: the list follows.
@@ -477,8 +521,7 @@ impl Viewer {
             }
         } else {
             // Only "3 of 9" changes.
-            let n = self.files.borrow().len();
-            self.title.set_subtitle(&t!("viewer.of", index = self.index.get() + 1, count = n));
+            self.show_count(self.loaded().is_some_and(|l| l.edited));
         }
     }
 }

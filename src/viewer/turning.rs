@@ -85,7 +85,7 @@ impl Viewer {
     }
 
     /// The file gets the turns on screen.
-    fn flush_turns(self: &Rc<Self>) {
+    pub(super) fn flush_turns(self: &Rc<Self>) {
         self.stop_turn_timer();
         let t = &self.turns;
         let n = t.pending.get();
@@ -105,7 +105,7 @@ impl Viewer {
         let t = &self.turns;
         if let Some(p) = t.path.borrow_mut().take() {
             if t.file.get() != 0 {
-                self.cache.borrow_mut().remove(&p);
+                self.forget(&p);
             }
         }
         t.file.set(0);
@@ -142,7 +142,7 @@ impl Viewer {
         }
         for p in done {
             if !is_current(p) {
-                self.cache.borrow_mut().remove(p);
+                self.forget(p);
             } else if viewer.is_none() {
                 // Turned elsewhere (Undo, the grid): turn it on screen too.
                 t.file.set((t.file.get() + by) % 4);
@@ -150,7 +150,7 @@ impl Viewer {
                 self.turned_info();
             } else {
                 // The viewer's own, from an earlier showing of this picture: read it again.
-                self.cache.borrow_mut().remove(p);
+                self.forget(p);
                 t.file.set(0);
                 self.show_turns();
                 self.load(p.clone());
@@ -176,7 +176,8 @@ impl Viewer {
                 after = name;
             }
         }
-        let l = Rc::new(Loaded { frames: l.frames.clone(), info });
+        let l =
+            Rc::new(Loaded { frames: l.frames.clone(), info, edited: l.edited, note: RefCell::default() });
         cache.insert(path, Entry::Ready(l));
         drop(cache);
         self.refresh_info();

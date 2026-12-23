@@ -1,7 +1,7 @@
 //! Turning a picture file into pixels, on a worker thread.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
@@ -87,6 +87,23 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
     img.apply_orientation(orientation);
     Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format })
+}
+
+/// Whether the file says at its start that it moves (an animated GIF, PNG or WebP). A GIF that
+/// plays only once doesn't: `decode` finds out.
+pub fn is_animated(path: &Path) -> bool {
+    let Ok(mut file) = open(path) else { return false };
+    match crate::folder::format_by_content(path) {
+        Some(ImageFormat::Gif) => {
+            // The loop count of those that repeat comes before the first frame.
+            let mut start = vec![];
+            let read = file.by_ref().take(2048).read_to_end(&mut start);
+            read.is_ok() && start.windows(11).any(|w| w == b"NETSCAPE2.0")
+        }
+        Some(ImageFormat::Png) => PngDecoder::new(file).is_ok_and(|d| d.is_apng().unwrap_or(false)),
+        Some(ImageFormat::WebP) => WebPDecoder::new(file).is_ok_and(|d| d.has_animation()),
+        _ => false,
+    }
 }
 
 /// The format's name by the file's name, else its first bytes ("HEIC", "RAW (NEF)", "GIF"…), or None.

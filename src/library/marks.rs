@@ -337,7 +337,6 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
 }
 
 /// A picture's quick edits, as the library keeps them.
-#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedEdits {
     /// The drawing `edits::Edits` reads.
@@ -348,7 +347,6 @@ pub struct SavedEdits {
 }
 
 /// None if the picture has no quick edits.
-#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
 pub fn edits(conn: &Connection, path: &Path) -> rusqlite::Result<Option<SavedEdits>> {
     conn.query_row(
         "SELECT e.svg, e.fingerprint FROM edits e JOIN pictures p ON p.id = e.picture WHERE p.path = ?1",
@@ -360,7 +358,6 @@ pub fn edits(conn: &Connection, path: &Path) -> rusqlite::Result<Option<SavedEdi
 
 /// Keeps the picture's quick edits, or with None takes them away. False if the library doesn't
 /// have the picture: nothing was kept.
-#[allow(dead_code, reason = "the edit mode, the next step, uses it")]
 pub fn set_edits(conn: &Connection, path: &Path, edits: Option<&SavedEdits>) -> rusqlite::Result<bool> {
     let Some(id) = id_of(conn, path)? else { return Ok(false) };
     match edits {
