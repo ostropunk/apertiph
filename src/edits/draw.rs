@@ -2,11 +2,13 @@
 //! and in whole pixels, so nothing of it is left under or beside the cover; librsvg draws the rest
 //! on top.
 
-use gtk::cairo;
+use std::cell::RefCell;
+
+use gtk::{cairo, glib};
 use image::{Rgba, RgbaImage, imageops};
 use librsvg_rebind::{Handle, Rectangle, prelude::*};
 
-use super::{Area, Colour, Cover, Edits, Error, Item, Rect};
+use super::{Area, Colour, Cover, Edits, Error, Item, Point, Rect};
 
 /// Drawn a piece at a time: cairo draws at most 32767 pixels a side, and a large picture would
 /// need its size in memory once more.
@@ -53,11 +55,53 @@ impl Edits {
         }
     }
 
+    /// What lies on top of the picture, for the screen: not what is hidden, nor the crop. None if
+    /// that is nothing.
+    pub fn drawing(&self) -> Result<Option<Handle>, Error> {
+        let whole = Edits { crop: None, ..self.clone() };
+        let Some(svg) = whole.overlay() else { return Ok(None) };
+        Handle::from_data(svg.as_bytes()).map(Some).map_err(|e| Error::NotDrawn(e.to_string()))
+    }
+
     /// Whether only Snaps' own items are drawn on top, whose bounds librsvg knows (another
     /// program's may reach beyond them, by a filter).
     fn bounds_known(&self) -> bool {
         !self.items.iter().any(|i| matches!(i, Item::Other(_)))
     }
+}
+
+/// Where librsvg draws a text. Remembered for those asked about last: it is asked again at every
+/// motion of the pointer.
+pub(super) fn ink(text: &Item) -> Option<Rect> {
+    type Known = Vec<(Item, Rect)>;
+    thread_local! { static KNOWN: RefCell<Known> = const { RefCell::new(vec![]) }; }
+    // From where it starts, so moving it asks nothing new.
+    let mut text = text.clone();
+    let Item::Text { at, .. } = &mut text else { return None };
+    let at = std::mem::replace(at, Point::new(0.0, 0.0));
+    let known = KNOWN.with_borrow(|k| k.iter().find(|(t, _)| *t == text).map(|(_, r)| *r));
+    let r = match known {
+        Some(r) => r,
+        None => {
+            // Any size does: nothing is drawn.
+            let size = (100, 100);
+            let only = Edits { items: vec![text.clone()], ..Edits::new(size) };
+            let r = ink_of(&only.drawing().ok()??, size).ok()?;
+            KNOWN.with_borrow_mut(|k| {
+                k.truncate(63);
+                k.insert(0, (text, r));
+            });
+            r
+        }
+    };
+    Some(Rect { x: r.x + at.x, y: r.y + at.y, ..r })
+}
+
+/// Where something is drawn, in a picture of this size.
+fn ink_of(drawing: &Handle, (w, h): (u32, u32)) -> Result<Rect, glib::Error> {
+    let whole = Rectangle::new(0.0, 0.0, f64::from(w), f64::from(h));
+    let (ink, _) = drawing.geometry_for_layer(None, &whole)?;
+    Ok(Rect { x: ink.x(), y: ink.y(), w: ink.width(), h: ink.height() })
 }
 
 fn fill(picture: &mut RgbaImage, a: Area, Colour([r, g, b]): Colour) {
@@ -120,10 +164,9 @@ fn lay_over(
     let (w, h) = picture.dimensions();
     let mut drawn = Area { x: 0, y: 0, w, h };
     if bounds_known {
-        let whole = Rectangle::new(0.0, 0.0, f64::from(w), f64::from(h));
-        let (ink, _) = handle.geometry_for_layer(None, &whole)?;
+        let ink = ink_of(&handle, (w, h))?;
         // A pixel more on each side, for soft edges.
-        let ink = Rect { x: ink.x() - 1.0, y: ink.y() - 1.0, w: ink.width() + 2.0, h: ink.height() + 2.0 };
+        let ink = Rect { x: ink.x - 1.0, y: ink.y - 1.0, w: ink.w + 2.0, h: ink.h + 2.0 };
         let Some(ink) = ink.pixels((w, h)) else { return Ok(()) };
         drawn = ink;
     }

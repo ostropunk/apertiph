@@ -4,6 +4,7 @@
 //! - here: the items, turning them with their picture, and the steps back and forward
 //! - [`svg`]: reading and writing the drawing
 //! - [`draw`]: the picture with its edits, as pixels
+//! - [`touch`]: where the items are, for choosing, moving and sizing them
 //!
 //! Positions are pixels of the picture the way Snaps shows it (its camera's turn applied), from
 //! its top left corner. No GTK widgets here.
@@ -13,8 +14,10 @@ mod save;
 mod svg;
 #[cfg(test)]
 mod tests;
+mod touch;
 
 pub use save::save;
+pub use touch::{even, inside};
 
 use gtk::cairo;
 
@@ -99,15 +102,13 @@ pub struct Colour(pub [u8; 3]);
 
 impl Colour {
     /// The colours to choose from, told apart by how bright they are, not only by hue.
-    #[allow(dead_code, reason = "for the tools to come: text, arrows, shapes")]
     pub const AMBER: Colour = Colour([0xff, 0xb0, 0x00]);
-    #[allow(dead_code, reason = "as above")]
     pub const BLUE: Colour = Colour([0x1f, 0x5f, 0xd0]);
     pub const WHITE: Colour = Colour([0xff; 3]);
     pub const BLACK: Colour = Colour([0; 3]);
 
     /// Black or white, whichever stands out against it: the outline around text.
-    fn outline(self) -> Colour {
+    pub fn outline(self) -> Colour {
         let [r, g, b] = self.0.map(u32::from);
         if 299 * r + 587 * g + 114 * b > 127_500 { Colour::BLACK } else { Colour::WHITE }
     }
@@ -204,11 +205,6 @@ impl Edits {
         if edits.size == size { Ok(edits) } else { Err(Error::OtherSize) }
     }
 
-    /// The topmost cover at `p`: its place in `items`.
-    pub fn cover_at(&self, p: Point) -> Option<usize> {
-        self.items.iter().rposition(|i| matches!(i, Item::Hide { area, .. } if area.contains(p)))
-    }
-
     /// The part of the picture that shows.
     pub fn shown(&self) -> Area {
         self.crop.unwrap_or(Area { x: 0, y: 0, w: self.size.0, h: self.size.1 })
@@ -223,19 +219,11 @@ impl Edits {
         self.size = (new_w.saturating_sub(lost.0), new_h.saturating_sub(lost.1));
         for item in &mut self.items {
             match item {
-                Item::Hide { area, .. } => *area = map.rect(*area),
-                Item::Text { at, turns, .. } => {
-                    *at = map.point(*at);
-                    *turns = (*turns + quarters) % 4;
-                }
-                Item::Draw { points, .. } => points.iter_mut().for_each(|p| *p = map.point(*p)),
-                Item::Arrow { from, to, .. } => (*from, *to) = (map.point(*from), map.point(*to)),
-                Item::Shape { outline, .. } => match outline {
-                    Outline::Box(r) | Outline::Ellipse(r) => *r = map.rect(*r),
-                    Outline::Line(a, b) => (*a, *b) = (map.point(*a), map.point(*b)),
-                },
                 Item::Other(raw) => *raw = map.wrap(raw),
+                Item::Text { turns, .. } => *turns = (*turns + quarters) % 4,
+                _ => {}
             }
+            item.map(|p| map.point(p));
         }
         self.crop = self.crop.and_then(|c| map.rect(c.into()).pixels(self.size));
     }

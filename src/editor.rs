@@ -1,9 +1,11 @@
 //! The edit page: quick edits on one picture (see `edits`), over the grid or the viewer, whichever
-//! opened it. Here: opening, the steps, drawing, and leaving; in editor/: `build` (widgets) and
-//! `input` (pointer and keys).
+//! opened it. Here: opening, the steps, drawing, and leaving; in editor/: `build` (widgets), `input`
+//! (pointer and keys), `tools` (what they make and how it looks) and `writing` (text).
 
 mod build;
 mod input;
+mod tools;
+mod writing;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -16,12 +18,13 @@ use gtk::{gdk, gio, glib, graphene};
 use image::RgbaImage;
 use rusqlite::Connection;
 
-use crate::canvas::Canvas;
-use crate::edits::{self, Colour, Cover, Edits, History, Item, Point, Rect};
+use crate::canvas::{Canvas, Frame};
+use crate::edits::{self, Colour, Cover, Edits, History, Item, Outline, Pen, Point, Rect};
 use crate::fsx::name_of;
 use crate::library::{self, SavedEdits};
 use crate::organise::Organiser;
 use crate::{decode, keys, ui};
+use tools::{Style, Tool};
 
 /// The picture being edited.
 struct Open {
@@ -31,11 +34,12 @@ struct Open {
     plain: gdk::Texture,
     history: History,
     /// The edits the library has; Done has nothing to do while they are the same, unless
-    /// `outdated`: they were made on another file than is there now, or are to be taken away.
+    /// `outdated`: they were made on another file than is there now.
     kept: Edits,
     outdated: bool,
-    /// The library has some that can't be used here.
+    /// The library has some that can't be used here; and they are to be removed.
     unusable: bool,
+    removed: bool,
     /// The file's, when it was read.
     fingerprint: String,
     /// The library keeps its edits; else they can only be saved in a copy.
@@ -48,7 +52,7 @@ impl Open {
     /// Whether leaving would lose something.
     fn unfinished(&self) -> bool {
         let now = self.history.now();
-        *now != self.kept && (self.in_library || self.copied.as_ref() != Some(now))
+        self.removed || *now != self.kept && (self.in_library || self.copied.as_ref() != Some(now))
     }
 }
 
@@ -61,16 +65,23 @@ pub struct Editor {
     widgets: build::Widgets,
     actions: gio::SimpleActionGroup,
     open: RefCell<Option<Open>>,
-    /// Bumped for each picture opened and each change drawn: what comes late is dropped.
+    /// Bumped for each picture opened and each time what is hidden changes: what comes late is
+    /// dropped.
     shown: Cell<u64>,
-    /// The edits are being drawn, off the main thread.
-    drawing: Cell<bool>,
-    /// A key moves the cover: drawn when it rests.
-    draw_timer: RefCell<Option<glib::SourceId>>,
-    /// The chosen cover: its place among the items.
+    /// The covers the canvas's picture has, or is about to; None: no picture yet.
+    covered: RefCell<Option<Vec<Item>>>,
+    /// They are being put on it, off the main thread.
+    covering: Cell<bool>,
+    /// A key moves something: all is shown when it rests.
+    show_timer: RefCell<Option<glib::SourceId>>,
+    /// The chosen item's place among the items.
     chosen: Cell<Option<usize>>,
-    /// Hide what is dragged over by covering it, not blurring.
-    solid: Cell<bool>,
+    style: Cell<Style>,
+    writing: RefCell<Option<writing::Writing>>,
+    /// The pointer drags something: the keys wait.
+    dragging: Cell<bool>,
+    /// The canvas shows something as it would be (`preview`), not the edits as they are.
+    previewing: Cell<bool>,
     /// The last step was a move by the keys, which the next one goes on with.
     nudging: Cell<bool>,
     /// The question about unfinished edits is up.
@@ -95,10 +106,14 @@ impl Editor {
             actions,
             open: RefCell::default(),
             shown: Cell::new(0),
-            drawing: Cell::new(false),
-            draw_timer: RefCell::default(),
+            covered: RefCell::default(),
+            covering: Cell::new(false),
+            show_timer: RefCell::default(),
             chosen: Cell::new(None),
-            solid: Cell::new(false),
+            style: Cell::default(),
+            writing: RefCell::default(),
+            dragging: Cell::new(false),
+            previewing: Cell::new(false),
             nudging: Cell::new(false),
             asking: Cell::new(false),
         });
@@ -211,11 +226,12 @@ impl Editor {
             kept,
             outdated,
             unusable,
+            removed: false,
             fingerprint,
             in_library,
             copied: None,
         });
-        self.draw();
+        self.show_now();
         self.update();
     }
 
@@ -236,9 +252,12 @@ impl Editor {
         }
         self.nudging.set(nudge);
         if nudge {
-            self.draw_soon()
+            if let Some((i, item)) = self.chosen_item() {
+                self.preview(Some(i), &item);
+            }
+            self.show_soon();
         } else {
-            self.draw()
+            self.show_now();
         }
         self.update();
     }
@@ -249,127 +268,146 @@ impl Editor {
             return;
         }
         self.choose(None);
-        self.draw();
+        self.show_now();
     }
 
-    /// The chosen cover, and where it is.
-    fn chosen_cover(&self) -> Option<(usize, Rect, Cover)> {
+    /// The chosen item and its place.
+    fn chosen_item(&self) -> Option<(usize, Item)> {
         let i = self.chosen.get()?;
-        match self.open.borrow().as_ref()?.history.now().items.get(i)? {
-            Item::Hide { area, cover } => Some((i, *area, *cover)),
-            _ => None,
-        }
+        self.open.borrow().as_ref()?.history.now().items.get(i).map(|item| (i, item.clone()))
     }
 
     fn choose(&self, item: Option<usize>) {
         self.chosen.set(item);
         self.nudging.set(false);
-        if let Some((_, _, cover)) = self.chosen_cover() {
-            self.solid.set(matches!(cover, Cover::Solid(_)));
+        if let (Some((_, item)), Some(size)) = (self.chosen_item(), self.size()) {
+            let mut style = self.style.get();
+            style.learn(&item, size);
+            self.style.set(style);
         }
         self.update();
         self.organiser.announce(&self.spoken());
     }
 
-    /// The chosen cover in words.
+    /// The chosen item in words.
     fn spoken(&self) -> String {
-        let Some((i, area, cover)) = self.chosen_cover() else { return t!("edit.spoken_none") };
-        let covers = self.covers();
-        let index = covers.iter().position(|c| *c == i).map_or(0, |n| n + 1);
-        let (count, width, height, x, y) = (covers.len(), area.w, area.h, area.x, area.y);
-        // Written out for each: a test looks for the texts' names in the code.
-        match cover {
-            Cover::Blur(_) => {
-                t!(
-                    "edit.spoken_blur",
-                    index = index,
-                    count = count,
-                    width = width,
-                    height = height,
-                    x = x,
-                    y = y
-                )
-            }
-            Cover::Solid(_) => {
-                t!(
-                    "edit.spoken_solid",
-                    index = index,
-                    count = count,
-                    width = width,
-                    height = height,
-                    x = x,
-                    y = y
-                )
-            }
-        }
+        let Some((i, item)) = self.chosen_item() else { return t!("edit.spoken_none") };
+        let what = match &item {
+            Item::Hide { cover: Cover::Blur(_), .. } => t!("edit.a_blur"),
+            Item::Hide { cover: Cover::Solid(_), .. } => t!("edit.a_solid"),
+            Item::Text { text, .. } => t!("edit.a_text", text = text),
+            Item::Draw { .. } => t!("edit.a_drawing"),
+            Item::Arrow { .. } => t!("edit.an_arrow"),
+            Item::Shape { outline: Outline::Box(_), .. } => t!("edit.a_box"),
+            Item::Shape { outline: Outline::Ellipse(_), .. } => t!("edit.an_ellipse"),
+            Item::Shape { outline: Outline::Line(..), .. } => t!("edit.a_line"),
+            Item::Other(_) => return t!("edit.spoken_none"),
+        };
+        let own = self.own_items();
+        let index = own.iter().position(|o| *o == i).map_or(0, |n| n + 1);
+        let r = item.bounds().unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+        let [width, height, x, y] = [r.w, r.h, r.x, r.y].map(f64::round);
+        t!(
+            "edit.spoken",
+            what = what,
+            index = index,
+            count = own.len(),
+            width = width,
+            height = height,
+            x = x,
+            y = y
+        )
     }
 
-    /// The covers' places among the items.
-    fn covers(&self) -> Vec<usize> {
+    /// The places of the items that are Snaps' to edit.
+    fn own_items(&self) -> Vec<usize> {
         let open = self.open.borrow();
         let items = open.as_ref().map_or(&[][..], |o| &o.history.now().items);
-        (0..items.len()).filter(|&i| matches!(items[i], Item::Hide { .. })).collect()
+        (0..items.len()).filter(|&i| !matches!(items[i], Item::Other(_))).collect()
     }
 
-    fn cover_for(&self, area: Rect) -> Cover {
-        if self.solid.get() { Cover::Solid(Colour::BLACK) } else { Cover::blur_for(area) }
-    }
-
-    /// Puts a cover on `area` and chooses it.
-    fn hide(self: &Rc<Self>, area: Rect) {
+    /// Puts a new item on top.
+    fn push(self: &Rc<Self>, item: Item) {
         let Some(mut edits) = self.now() else { return };
-        edits.items.push(Item::Hide { area, cover: self.cover_for(area) });
-        let last = edits.items.len() - 1;
+        edits.items.push(item);
         self.change(edits, false);
-        self.choose(Some(last));
     }
 
-    /// The chosen cover goes to `area`.
-    fn place(self: &Rc<Self>, area: Rect, nudge: bool) {
-        let (Some((i, ..)), Some(mut edits)) = (self.chosen_cover(), self.now()) else { return };
-        edits.items[i] = Item::Hide { area, cover: self.cover_for(area) };
-        self.change(edits, nudge);
+    /// The same, and chooses it.
+    fn add(self: &Rc<Self>, item: Item) {
+        self.push(item);
+        self.choose(self.now().and_then(|e| e.items.len().checked_sub(1)));
     }
 
-    fn set_solid(self: &Rc<Self>, solid: bool) {
-        self.solid.set(solid);
-        if let Some((_, area, _)) = self.chosen_cover() {
-            self.place(area, false);
+    /// `item` instead of the chosen one.
+    fn replace(self: &Rc<Self>, item: Item, nudge: bool) {
+        let (Some(i), Some(mut edits)) = (self.chosen.get(), self.now()) else { return };
+        if let Some(old) = edits.items.get_mut(i) {
+            *old = item;
+            self.change(edits, nudge);
         }
-        self.update();
     }
 
     fn delete(self: &Rc<Self>) {
-        let (Some((i, ..)), Some(mut edits)) = (self.chosen_cover(), self.now()) else { return };
+        let (Some((i, _)), Some(mut edits)) = (self.chosen_item(), self.now()) else { return };
         edits.items.remove(i);
         self.change(edits, false);
         self.choose(None);
     }
 
     fn choose_next(&self) {
-        let covers = self.covers();
-        let next = covers.iter().copied().find(|c| self.chosen.get().is_none_or(|now| *c > now));
-        if let Some(next) = next.or(covers.first().copied()) {
+        let own = self.own_items();
+        let next = own.iter().copied().find(|i| self.chosen.get().is_none_or(|now| *i > now));
+        if let Some(next) = next.or(own.first().copied()) {
             self.choose(Some(next));
         }
     }
 
-    /// A cover in the middle, for those who don't drag one.
-    fn hide_middle(self: &Rc<Self>) {
-        let Some(edits) = self.now() else { return };
-        let (w, h) = (f64::from(edits.size.0), f64::from(edits.size.1));
-        let (cw, ch) = ((w / 4.0).round().max(1.0), (h / 4.0).round().max(1.0));
-        self.hide(Rect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch });
+    /// The tool in hand, for the next item.
+    fn take_tool(&self, tool: Tool) {
+        self.style.set(Style { tool, ..self.style.get() });
+        self.choose(None);
+        // Its keys (Return: one in the middle) work from there.
+        self.widgets.canvas.grab_focus();
     }
 
-    // --- showing -------------------------------------------------------------------------
+    /// A choice in the bar: for the chosen item, and the next ones.
+    fn set_style(self: &Rc<Self>, what: &str, to: &str) {
+        let Some(size) = self.size() else { return };
+        let mut style = self.style.get();
+        let mut chosen = self.chosen_item().map(|(_, item)| item);
+        style.set(what, to, chosen.as_mut(), size);
+        self.style.set(style);
+        if let Some(item) = chosen {
+            self.replace(item, false);
+        }
+        self.update();
+    }
+
+    /// Return: writes in the chosen text, or puts what the tool makes in the middle, for those who
+    /// don't drag it there.
+    fn put(self: &Rc<Self>) {
+        if self.write_chosen() {
+            return;
+        }
+        let (Some(size), style) = (self.size(), self.style.get()) else { return };
+        let (w, h) = (f64::from(size.0), f64::from(size.1));
+        if style.tool == Tool::Text {
+            return self.write(None, style.text(Point::new(w * 0.375, h / 2.0), size));
+        }
+        let (across, down) = ((w / 4.0).round().max(1.0), (h / 4.0).round().max(1.0));
+        let a = Point::new(((w - across) / 2.0).round(), ((h - down) / 2.0).round());
+        if let Some(item) = style.item(a, Point::new(a.x + across, a.y + down), size) {
+            self.add(item);
+        }
+    }
 
     /// Takes all edits away, also ones that can't be used.
     fn remove_all(self: &Rc<Self>) {
         let size = {
             let mut open = self.open.borrow_mut();
             let Some(o) = open.as_mut() else { return };
-            o.outdated |= std::mem::take(&mut o.unusable);
+            o.removed |= std::mem::take(&mut o.unusable);
             o.history.now().size
         };
         self.chosen.set(None);
@@ -377,60 +415,129 @@ impl Editor {
         self.update();
     }
 
-    /// Draws once the keys rest a moment; the frame shows the way meanwhile.
-    fn draw_soon(self: &Rc<Self>) {
-        self.stop_draw_timer();
-        let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
-            if let Some(e) = weak.upgrade() {
-                e.draw_timer.take();
-                e.draw();
-            }
-        });
-        *self.draw_timer.borrow_mut() = Some(id);
+    // --- showing -------------------------------------------------------------------------
+
+    /// The picture's size.
+    fn size(&self) -> Option<(u32, u32)> {
+        self.open.borrow().as_ref().map(|o| o.history.now().size)
     }
 
-    fn stop_draw_timer(&self) {
-        if let Some(id) = self.draw_timer.take() {
+    /// The edits as they are now.
+    fn show_now(self: &Rc<Self>) {
+        if let Some(now) = self.now() {
+            self.stop_timer();
+            self.previewing.set(false);
+            self.widgets.canvas.set_live(None);
+            self.show_drawing(&now);
+            self.cover();
+        }
+    }
+
+    /// The same, if what shows is something else.
+    fn end_preview(self: &Rc<Self>) {
+        if self.previewing.get() {
+            self.show_now();
+            self.update();
+        }
+    }
+
+    /// What lies on top of the picture.
+    fn show_drawing(&self, edits: &Edits) {
+        match edits.drawing() {
+            Ok(drawing) => self.widgets.canvas.set_drawing(drawing),
+            Err(e) => self.organiser.tell(&e.to_string()),
+        }
+    }
+
+    /// `item` as it would be at that place (None: a new one), while it is dragged, written or moved
+    /// by the keys: above all others meanwhile, which needn't be drawn again. What is hidden shows
+    /// only as its frame.
+    fn preview(&self, place: Option<usize>, item: &Item) {
+        self.frame(Some(item));
+        let first = !self.previewing.replace(true);
+        let Some(mut edits) = self.now().filter(|_| !matches!(item, Item::Hide { .. })) else { return };
+        if first && place.is_some_and(|i| i < edits.items.len()) {
+            place.map(|i| edits.items.remove(i));
+            self.show_drawing(&edits);
+        }
+        edits.items = vec![item.clone()];
+        match edits.drawing() {
+            Ok(drawing) => self.widgets.canvas.set_live(drawing),
+            Err(e) => self.organiser.tell(&e.to_string()),
+        }
+    }
+
+    /// Shows the edits once the keys rest a moment.
+    fn show_soon(self: &Rc<Self>) {
+        self.stop_timer();
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            let Some(e) = weak.upgrade() else { return };
+            e.show_timer.take();
+            // Else it shows them itself in the end.
+            if !e.dragging.get() && e.writing.borrow().is_none() {
+                e.show_now();
+            }
+        });
+        *self.show_timer.borrow_mut() = Some(id);
+    }
+
+    fn stop_timer(&self) {
+        if let Some(id) = self.show_timer.take() {
             id.remove();
         }
     }
 
-    /// The whole picture with the edits as they are now, drawn off the main thread; one drawing at
-    /// a time, then the latest.
-    fn draw(self: &Rc<Self>) {
-        self.stop_draw_timer();
-        let Some((mut edits, original, plain)) = self
-            .open
-            .borrow()
-            .as_ref()
-            .map(|o| (o.history.now().clone(), o.original.clone(), o.plain.clone()))
-        else {
+    /// Hides what is to be hidden in the picture shown, if that has changed.
+    fn cover(self: &Rc<Self>) {
+        let Some(mut edits) = self.now() else { return };
+        edits.items.retain(|i| matches!(i, Item::Hide { .. }));
+        if self.covered.borrow().as_ref() == Some(&edits.items) {
+            return;
+        }
+        *self.covered.borrow_mut() = Some(edits.items);
+        self.shown.set(self.shown.get() + 1);
+        self.put_covers();
+    }
+
+    /// Off the main thread, one at a time, then the latest.
+    fn put_covers(self: &Rc<Self>) {
+        let (Some(covers), Some((original, plain))) = (
+            self.covered.borrow().clone(),
+            self.open.borrow().as_ref().map(|o| (o.original.clone(), o.plain.clone())),
+        ) else {
             return;
         };
-        let shown = self.shown.get() + 1;
-        self.shown.set(shown);
-        edits.crop = None;
-        if edits.is_empty() {
+        if covers.is_empty() {
             return self.show(&plain);
         }
-        if self.drawing.replace(true) {
+        if self.covering.replace(true) {
             return;
         }
+        let shown = self.shown.get();
+        let mut edits = Edits::new(original.dimensions());
+        edits.items = covers;
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let drawn = gio::spawn_blocking(move || edits.draw((*original).clone()).map(ui::texture))
-                .await
-                .map_err(|_| t!("error.stumbled"))
-                .and_then(|r| r.map_err(|e| e.to_string()));
+            let covered = gio::spawn_blocking(move || {
+                let mut picture = (*original).clone();
+                edits.cover(&mut picture);
+                ui::texture(picture)
+            })
+            .await;
             let Some(e) = weak.upgrade() else { return };
-            e.drawing.set(false);
+            e.covering.set(false);
             if e.shown.get() != shown {
-                return e.draw(); // changed since
+                return e.put_covers(); // changed since
             }
-            match drawn {
+            match covered {
                 Ok(texture) => e.show(&texture),
-                Err(error) => e.organiser.tell(&error),
+                Err(_) => {
+                    // The covers from before would say more is hidden than is.
+                    *e.covered.borrow_mut() = None;
+                    e.show(&plain);
+                    e.organiser.tell(&t!("error.stumbled"));
+                }
             }
         });
     }
@@ -444,17 +551,23 @@ impl Editor {
         }
     }
 
-    /// The frame around `area`, or none.
-    fn frame(&self, area: Option<Rect>) {
-        self.widgets
-            .canvas
-            .set_frame(area.map(|r| graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)));
+    /// The frame around `item`, or none.
+    fn frame(&self, item: Option<&Item>) {
+        let around = item.filter(|i| !i.is_line()).and_then(Item::bounds);
+        let handles = item.map(Item::handles).unwrap_or_default();
+        self.widgets.canvas.set_frame(Frame {
+            around: around.map(|r| graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)),
+            handles: handles.iter().map(|p| graphene::Point::new(p.x as f32, p.y as f32)).collect(),
+        });
     }
 
     /// Only what can be done now shows.
     fn update(&self) {
-        let chosen = self.chosen_cover();
-        self.frame(chosen.map(|(_, area, _)| area));
+        let chosen = self.chosen_item().map(|(_, item)| item);
+        let (writing, style) = (self.writing.borrow().is_some(), self.style.get());
+        if !writing {
+            self.frame(chosen.as_ref());
+        }
         self.widgets.canvas.update_property(&[gtk::accessible::Property::Description(&self.spoken())]);
         let open = self.open.borrow();
         let o = open.as_ref();
@@ -462,24 +575,33 @@ impl Editor {
         let in_library = o.is_some_and(|o| o.in_library);
         let edited = history.is_some_and(|h| !h.now().is_empty());
         let removable = edited || o.is_some_and(|o| o.unusable);
-        let on = |name: &str, on: bool| ui::enable(&self.actions, name, on);
+        // Not while writing, which has its own keys.
+        let on = |name: &str, on: bool| ui::enable(&self.actions, name, on && !writing);
         on("undo", history.is_some_and(History::can_undo));
         on("redo", history.is_some_and(History::can_redo));
         on("delete", chosen.is_some());
-        on("hide", o.is_some());
-        on("next", !self.covers().is_empty());
+        let makes = !matches!(style.tool, Tool::Select | Tool::Draw);
+        on("put", o.is_some() && (makes || matches!(chosen, Some(Item::Text { .. }))));
+        for (tool, _) in tools::TOOLS {
+            on(tool, o.is_some());
+        }
+        on("next", !self.own_items().is_empty());
         on("save-copy", edited);
         on("remove", removable);
         on("done", in_library);
-        let cover = if self.solid.get() { "solid" } else { "blur" };
-        self.actions.change_action_state("cover", &cover.to_variant());
+        for (what, now) in style.names() {
+            self.actions.change_action_state(what, &now.to_variant());
+        }
+        // The chosen item's choices, else the tool's.
+        self.widgets.show_choices(o.map(|_| chosen.as_ref().map_or(style.tool, tools::tool_for)));
         self.widgets.update(build::Showing { open: o.is_some(), in_library, edited, removable });
     }
 
     // --- leaving -------------------------------------------------------------------------
 
     pub fn unfinished(&self) -> bool {
-        self.showing() && self.open.borrow().as_ref().is_some_and(Open::unfinished)
+        let writing = self.writing.borrow().is_some();
+        self.showing() && (writing || self.open.borrow().as_ref().is_some_and(Open::unfinished))
     }
 
     /// Keeps the edits in the library. False: that failed (and was said).
@@ -488,7 +610,7 @@ impl Editor {
             let open = self.open.borrow();
             let Some(o) = open.as_ref() else { return true };
             let now = o.history.now();
-            if *now == o.kept && !o.outdated {
+            if *now == o.kept && !o.outdated && !o.removed {
                 return true;
             }
             let saved = SavedEdits { svg: now.to_svg(None), fingerprint: o.fingerprint.clone() };
@@ -509,6 +631,7 @@ impl Editor {
         if !self.showing() {
             return then(true);
         }
+        self.finish_writing();
         if !self.unfinished() {
             self.nav.pop();
             return then(true);
@@ -562,10 +685,18 @@ impl Editor {
     /// The page was left: the picture is let go of.
     pub fn leave(&self) {
         self.shown.set(self.shown.get() + 1);
-        self.stop_draw_timer();
+        self.stop_timer();
+        if let Some(popover) = self.writing.take().map(|w| w.popover) {
+            popover.unparent();
+        }
         *self.open.borrow_mut() = None;
+        *self.covered.borrow_mut() = None;
         self.chosen.set(None);
         self.widgets.canvas.set_texture(None);
+        self.widgets.canvas.set_drawing(None);
+        self.widgets.canvas.set_live(None);
+        self.dragging.set(false);
+        self.previewing.set(false);
         self.frame(None);
     }
 

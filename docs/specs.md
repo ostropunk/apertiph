@@ -54,7 +54,7 @@ Three layers. The lower ones never use the higher ones.
 | `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
-| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `save` (a copy); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels) |
+| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `save` (a copy); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step |
 | `settings.rs` | `settings.toml` |
 | `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
@@ -66,7 +66,7 @@ Three layers. The lower ones never use the higher ones.
 | `window.rs` | the window: the two pages, their window actions, the requests from outside |
 | `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events` |
 | `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
-| `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys); the steps, drawing off the main thread, asking about unfinished edits |
+| `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
 | `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file) |
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |

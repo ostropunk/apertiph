@@ -92,7 +92,13 @@ pub const KEYS: &[Key] = &[
     key(ORGANISING, "keys.move_to_trash", "pic.trash", &["Delete"], "Delete"),
     key(ORGANISING, "keys.send_to", "pic.send-to", &["<Ctrl><Shift>s"], "<Ctrl><Shift>s"),
 
+    key(EDITING, "keys.edit_select", "edit.select", &["s"], "s"),
+    key(EDITING, "keys.edit_text", "edit.text", &["t"], "t"),
     key(EDITING, "keys.edit_hide", "edit.hide", &["h"], "h"),
+    key(EDITING, "keys.edit_draw", "edit.draw", &["d"], "d"),
+    key(EDITING, "keys.edit_arrow", "edit.arrow", &["a"], "a"),
+    key(EDITING, "keys.edit_shape", "edit.shape", &["b"], "b"),
+    key(EDITING, "keys.edit_put", "edit.put", &["Return", "KP_Enter"], "Return"),
     key(EDITING, "keys.edit_next", "edit.next", &["space"], "space"),
     // In code (editor::input): Ctrl moves and sizes by one pixel.
     listed(EDITING, "keys.edit_move", "Left Right Up Down"),

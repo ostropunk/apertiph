@@ -39,9 +39,9 @@ k -k Return; sleep 3; k -k Home                  # the grid: 04 (1200x800)
 # From the grid: a cover by the keys. In the middle 300x200 at 450,300; two steps right: 12 each.
 k e; sleep 1.5
 hears "button: 'Done" "edit page"; hears_not "button: 'Undo" "nothing to undo"
-k h; k -k Right; k -k Right; sleep 0.5
+k h; k -k Return; k -k Right; k -k Right; sleep 0.5
 shot 80-edit-blur 0.5
-hears "Cover 1 of 1, blurred, 300 × 200 at 474, 300" "cover moved"; hears "button: 'Undo" "undo"
+hears "Blurred part, 1 of 1, 300 × 200 at 474, 300" "cover moved"; hears "button: 'Undo" "undo"
 k -M ctrl z -m ctrl; sleep 0.4; hears_not "at 474" "one undo for the held key"
 k -M ctrl y -m ctrl; k -M ctrl -k Return -m ctrl; sleep 1
 has 04 'x="474"' "Done keeps the cover"
@@ -77,7 +77,7 @@ k -k Right; k e; sleep 1.5; press "Solid"
 c=$(python3 "$T/a11y.py" --where "07-circle.png"); x=${c% *}; y=${c#* }
 to $((x - 80)) $((y - 60)); ydotool click 0x40; sleep 0.2
 to $((x)) $((y)); to $((x + 80)) $((y + 60)); ydotool click 0x80; sleep 1
-hears "Cover 1 of 1, solid" "dragged"; shot 86-solid 0.3
+hears "Covered part, 1 of 1" "dragged"; shot 86-solid 0.3
 k -M ctrl s -m ctrl; sleep 2; shot 87-save 0.3; ret; sleep 2
 C="$H/Pictures/07-circle edited.png"
 if [ -f "$C" ]; then
@@ -87,14 +87,14 @@ else fail "no copy saved"; fi
 
 # Another request meanwhile asks first; so does closing.
 run "$H/Elsewhere"/05-*; sleep 1.5; hears "Keep your edits?" "opened from outside"; press "Go On Editing"
-hears "Cover 1 of 1" "still editing"
+hears "Covered part, 1 of 1" "still editing"
 k q; sleep 0.8; pgrep -x snaps >/dev/null || fail "q closed Snaps with unfinished edits"
 hears "Keep your edits?" "closing"; press "Go On Editing"
 run "$H/Elsewhere"/05-*; sleep 1.5; press "Keep"; sleep 1.5
 has 07 'fill="#000000"' "Keep"; hears "05-plasma" "then the other picture"
 
 # Outside the library: only a copy.
-k e; sleep 1.5; hears_not "button: 'Done" "outside the library"; k h; sleep 0.5
+k e; sleep 1.5; hears_not "button: 'Done" "outside the library"; k h; k -k Return; sleep 0.5
 hears "button: 'Save a Copy…" "outside the library"; shot 88-outside 0.3
 k -k Escape; k -k Escape; sleep 0.6; hears "Leave without your edits?" "outside"; press "Discard"
 k -k Escape; sleep 1

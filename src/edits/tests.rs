@@ -341,10 +341,51 @@ fn saved_by_its_ending_without_what_was_see_through() {
 }
 
 #[test]
-fn the_topmost_cover_is_found() {
-    let hide = |x: f64| Item::Hide { area: r(x, 0.0, 10.0, 10.0), cover: Cover::Blur(8.0) };
-    let e = Edits { items: vec![hide(0.0), hide(5.0), Item::Other("<g/>".into())], ..Edits::new((40, 40)) };
-    assert_eq!(e.cover_at(p(7.0, 5.0)), Some(1));
-    assert_eq!(e.cover_at(p(2.0, 5.0)), Some(0));
-    assert_eq!(e.cover_at(p(30.0, 5.0)), None);
+fn the_topmost_item_is_found() {
+    let mut e = Edits::new((400, 300));
+    let cover = |area| Item::Hide { area, cover: Cover::Solid(Colour::BLACK) };
+    let shape = |outline| Item::Shape { outline, pen: PEN };
+    e.items = vec![
+        Item::Arrow { from: p(0.0, 100.0), to: p(100.0, 0.0), pen: PEN },
+        cover(r(10.0, 10.0, 100.0, 100.0)),
+        cover(r(20.0, 20.0, 60.0, 60.0)),
+        shape(Outline::Box(r(200.0, 100.0, 100.0, 100.0))),
+        shape(Outline::Ellipse(r(210.0, 110.0, 80.0, 40.0))),
+        Item::Draw { points: vec![p(350.0, 250.0)], pen: PEN },
+        Item::Other("<g/>".into()),
+        Item::Text { at: p(20.0, 250.0), text: "Hej".into(), size: 40.0, colour: Colour::BLUE, turns: 0 },
+    ];
+    assert_eq!(e.item_at(p(50.0, 52.0), 2.0), Some(0), "the arrow lies on the covers");
+    assert_eq!(e.item_at(p(30.0, 30.0), 2.0), Some(2));
+    assert_eq!(e.item_at(p(105.0, 105.0), 2.0), Some(1));
+    assert_eq!(e.item_at(p(204.0, 180.0), 2.0), Some(3), "a box by its line");
+    assert_eq!(e.item_at(p(250.0, 130.0), 2.0), None, "not by what is in it");
+    assert_eq!(e.item_at(p(250.0, 108.0), 2.0), Some(4));
+    assert_eq!(e.item_at(p(352.0, 252.0), 2.0), Some(5));
+    assert_eq!(e.item_at(p(30.0, 235.0), 2.0), Some(7));
+    assert_eq!(e.item_at(p(30.0, 285.0), 2.0), None);
+}
+
+#[test]
+fn items_are_sized_and_moved_within_the_picture() {
+    let size = (100, 50);
+    let cover = Item::Hide { area: r(0.0, 10.0, 31.0, 40.0), cover: Cover::Blur(10.0) };
+    let area = |i: Item| i.bounds().unwrap();
+    assert_eq!(area(cover.moved(500.0, -500.0, size)), r(69.0, 0.0, 31.0, 40.0));
+    assert_eq!(area(cover.moved(1.4, 0.0, size)).x, 1.0);
+    let sized = cover.with_handle(3, p(180.0, 30.4), false, size);
+    assert_eq!(sized, Item::Hide { area: r(0.0, 10.0, 100.0, 20.0), cover: Cover::Blur(8.0) });
+    assert_eq!(area(cover.with_handle(0, p(-9.0, 0.0), false, size)), r(0.0, 0.0, 31.0, 50.0));
+    // Even: a square as large as there is room for; a line level, upright or halfway.
+    assert_eq!(area(cover.with_handle(3, p(90.0, 20.0), true, size)), r(0.0, 10.0, 40.0, 40.0));
+    let arrow = Item::Arrow { from: p(10.0, 10.0), to: p(50.0, 14.0), pen: PEN };
+    let even = arrow.with_handle(1, p(60.0, 13.0), true, size);
+    assert_eq!(even, Item::Arrow { from: p(10.0, 10.0), to: p(60.0, 10.0), pen: PEN });
+    let turned = arrow.with_handle(0, p(90.0, 40.0), false, size);
+    assert_eq!(turned, Item::Arrow { from: p(90.0, 40.0), to: p(50.0, 14.0), pen: PEN });
+    // The middle stays in the picture.
+    assert_eq!(area(arrow.moved(-500.0, 0.0, size)), r(-20.0, 10.0, 40.0, 4.0));
+    let text =
+        Item::Text { at: p(5.0, 40.0), text: "Hej".into(), size: 20.0, colour: Colour::BLUE, turns: 0 };
+    assert!(matches!(text.moved(3.0, -2.0, size), Item::Text { at, .. } if at == p(8.0, 38.0)));
 }

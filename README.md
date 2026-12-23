@@ -83,18 +83,20 @@ its first picture. Pictures can also be dropped onto the window.
 | q, Ctrl+w | close |
 
 **Editing.** `e` (or Edit… in the picture menu), in the viewer or on one picture chosen in the grid,
-opens the edit page; Done or Escape goes back. Drag over what should be hidden (or `h` for a cover
-in the middle), blurred or solid; a blur can sometimes be undone by others, so take Solid for
-passwords and the like. Your file is never changed: the library keeps the edits, and you can come
-back and change them. **Save a Copy…** writes a new picture (JPEG, PNG or WebP, without metadata).
-**Send To…, Export… and the grid's thumbnails still use the picture without its edits: send a
-saved copy.**
+opens the edit page; Done or Escape goes back. Take a tool and drag or click on the picture: text, a
+part to hide, freehand drawing, an arrow, or a box, an ellipse or a line (Shift: a square, a circle,
+a straight line). A click chooses what is there, to move, size, change or remove it. A blur can
+sometimes be undone by others, so take Solid for passwords and the like. Your file is never changed:
+the library keeps the edits, and you can come back and change them. **Save a Copy…** writes a new
+picture (JPEG, PNG or WebP, without metadata). **Send To…, Export… and the grid's thumbnails still
+use the picture without its edits: send a saved copy.**
 
 | Key (edit page) | Does |
 |---|---|
-| h | a cover in the middle |
-| Space | choose the next cover |
-| arrows / Shift+arrows | move / size the chosen cover (with Ctrl by one pixel) |
+| s, t, h, d, a, b | the tools: Select, Text, Hide, Draw, Arrow, Shape |
+| Return | put one in the middle, or change the chosen text |
+| Space | choose the next item |
+| arrows / Shift+arrows | move / size the chosen item (with Ctrl by one pixel) |
 | Delete | remove it |
 | Ctrl+z / Ctrl+Shift+z | undo / redo |
 | Ctrl+s | save a copy |

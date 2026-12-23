@@ -144,6 +144,14 @@ screenshot or a picture about to be sent. The picture's file is never changed.
   so; nothing may be sent or exported that way. The library also keeps the fingerprint of the file
   that was edited: if the file has changed since, Snaps says to check the covers. Blurring can
   sometimes be undone by others; a solid cover can't.
+- **Tools:** Select, Text, Hide, Draw, Arrow, Shape (box, ellipse, line). A tool stays until another
+  is taken; what it made is chosen, to be moved, sized or changed at once (but for freehand lines,
+  so the next can start anywhere). A click chooses what is there. The choices in the bar (colour,
+  size, blurred or solid, which shape) are the chosen item's, and the next one's. Everything but
+  freehand drawing works by the keys alone.
+- **Text** is typed in a small field beside it and shows on the picture meanwhile; leaving the field
+  keeps it, whichever way.
+- **Sizes** go by the picture's longer side, so they look the same on a small and a large one.
 - **Leaving with unfinished edits asks** (keep, discard, go on), also when another picture is
   opened from outside or the window is closed.
 - **Pictures outside the library** have nowhere to keep edits: only Save a Copy… there.

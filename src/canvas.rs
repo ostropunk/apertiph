@@ -5,8 +5,10 @@ use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene, gsk};
+use gtk::{cairo, gdk, glib, graphene, gsk};
+use librsvg_rebind::{Handle, Rectangle, prelude::HandleExt};
 
+use crate::edits::Colour;
 use crate::zoom;
 
 mod imp {
@@ -19,8 +21,12 @@ mod imp {
         pub zoom: Cell<Option<f64>>,
         /// Quarter turns clockwise.
         pub turns: Cell<u32>,
-        /// A frame drawn on top, in the picture's pixels (the edit page's chosen item).
-        pub frame: Cell<Option<graphene::Rect>>,
+        /// Drawn on top of the picture, for one of its size: what is written and drawn on it, and
+        /// above that what is just being changed.
+        pub drawing: RefCell<super::Layer>,
+        pub live: RefCell<super::Layer>,
+        /// Around the edit page's chosen item, on top of that.
+        pub frame: RefCell<super::Frame>,
     }
 
     #[glib::object_subclass]
@@ -69,27 +75,105 @@ mod imp {
             let rect = graphene::Rect::new((-tw / 2.0) as f32, (-th / 2.0) as f32, tw as f32, th as f32);
             snapshot.append_scaled_texture(&tex, filter, &rect);
             snapshot.restore();
-            if let Some(f) = self.frame.get() {
-                let s = scale as f32;
-                draw_frame(snapshot, f.scale(s, s).offset_r(x as f32, y as f32));
+            let picture = graphene::Rect::new(x as f32, y as f32, dw as f32, dh as f32);
+            let view = graphene::Rect::new(0.0, 0.0, obj.width() as f32, obj.height() as f32);
+            if let Some(seen) = picture.intersection(&view) {
+                let sharp = obj.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
+                for layer in [&self.drawing, &self.live] {
+                    layer.borrow_mut().draw(snapshot, picture, seen, sharp);
+                }
             }
+            draw_frame(snapshot, &self.frame.borrow(), (x, y), scale);
         }
     }
 }
 
-/// A line around `r` with a square on each corner: amber between black, so it stands out on any
-/// picture by its brightness alone.
-fn draw_frame(snapshot: &gtk::Snapshot, r: graphene::Rect) {
-    let amber = gdk::RGBA::new(1.0, 0.69, 0.0, 1.0);
+/// A drawing, and what it looked like where it was last drawn: librsvg takes its time.
+#[derive(Default)]
+pub struct Layer {
+    drawing: Option<Handle>,
+    drawn: Option<Drawn>,
+}
+
+struct Drawn {
+    picture: graphene::Rect,
+    seen: graphene::Rect,
+    sharp: f64,
+    texture: gdk::Texture,
+}
+
+impl Layer {
+    /// `picture`: where all of the picture is; `seen`: the part in view; `sharp`: the screen's
+    /// pixels to one of the widget's.
+    fn draw(&mut self, snapshot: &gtk::Snapshot, picture: graphene::Rect, seen: graphene::Rect, sharp: f64) {
+        let Some(drawing) = &self.drawing else { return };
+        self.drawn.take_if(|d| d.picture != picture || d.seen != seen || d.sharp != sharp);
+        if self.drawn.is_none() {
+            match render(drawing, &picture, &seen, sharp) {
+                Ok(texture) => self.drawn = Some(Drawn { picture, seen, sharp, texture }),
+                Err(e) => glib::g_warning!("snaps", "the edits can't be drawn: {e}"),
+            }
+        }
+        if let Some(Drawn { texture, .. }) = &self.drawn {
+            let (w, h) = (f64::from(texture.width()) / sharp, f64::from(texture.height()) / sharp);
+            snapshot.append_texture(texture, &graphene::Rect::new(seen.x(), seen.y(), w as f32, h as f32));
+        }
+    }
+}
+
+/// The part of the drawing in view, in the screen's own pixels.
+fn render(
+    drawing: &Handle,
+    picture: &graphene::Rect,
+    seen: &graphene::Rect,
+    sharp: f64,
+) -> Result<gdk::Texture, Box<dyn std::error::Error>> {
+    let pixels = |v: f32| (f64::from(v) * sharp).ceil().max(1.0) as i32;
+    let (w, h) = (pixels(seen.width()), pixels(seen.height()));
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h)?;
+    {
+        let cr = cairo::Context::new(&surface)?;
+        cr.scale(sharp, sharp);
+        cr.translate(-f64::from(seen.x()), -f64::from(seen.y()));
+        let [x, y, w, h] = [picture.x(), picture.y(), picture.width(), picture.height()].map(f64::from);
+        drawing.render_document(&cr, &Rectangle::new(x, y, w, h))?;
+    }
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from(&*surface.data()?);
+    // Cairo's pixels are numbers: which byte comes first goes by the machine.
+    let format = if cfg!(target_endian = "little") {
+        gdk::MemoryFormat::B8g8r8a8Premultiplied
+    } else {
+        gdk::MemoryFormat::A8r8g8b8Premultiplied
+    };
+    Ok(gdk::MemoryTexture::new(w, h, format, &bytes, stride).upcast())
+}
+
+/// A line around something in the picture and the squares to size it by, in the picture's pixels.
+#[derive(Default)]
+pub struct Frame {
+    pub around: Option<graphene::Rect>,
+    pub handles: Vec<graphene::Point>,
+}
+
+/// Amber between black, so it stands out on any picture by its brightness alone.
+fn draw_frame(snapshot: &gtk::Snapshot, frame: &Frame, (x, y): (f64, f64), scale: f64) {
+    let (x, y, s) = (x as f32, y as f32, scale as f32);
+    let [r, g, b] = Colour::AMBER.0.map(|v| f32::from(v) / 255.0);
+    let amber = gdk::RGBA::new(r, g, b, 1.0);
     let border = |r: &graphene::Rect, width: f32, colour: gdk::RGBA| {
         snapshot.append_border(&gsk::RoundedRect::from_rect(*r, 0.0), &[width; 4], &[colour; 4]);
     };
-    border(&r.inset_r(-3.0, -3.0), 4.0, gdk::RGBA::BLACK);
-    border(&r.inset_r(-2.0, -2.0), 2.0, amber);
-    for (x, y) in [(0.0, 0.0), (r.width(), 0.0), (0.0, r.height()), (r.width(), r.height())] {
-        let at = |half: f32| graphene::Rect::new(r.x() + x - half, r.y() + y - half, half * 2.0, half * 2.0);
-        snapshot.append_color(&gdk::RGBA::BLACK, &at(6.0));
-        snapshot.append_color(&amber, &at(4.0));
+    if let Some(r) = frame.around {
+        let r = r.scale(s, s).offset_r(x, y);
+        border(&r.inset_r(-3.0, -3.0), 4.0, gdk::RGBA::BLACK);
+        border(&r.inset_r(-2.0, -2.0), 2.0, amber);
+    }
+    for p in &frame.handles {
+        let (x, y) = (p.x() * s + x, p.y() * s + y);
+        let square = |half: f32| graphene::Rect::new(x - half, y - half, half * 2.0, half * 2.0);
+        snapshot.append_color(&gdk::RGBA::BLACK, &square(6.0));
+        snapshot.append_color(&amber, &square(4.0));
     }
 }
 
@@ -124,8 +208,19 @@ impl Canvas {
         Some((edge(vw, w), edge(vh, h), scale))
     }
 
-    pub fn set_frame(&self, frame: Option<graphene::Rect>) {
-        self.imp().frame.set(frame);
+    pub fn set_drawing(&self, drawing: Option<Handle>) {
+        self.imp().drawing.replace(Layer { drawing, drawn: None });
+        self.queue_draw();
+    }
+
+    /// Above that, what is just being changed.
+    pub fn set_live(&self, drawing: Option<Handle>) {
+        self.imp().live.replace(Layer { drawing, drawn: None });
+        self.queue_draw();
+    }
+
+    pub fn set_frame(&self, frame: Frame) {
+        self.imp().frame.replace(frame);
         self.queue_draw();
     }
 
