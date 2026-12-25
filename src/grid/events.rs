@@ -57,7 +57,7 @@ impl LibraryView {
             }
             let Some(place) = sel.selected_item().and_then(|o| place_of(&o)) else { return };
             let Some(view) = place.view() else { return };
-            *v.current.borrow_mut() = (view, place.label());
+            v.go_to_place(view, place.label());
             v.update_remove_button();
             v.show_chosen_place();
         });
@@ -68,28 +68,6 @@ impl LibraryView {
                 v.tab_chosen(tab);
             }
         });
-        // What is shown in the grid's place, or a button there, changed: the focus follows, once it
-        // is on screen (a widget that isn't can't take it).
-        let weak = Rc::downgrade(self);
-        let changed = move || {
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(v) = weak.upgrade() {
-                    v.keep_focus();
-                }
-            });
-        };
-        let c = changed.clone();
-        self.stack.connect_visible_child_notify(move |_| c());
-        let c = changed.clone();
-        self.split.connect_collapsed_notify(move |_| c());
-        // Between the sidebar and the grid, when only one of them shows: the focus goes along.
-        let weak = Rc::downgrade(self);
-        self.split.connect_show_content_notify(move |split| {
-            let Some(v) = weak.upgrade().filter(|_| split.is_collapsed()) else { return };
-            glib::idle_add_local_once(move || v.focus_grid());
-        });
-        self.new_album.connect_visible_notify(move |_| changed());
         // As many columns as fit, and no more: GTK keeps about 32 rows of `max-columns` cells
         // alive, and with room for 30 columns a folder's every picture got a cell at once.
         if let Some(adj) = self.grid.hadjustment() {
@@ -208,6 +186,12 @@ impl LibraryView {
             match change {
                 Change::Roots(roots) => v.roots_added(roots),
                 Change::Files { moved, .. } => v.target.borrow_mut().files_renamed(moved),
+                Change::Deleted(paths) => v.target.borrow_mut().user_deleted(paths),
+                Change::Undone { moved, paths, from_trash } => {
+                    let mut target = v.target.borrow_mut();
+                    target.files_renamed(moved);
+                    target.undo_brought_back(paths, *from_trash);
+                }
                 Change::Turned { done, .. } => v.thumbs_changed(done),
                 _ => {}
             }

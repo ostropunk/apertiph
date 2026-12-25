@@ -542,6 +542,11 @@ impl Viewer {
             match change {
                 Change::Marks => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
+                Change::Deleted(removed) => v.files_changed(&[], removed),
+                Change::Undone { moved, .. } => {
+                    v.files_changed(moved, &[]);
+                    v.refresh_info();
+                }
                 Change::Roots(_) => {}
                 Change::Turned { done, after, failed, by, viewer } => {
                     v.files_turned(done, after, failed, *by, *viewer)

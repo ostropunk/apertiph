@@ -100,14 +100,28 @@ the library: Snaps then is just a viewer.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
   (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
   shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
-  (also read out by a screen reader). One at a time: the latest takes the place of the one before.
-- **An action is only for pictures the user chose or moved to, and sees.** The choice and the focus
-  stay with their pictures when the list changes (new files, another order or place, Undo). When
-  such a picture isn't in the list any more, no other takes its place: the action is not done and
-  Snaps says "Choose a picture first" until the user has chosen or moved; if the picture comes back,
-  so does its choice. With only a part of the choice left, or the picture out of sight (it is
-  scrolled to), it says so and does it when repeated; likewise for a key pressed just as a slideshow
-  went on.
+  (also read out by a screen reader).
+- **What an action is for** (one rule, in `grid/target.rs`): the pictures that are chosen and belong
+  to the place shown now, else the picture with the focus. Focus and choice belong to pictures, not
+  to places in the list.
+  - The choice ends when the user goes to another tab or place, where the first picture gets the
+    focus. It stays when the same place is read again (new files), sorted, or changed by Undo. (A
+    place that goes away by itself, such as "5 stars" without any, isn't the user's doing.)
+  - A single chosen picture has the focus: whatever moves one moves the other, so that what a screen
+    reader says is what is hit. Only Ctrl with an arrow moves the focus alone, on the way to choosing
+    more; an action before that does nothing, and Snaps says which picture is chosen and which has the
+    focus.
+  - After the user's own Delete, the next picture has the focus and is chosen (the one before, after
+    the last), as if it had been clicked. Not after one that failed, in whole or in part, or was
+    cancelled.
+  - When the picture goes otherwise (rated out of the filter, taken out of the album, gone from the
+    disk), the next one gets the focus but isn't chosen: an action does nothing until the user has
+    chosen or moved ("Choose a picture first"). If the picture comes back before that, so does its
+    choice.
+  - Undo gives both to the pictures it brings back.
+  - With only a part of the choice left, or none of it in sight (it is scrolled to), Snaps says so and does it when the key is pressed again; likewise for a key
+    pressed just as a slideshow went on.
+- **One message at a time:** the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it

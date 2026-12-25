@@ -5,6 +5,7 @@ mod actions;
 mod build;
 mod cells;
 mod events;
+mod focus;
 mod list_change;
 mod places;
 mod target;
@@ -33,9 +34,6 @@ use crate::library::{self, FolderNode, Picture, View};
 use crate::organise::{self, Change, Organiser};
 use crate::scanner::{Command, Event, Scanner};
 use crate::{thumbs, ui};
-
-/// A frame is made within this (µs).
-const FRAME_TAKES: i64 = 200_000;
 
 /// What the ☰ menu is made for.
 #[derive(Default, PartialEq)]
@@ -88,6 +86,7 @@ type OpenFn = Box<dyn Fn(Vec<PathBuf>, usize)>;
 
 pub struct LibraryView {
     pub page: adw::NavigationPage,
+    itself: std::rc::Weak<LibraryView>,
     window: adw::ApplicationWindow,
     conn: Rc<Connection>,
     organiser: Rc<Organiser>,
@@ -109,13 +108,9 @@ pub struct LibraryView {
     new_album: gtk::Button,
     welcome_button: gtk::Button,
     grid_focused: Cell<bool>,
-    /// What an action is for, through every change of the list.
+    /// The choice and the focus, as the rule has them (see `focus`).
     target: RefCell<Target>,
-    is_changing_list: Cell<bool>,
-    /// The window's frame when the list last changed: GTK may move the focus until the next is made.
-    list_changed_at: Cell<i64>,
-    /// The focus was last in a menu, a dialog or a message, which give it back when they close.
-    is_focus_away: Cell<bool>,
+    watch: focus::Watch,
     /// What the grid shows, and its name.
     current: RefCell<(View, String)>,
     sort: Cell<library::Sort>,
@@ -197,7 +192,8 @@ impl LibraryView {
         tabs.set_visible_child_name(tab.key());
         side_page.set_title(&tab.title());
 
-        let view = Rc::new(LibraryView {
+        let view = Rc::new_cyclic(|itself| LibraryView {
+            itself: itself.clone(),
             page,
             window: window.clone(),
             conn,
@@ -220,9 +216,7 @@ impl LibraryView {
             welcome_button,
             grid_focused: Cell::new(false),
             target: RefCell::default(),
-            is_changing_list: Cell::new(false),
-            list_changed_at: Cell::new(0),
-            is_focus_away: Cell::new(false),
+            watch: focus::Watch::default(),
             current: RefCell::new((View::All, t!("place.all"))),
             sort: Cell::new(crate::settings::sort()),
             album_actions: [
@@ -256,28 +250,7 @@ impl LibraryView {
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
         view.connect(events, thumbs_rx);
-        let weak = Rc::downgrade(&view);
-        view.grid_sel.connect_selection_changed(move |sel, _, _| {
-            if let Some(v) = weak.upgrade() {
-                if v.is_changing_list.get() {
-                    return;
-                }
-                // Sub-folders' tiles are never chosen (Ctrl+A and the rubber band take them in).
-                let tiles = v.tile_count();
-                if (0..tiles).any(|i| sel.is_selected(i)) {
-                    sel.unselect_range(0, tiles);
-                    return;
-                }
-                v.target.borrow_mut().choice_was_made();
-                v.update_controls();
-            }
-        });
-        let weak = Rc::downgrade(&view);
-        view.window.connect_focus_widget_notify(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.focus_changed();
-            }
-        });
+        view.connect_focus();
         view.refresh();
         view
     }
@@ -482,6 +455,7 @@ impl LibraryView {
         }
         let old = self.tab.replace(tab);
         self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
+        self.leave_place();
         if let Some(last) = self.last_view.borrow().get(&tab).cloned() {
             *self.current.borrow_mut() = last;
         }
@@ -500,7 +474,7 @@ impl LibraryView {
             self.side_page.set_title(&tab.title());
             crate::settings::set_tab(tab.key());
         }
-        *self.current.borrow_mut() = (view, label);
+        self.go_to_place(view, label);
         self.refresh();
     }
 
@@ -572,89 +546,6 @@ impl LibraryView {
         }
     }
 
-    /// The grid shows `items`: only what differs changes (so it stays where it is scrolled to), and
-    /// the choice and the focus stay with their pictures.
-    fn set_items(&self, items: Vec<Shown>) {
-        let old: Vec<Shown> = (0..self.pictures.n_items())
-            .filter_map(|i| self.pictures.item(i))
-            .filter_map(|o| Shown::of(&o))
-            .collect();
-        if old == items {
-            return;
-        }
-        let paths: Vec<&Path> = items.iter().map(Shown::path).collect();
-        let before: Vec<&Path> = old.iter().map(Shown::path).collect();
-        let chosen = self.selected_paths();
-        let had_focus = self.focused_item().is_some();
-        self.is_changing_list.set(true);
-        for change in list_change::changes(&before, &paths) {
-            let added: Vec<glib::BoxedAnyObject> =
-                items[change.added].iter().cloned().map(Shown::object).collect();
-            self.pictures.splice(change.at as u32, change.removed as u32, &added);
-        }
-        // Those that stay, with other marks or previews.
-        for (i, new) in items.iter().enumerate() {
-            let i = i as u32;
-            let Some(item) = self.pictures.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-            match new {
-                _ if Shown::of(item.upcast_ref()).as_ref() == Some(new) => {}
-                // In its item, without telling the list: that costs the more, the more there are
-                // (seconds for 5,000 pictures).
-                Shown::Picture(p) => drop(item.replace(p.clone())),
-                Shown::Folder(_) => self.pictures.splice(i, 1, &[new.clone().object()]),
-            }
-        }
-        let choose = self.target.borrow_mut().list_changes(chosen, &paths.iter().copied().collect());
-        let positions = gtk::Bitset::new_empty();
-        for (i, path) in paths.iter().enumerate() {
-            if choose.contains(*path) {
-                positions.add(i as u32);
-            }
-        }
-        if !self.grid_sel.selection().equals(&positions) {
-            self.grid_sel.set_selection(&positions, &gtk::Bitset::new_range(0, paths.len() as u32));
-        }
-        let focus = self.target.borrow().focus().map(Path::to_path_buf);
-        let place = focus.as_deref().and_then(|f| paths.iter().position(|p| *p == f));
-        if let Some(place) = place.filter(|_| had_focus && self.focused_path() != focus) {
-            self.grid.scroll_to(place as u32, gtk::ListScrollFlags::FOCUS, None);
-        }
-        self.list_changed_at.set(self.frame());
-        self.is_changing_list.set(false);
-        self.target.borrow_mut().focus_landed(self.focused_path().as_deref());
-        self.refresh_marks();
-        self.update_controls();
-    }
-
-    /// The number of the window's latest frame.
-    fn frame(&self) -> i64 {
-        self.window.frame_clock().map_or(0, |c| c.frame_counter())
-    }
-
-    /// The focus went elsewhere in the window. It isn't the user who moved it to a picture when a
-    /// menu closes, nor until the frame after a change of the list is made (GTK moves it then).
-    fn focus_changed(&self) {
-        if self.is_changing_list.get() {
-            return;
-        }
-        let Some(path) = self.focused_path() else {
-            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) {
-                let is_in_menu = focus.ancestor(gtk::Popover::static_type()).is_some();
-                self.is_focus_away.set(is_in_menu || !focus.is_ancestor(&self.page));
-            }
-            return;
-        };
-        let was_away = self.is_focus_away.replace(false);
-        let frames = self.frame() - self.list_changed_at.get();
-        let since = self.window.frame_clock().map_or(0, |c| glib::monotonic_time() - c.frame_time());
-        let mut target = self.target.borrow_mut();
-        if was_away || frames <= 0 || frames <= 2 && since < FRAME_TAKES {
-            target.focus_landed(Some(&path));
-        } else {
-            target.focus_is_at(&path, self.chosen_pictures() > 0);
-        }
-    }
-
     /// The tiles of a folder's sub-folders (those with pictures, in them or further down).
     fn folder_tiles(&self, folder: &Path, sort: library::Sort) -> Vec<FolderTile> {
         let Ok(Some(node)) = library::folder_node(&self.conn, folder) else { return vec![] };
@@ -675,75 +566,5 @@ impl LibraryView {
         (0..self.pictures.n_items())
             .take_while(|&i| self.pictures.item(i).and_then(|o| folder_of(&o)).is_some())
             .count() as u32
-    }
-
-    /// After the window is shown: the focus to where the user starts.
-    pub fn take_focus(&self) {
-        self.grid_focused.set(self.pictures.n_items() > 0);
-        self.focus_grid();
-    }
-
-    /// The focus to the grid; without pictures, to what can be used instead: the page's own
-    /// button, the sidebar, or the tabs.
-    pub fn focus_grid(&self) {
-        match self.stack.visible_child_name().as_deref() {
-            _ if self.split.is_collapsed() && !self.split.shows_content() => self.sidebar_list.grab_focus(),
-            Some("grid") => self.grid.grab_focus(),
-            Some("welcome") => self.welcome_button.grab_focus(),
-            _ if self.new_album.get_visible() => self.new_album.grab_focus(),
-            _ if self.sidebar_sel.n_items() > 0 => self.sidebar_list.grab_focus(),
-            _ => {
-                let forward = gtk::DirectionType::TabForward;
-                self.switcher.child_focus(forward) || self.tab_bar.child_focus(forward)
-            }
-        };
-    }
-
-    /// From the viewer: the focus to the picture shown last, if the grid shows it. A single chosen
-    /// picture gives its choice over to it (the one chosen is most often the one that was opened),
-    /// so what the actions are for is where the focus is.
-    pub fn come_back_to(&self, last: Option<&Path>) {
-        self.catch_up();
-        let shown = |i: &u32| {
-            self.pictures
-                .item(*i)
-                .and_then(|o| picture_of(&o))
-                .is_some_and(|p| Some(p.path.as_path()) == last)
-        };
-        let pos = last.and_then(|_| (0..self.pictures.n_items()).find(shown));
-        let Some(pos) = pos.filter(|_| self.stack.visible_child_name().as_deref() == Some("grid")) else {
-            return self.focus_grid();
-        };
-        if let Some(last) = last {
-            self.target.borrow_mut().user_moved_to(last, self.chosen_pictures() > 0);
-        }
-        let mut how = gtk::ListScrollFlags::FOCUS;
-        if self.grid_sel.selection().size() == 1 {
-            how |= gtk::ListScrollFlags::SELECT;
-        }
-        self.grid.grab_focus(); // (scroll_to alone moves it only once the page is up)
-        self.grid.scroll_to(pos, how, None);
-    }
-
-    /// The grid gave way to the page in its place, or came back: where the focus was may be hidden
-    /// now, or hold nothing any more. With the focus nowhere no key works, not even those for the
-    /// tabs: it goes to `focus_grid`'s place.
-    pub(super) fn keep_focus(&self) {
-        if !self.page.is_mapped() {
-            return;
-        }
-        let is_usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| {
-            let is_in_sidebar = f == self.sidebar_list || f.is_ancestor(&self.sidebar_list);
-            let is_nothing_there = is_in_sidebar && self.sidebar_sel.n_items() == 0
-                // (An empty page's scrolled window takes the focus, without a name.)
-                || !self.grid.is_mapped() && f.is_ancestor(&self.stack);
-            // (When the grid hides, GTK may have moved it on to a toast.)
-            let is_in_toast =
-                f.ancestor(adw::ToastOverlay::static_type()).is_some() && !f.is_ancestor(&self.page);
-            f.is_mapped() && !is_nothing_there && !is_in_toast
-        });
-        if !is_usable {
-            self.focus_grid();
-        }
     }
 }

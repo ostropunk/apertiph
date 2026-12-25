@@ -56,7 +56,7 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | F2 | rename |
 | Ctrl+Shift+c / Ctrl+Shift+m | copy / move to a folder |
 | Ctrl+Shift+s | send to (the phone, the clipboard …): see Send To below |
-| Delete | move to the trash (asks first) |
+| Delete | move to the trash (asks first); in the grid the next picture is chosen then |
 
 Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
 thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
@@ -226,7 +226,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which
-  shows nothing on the desktop: what an action is for while the list changes, large
+  shows nothing on the desktop: what an action is for while the list changes, Delete and Undo, large
   text and little room, the slideshow, messages.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 

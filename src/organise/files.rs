@@ -102,7 +102,10 @@ impl Organiser {
                 None => t!("files.trashed", pictures = which(&removed, removed.len())),
             };
             o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
-            o.changed(Change::Files { moved: vec![], removed });
+            o.changed(match error {
+                None => Change::Deleted(removed),
+                Some(_) => Change::Files { moved: vec![], removed },
+            });
         });
     }
 

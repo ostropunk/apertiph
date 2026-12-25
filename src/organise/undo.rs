@@ -154,13 +154,20 @@ impl Organiser {
     fn take_back(self: &Rc<Self>, d: Done) {
         let undone = t!("undo.undone", text = d.text);
         let conn = &self.conn;
-        let marks = |o: &Rc<Self>, r: rusqlite::Result<()>, paths: &[PathBuf]| match r {
+        let changed = |r: rusqlite::Result<()>, paths: &[PathBuf]| match &r {
             Ok(()) => {
-                o.tell(&undone);
-                o.changed(Change::Marks);
-                o.write_sidecars(paths, None);
+                self.tell(&undone);
+                self.changed(Change::Undone { moved: vec![], paths: paths.to_vec(), from_trash: false });
             }
-            Err(e) => o.tell(&t!("undo.couldnt", error = e)),
+            Err(e) => self.tell(&t!("undo.couldnt", error = e)),
+        };
+        // What the sidecars have too.
+        let marks = |r: rusqlite::Result<()>, paths: &[PathBuf]| {
+            let is_done = r.is_ok();
+            changed(r, paths);
+            if is_done {
+                self.write_sidecars(paths, None);
+            }
         };
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
@@ -168,21 +175,21 @@ impl Organiser {
                 let r = by_value(&before)
                     .iter()
                     .try_for_each(|(n, paths)| library::set_rating(conn, paths, *n).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                marks(r, &paths_of(before));
             }
             Step::Favourite(before) => {
                 let r = by_value(&before)
                     .iter()
                     .try_for_each(|(on, paths)| library::set_favourite(conn, paths, *on).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                marks(r, &paths_of(before));
             }
             Step::Tagged { name, paths } => {
                 let r = library::remove_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                marks(r, &paths);
             }
             Step::Untagged { name, paths } => {
                 let r = library::add_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                marks(r, &paths);
             }
             Step::IntoAlbum { album, paths, made } => {
                 let r = library::remove_from_album(conn, album, &paths).and_then(|_| {
@@ -190,11 +197,11 @@ impl Organiser {
                     let empty = library::albums(conn)?.iter().any(|a| a.id == album && a.count == 0);
                     if made && empty { library::delete_album(conn, album) } else { Ok(()) }
                 });
-                marks(self, r, &[]);
+                changed(r, &[]);
             }
             Step::OutOfAlbum { album, places } => {
                 let r = library::put_back_in_album(conn, album, &places);
-                marks(self, r, &[]);
+                changed(r, &paths_of(places));
             }
             Step::Moved(pairs) => self.move_back(pairs, undone),
             Step::Copied(copies) => self.trash_quietly(copies, undone),
@@ -239,7 +246,8 @@ impl Organiser {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
-            o.changed(Change::Files { moved, removed: vec![] });
+            let paths = moved.iter().map(|(_, to)| to.clone()).collect();
+            o.changed(Change::Undone { moved, paths, from_trash: false });
         });
     }
 
@@ -278,7 +286,7 @@ impl Organiser {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
-            o.changed(Change::Marks);
+            o.changed(Change::Undone { moved: vec![], paths: back, from_trash: true });
         });
     }
 }

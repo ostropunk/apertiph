@@ -108,6 +108,18 @@ impl LibraryView {
                 }
             });
             b.add_controller(press);
+            // A click on a sub-folder's tile, which can't be chosen, leaves nothing chosen, as one on
+            // a picture leaves only that.
+            let click = gtk::GestureClick::new();
+            let (w, it) = (weak.clone(), item.downgrade());
+            click.connect_pressed(move |g, _, _, _| {
+                let is_plain = (g.current_event_state() & gtk::accelerator_get_default_mod_mask()).is_empty();
+                let (Some(v), Some(it)) = (w.upgrade(), it.upgrade().filter(|_| is_plain)) else { return };
+                if it.item().is_some_and(|o| folder_of(&o).is_some()) {
+                    v.grid_sel.unselect_all();
+                }
+            });
+            b.add_controller(click);
             item.set_child(Some(&b));
             if let Some(v) = weak.upgrade() {
                 let mut cells = v.cells.borrow_mut();
@@ -260,7 +272,9 @@ impl LibraryView {
             return;
         }
         if let Some(f) = self.pictures.item(pos).and_then(|o| folder_of(&o)) {
+            self.grid_sel.unselect_all();
             self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+            self.settle();
             self.menu_over(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
             return;
         }
@@ -270,6 +284,7 @@ impl LibraryView {
         // The keys go on from here once the menu closes.
         self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.grid.grab_focus();
+        self.settle();
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
         self.menu_over(cell, &crate::organise::picture_menu(self.in_album(), true, misnamed), x, y);
     }
@@ -280,44 +295,6 @@ impl LibraryView {
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let Some(at) = widget.as_ref().compute_point(&self.grid, &point) else { return };
         crate::organise::popup_menu(&self.grid, menu, at.x() as f64, at.y() as f64);
-    }
-
-    /// The grid's picture (or folder) with the focus.
-    pub(super) fn focused_item(&self) -> Option<gtk::ListItem> {
-        let focus = gtk::prelude::GtkWindowExt::focus(&self.window)?;
-        let holds = |item: &gtk::ListItem| {
-            item.child().is_some_and(|c| c.is_ancestor(&focus) || c == focus || focus.is_ancestor(&c))
-        };
-        let found = self.cells.borrow().iter().filter_map(|c| c.upgrade()).find(holds);
-        found.filter(|_| focus.is_ancestor(&self.grid))
-    }
-
-    /// The path of the picture or folder with the focus.
-    pub(super) fn focused_path(&self) -> Option<PathBuf> {
-        let shown = Shown::of(&self.focused_item()?.item()?)?;
-        Some(shown.path().to_path_buf())
-    }
-
-    /// Where in the grid a picture or folder is.
-    pub(super) fn place_in_grid(&self, path: &Path) -> Option<u32> {
-        let is_it = |o: glib::Object| Shown::of(&o).is_some_and(|s| s.path() == path);
-        (0..self.pictures.n_items()).find(|&i| self.pictures.item(i).is_some_and(is_it))
-    }
-
-    /// Whether at least half of a picture can be seen (or as much as the grid has room for).
-    pub(super) fn is_in_sight(&self, path: &Path) -> bool {
-        let cells = self.cells.borrow();
-        let is_it =
-            |item: &gtk::ListItem| item.item().and_then(|o| picture_of(&o)).is_some_and(|p| p.path == path);
-        let Some(cell) = cells.iter().filter_map(|c| c.upgrade()).find(is_it).and_then(|i| i.child()) else {
-            return false;
-        };
-        let Some(bounds) = cell.compute_bounds(&self.grid).filter(|_| cell.is_mapped()) else {
-            return false;
-        };
-        let height = self.grid.height() as f32;
-        let seen = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
-        seen >= bounds.height().min(height) / 2.0
     }
 
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
@@ -348,6 +325,7 @@ impl LibraryView {
         if self.chosen_pictures() == 0 {
             let Some(item) = self.focused_item() else { return false };
             self.grid_sel.select_item(item.position(), true);
+            self.settle();
         }
         let misnamed = crate::organise::any_misnamed(&paths);
         let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);

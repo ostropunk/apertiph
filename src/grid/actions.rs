@@ -1,8 +1,6 @@
 //! The library page's own actions (`library.…`): add and remove folders, albums, select all.
 
-use super::target::{ActionFor, InGrid};
 use super::*;
-use crate::fsx::name_of;
 use crate::library::transfer;
 
 /// What a folder menu item does with the folder and its pictures.
@@ -183,7 +181,7 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             let _ = library::delete_album(&v.conn, id);
             if v.current.borrow().0 == View::Album(id) {
-                *v.current.borrow_mut() = (View::All, t!("place.all"));
+                v.go_to_place(View::All, t!("place.all"));
             }
             v.organiser.tell(&t!("albums.deleted", name = name));
             v.refresh();
@@ -209,7 +207,7 @@ impl LibraryView {
     }
 
     /// The first `n` of the pictures chosen.
-    fn first_selected(&self, n: u64) -> Vec<PathBuf> {
+    pub(super) fn first_selected(&self, n: u64) -> Vec<PathBuf> {
         let sel = self.grid_sel.selection();
         (0..sel.size().min(n))
             .filter_map(|i| self.pictures.item(sel.nth(i as u32)))
@@ -218,42 +216,9 @@ impl LibraryView {
             .collect()
     }
 
-    /// The pictures an action is for: those chosen, else the one with the focus. Err: what to say
-    /// instead of doing it (see `target`).
-    pub(super) fn target_paths(&self) -> Result<Vec<PathBuf>, String> {
-        let chosen = self.selected_paths();
-        let is_any_chosen = !chosen.is_empty();
-        let focused = self.focused_item().and_then(|i| i.item()).and_then(|o| Shown::of(&o));
-        let action = self.target.borrow_mut().action_for(InGrid {
-            chosen,
-            focused: focused.as_ref().map(Shown::path),
-            is_folder_focused: matches!(focused, Some(Shown::Folder(_))),
-            is_in_sight: &|p| self.is_in_sight(p),
-        });
-        match action {
-            ActionFor::These(paths) => {
-                if !is_any_chosen {
-                    // Its frame shows which one it is, also after a click (which hides the frame).
-                    self.window.set_focus_visible(true);
-                }
-                Ok(paths)
-            }
-            ActionFor::ScrollTo(path) => {
-                if let Some(place) = self.place_in_grid(&path) {
-                    self.grid.grab_focus();
-                    self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
-                }
-                self.window.set_focus_visible(true);
-                Err(t!("marks.wasnt_in_sight", name = name_of(&path)))
-            }
-            ActionFor::PartLeft { left, chosen } => Err(tn!("marks.part_left", left, chosen = chosen)),
-            ActionFor::Nothing => Err(t!("marks.choose_first")),
-        }
-    }
-
     pub(super) fn add_root(&self, path: PathBuf) {
         // Afterwards, all pictures: the new ones among them.
-        *self.current.borrow_mut() = (View::All, t!("place.all"));
+        self.go_to_place(View::All, t!("place.all"));
         self.scanner.send(Command::AddRoot(path));
     }
 
@@ -336,7 +301,7 @@ impl LibraryView {
                 return;
             }
             let Some(v) = weak.upgrade() else { return };
-            *v.current.borrow_mut() = (View::All, t!("place.all"));
+            v.go_to_place(View::All, t!("place.all"));
             v.scanner.send(Command::RemoveRoot(node.path));
         });
     }

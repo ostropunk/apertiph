@@ -1,6 +1,6 @@
 #!/bin/sh
 # The tests that need a real window, named `window_…`: the grid (src/grid/window_tests.rs: what an
-# action is for while a menu is open and the list changes, the layout in little room),
+# action is for while a menu is open and the list changes, Delete and Undo, the layout in little room),
 # the viewer and the messages. Nothing shows on the desktop: the windows are on GTK's broadway backend
 # (gtk4-broadwayd, on 127.0.0.1), with a home, a runtime folder and a D-Bus of their own, and all of it
 # ends with the script. Needs dbus-run-session.

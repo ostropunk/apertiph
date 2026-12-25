@@ -69,6 +69,40 @@ impl Opened {
         glib::timeout_future(A_MOMENT).await;
     }
 
+    /// The choice and the focus are on this picture alone, and actions are for it.
+    #[track_caller]
+    fn assert_all_on(&self, path: &Path) {
+        assert_eq!(self.view.selected_paths(), [path]);
+        assert_eq!(self.view.focused_path().as_deref(), Some(path));
+        assert_eq!(self.view.target_paths(), Ok(vec![path.to_path_buf()]));
+    }
+
+    fn act(&self, name: &str) {
+        self.view.page.activate_action(&format!("pic.{name}"), None).unwrap();
+    }
+
+    /// Presses a button by its text, and waits for what it does.
+    async fn press(&self, label: &str) {
+        let is_it = |w: &gtk::Widget| {
+            w.is_mapped()
+                && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))
+        };
+        let button = find(self.window.upcast_ref(), &is_it).and_downcast::<gtk::Button>();
+        button.unwrap_or_else(|| panic!("a button “{label}”")).emit_clicked();
+        glib::timeout_future(A_MOMENT).await;
+    }
+
+    async fn delete(&self) {
+        self.act("trash");
+        glib::timeout_future(A_MOMENT).await;
+        self.press(&t!("menu.trash")).await;
+    }
+
+    async fn undo(&self) {
+        self.act("undo");
+        glib::timeout_future(A_MOMENT).await;
+    }
+
     /// The pictures leave the library, as when another program took them away.
     fn take_away(&self, paths: &[PathBuf]) {
         library::mark_missing(&self.view.conn, paths).unwrap();
@@ -108,6 +142,19 @@ fn window_grid_actions_keep_to_their_pictures() {
         assert!(paths[4..].iter().all(|p| !o.is_favourite(p)));
         assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));
 
+        // The same with the others in another order: the focus comes back to a cell that has any of
+        // them now.
+        let order = |reverse| library::Sort { by: library::SortBy::Name, reverse };
+        o.open_menu_on(&paths[8]);
+        library::mark_missing(&view.conn, &paths[8..9]).unwrap();
+        view.set_sort(order(true));
+        glib::timeout_future(A_MOMENT).await;
+        o.close_menu().await;
+        assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));
+        assert_eq!(view.focused_path().as_deref(), view.target.borrow().focus());
+        view.set_sort(order(false));
+        glib::timeout_future(A_MOMENT).await;
+
         // Two chosen, and one of them goes: said first, then done for the one left.
         o.choose(4);
         view.grid_sel.select_item(5, false);
@@ -116,6 +163,17 @@ fn window_grid_actions_keep_to_their_pictures() {
         o.take_away(&two[..1]);
         assert_eq!(view.target_paths(), Err(tn!("marks.part_left", 1, chosen = 2)));
         assert_eq!(view.target_paths(), Ok(two[1..].to_vec()));
+
+        // The same when the others come in another order.
+        o.choose(6);
+        view.grid_sel.select_item(7, false);
+        let two = view.target_paths().unwrap();
+        library::mark_missing(&view.conn, &two[..1]).unwrap();
+        view.set_sort(order(true));
+        glib::timeout_future(A_MOMENT).await;
+        assert_eq!(view.target_paths(), Err(tn!("marks.part_left", 1, chosen = 2)));
+        view.set_sort(order(false));
+        glib::timeout_future(A_MOMENT).await;
 
         // Out of sight: scrolled to first.
         o.choose(4);
@@ -143,5 +201,83 @@ fn window_grid_actions_keep_to_their_pictures() {
             assert_eq!(o.window.width(), width, "the window is as wide as it was asked to be");
             o.window.destroy();
         }
+    });
+}
+
+#[test]
+fn window_grid_choice_and_focus_stay_together() {
+    let folder = TempDir::new("grid");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let o = Opened::new(app, &path, 1200).await;
+        let (view, paths) = (&o.view, &o.paths);
+
+        // After Delete the next picture; Undo, back to the one restored.
+        o.choose(3);
+        o.delete().await;
+        assert!(!paths[3].exists());
+        o.assert_all_on(&paths[4]);
+        o.choose(4); // (p05)
+        o.delete().await;
+        o.assert_all_on(&paths[6]);
+        o.undo().await;
+        o.assert_all_on(&paths[5]);
+        o.undo().await;
+        o.assert_all_on(&paths[3]);
+        // Asked, and not wanted.
+        o.act("trash");
+        glib::timeout_future(A_MOMENT).await;
+        o.press(&t!("common.cancel")).await;
+        o.assert_all_on(&paths[3]);
+        // The last one: the one before.
+        o.choose(39);
+        glib::timeout_future(A_MOMENT).await;
+        o.delete().await;
+        o.assert_all_on(&paths[38]);
+        o.undo().await;
+
+        // One goes, and the user chooses the one that got the focus, which doesn't move then. The
+        // first comes back: the focus stays.
+        o.choose(3);
+        glib::timeout_future(A_MOMENT).await;
+        o.take_away(&paths[3..4]);
+        glib::timeout_future(A_MOMENT).await;
+        assert_eq!(view.focused_path().as_ref(), Some(&paths[4]));
+        assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));
+        view.grid_sel.select_item(3, true);
+        glib::timeout_future(A_MOMENT).await;
+        library::came_back(&view.conn, &paths[3..4]).unwrap();
+        view.refresh();
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[4]);
+
+        // A single choice made without the focus (the rubber band): that comes along.
+        view.grid_sel.select_item(7, true);
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[7]);
+        // The focus alone (Ctrl and an arrow): nothing is done.
+        view.grid.scroll_to(8, gtk::ListScrollFlags::FOCUS, None);
+        glib::timeout_future(A_MOMENT).await;
+        assert!(view.target_paths().is_err() && view.target_paths().is_err());
+
+        // Another order: they stay on their picture, wherever it is now.
+        o.choose(7);
+        view.set_sort(library::Sort { by: library::SortBy::Name, reverse: true });
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[7]);
+        view.set_sort(library::Sort { by: library::SortBy::Name, reverse: false });
+        glib::timeout_future(A_MOMENT).await;
+        // Another place, with the same pictures: nothing is chosen, and the first has the focus.
+        view.grid_sel.select_item(8, false);
+        view.show_folder(&path).unwrap();
+        glib::timeout_future(A_MOMENT).await;
+        assert!(view.selected_paths().is_empty());
+        assert_eq!(view.target_paths(), Ok(vec![paths[0].clone()]));
+        // The same place read again.
+        o.choose(7);
+        view.show_folder(&path).unwrap();
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[7]);
+        o.window.destroy();
     });
 }

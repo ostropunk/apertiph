@@ -58,7 +58,9 @@ choose_first = "Välj en bild först"
 couldnt_save = "Kunde inte spara det: {error}"
 couldnt_write_sidecar = "Kunde inte skriva XMP-sidofilen: {error}"
 favourites = "Favoriter: {pictures}"
+focus_elsewhere = "”{chosen}” är vald, men fokus är på ”{focused}”. Välj en av dem först"
 no_longer_favourites = "Inte längre favoriter: {pictures}"
+none_in_sight = { one = "Den valda bilden syntes inte. Upprepa för att göra det", other = "Ingen av de {count} valda bilderna syntes. Upprepa för att göra det med dem" }
 not_in_library = "De här bilderna finns inte i biblioteket: lägg till deras mapp först"
 part_left = { one = "1 av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med den", other = "{count} av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med dem" }
 rated = { one = "Betyg {count} stjärna: {pictures}", other = "Betyg {count} stjärnor: {pictures}" }

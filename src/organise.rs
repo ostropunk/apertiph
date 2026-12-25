@@ -47,6 +47,11 @@ pub enum Change {
     Marks,
     /// Files Snaps moved or renamed (from, to), and those it put in the trash.
     Files { moved: Vec<(PathBuf, PathBuf)>, removed: Vec<PathBuf> },
+    /// The pictures the user deleted (now in the trash): all of those asked for.
+    Deleted(Vec<PathBuf>),
+    /// Undo took a change of these pictures back, moving files (from, to) if that was it, or taking
+    /// them out of the trash.
+    Undone { moved: Vec<(PathBuf, PathBuf)>, paths: Vec<PathBuf>, from_trash: bool },
     /// Folders added to the library (to bring pictures into an album).
     Roots(Vec<PathBuf>),
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
