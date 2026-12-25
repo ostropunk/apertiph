@@ -18,6 +18,9 @@ impl Viewer {
             let marks_group = adw::PreferencesGroup::builder().title(t!("info.in_library")).build();
             match library::marks(&self.conn, &path).ok().flatten() {
                 Some(m) => {
+                    if m.outside {
+                        marks_group.set_description(Some(&t!("info.outside")));
+                    }
                     let row = |k: String, v: String| {
                         adw::ActionRow::builder()
                             .title(&k)

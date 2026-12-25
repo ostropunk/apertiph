@@ -11,12 +11,12 @@ use gtk::{gdk, gio, glib};
 use crate::contract::cli::{Request, Show};
 use crate::editor::Editor;
 use crate::grid::LibraryView;
-use crate::organise::{BringDone, Organiser};
+use crate::organise::{AddDone, Organiser};
 use crate::ui;
 use crate::viewer::Viewer;
 
 /// Told how a request ended: what to say (and how many pictures were added), or why it failed.
-pub type Reply = BringDone;
+pub type Reply = AddDone;
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -311,7 +311,7 @@ impl Window {
                 self.present();
             }
             // No album named: asked, in the window.
-            Request::AddToAlbum(args) if args.album.is_empty() => {
+            Request::AddToAlbum(plan) if plan.album.is_empty() => {
                 self.present();
                 // Picked in the window: what came of it is told there too.
                 let o = self.organiser.clone();
@@ -321,9 +321,9 @@ impl Window {
                     }
                     reply(r)
                 });
-                self.organiser.album_dialog(args.plan(), Some(told));
+                self.organiser.album_dialog(plan.files, Some(told));
             }
-            Request::AddToAlbum(args) => self.organiser.bring_in(args.plan(), Some(reply)),
+            Request::AddToAlbum(plan) => self.organiser.add_to_album(plan, Some(reply)),
             // The app does these, without a window.
             Request::Export(_) | Request::Import(_) => reply(Err(t!("window.not_here"))),
             Request::Slideshow(show, interval) => {
@@ -372,7 +372,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::bring::{How, Plan};
+    use crate::library::add_to_album::Plan;
     use crate::testutil::TempDir;
     use std::time::Duration;
 
@@ -432,14 +432,18 @@ mod tests {
                 p
             })
             .collect();
-        let plan =
-            Plan { album: "Trip".into(), files: files.clone(), how: Some(How::Move), to: Some(lib.clone()) };
+        let (given, to) = (files.clone(), lib.clone());
         session(move |w| {
-            w.organiser.bring_in(plan, None);
+            w.organiser.place_all(given, to, true);
             w.window.close();
         });
         assert!(files.iter().all(|f| !f.exists()), "every picture was moved");
         assert_eq!(std::fs::read_dir(&lib).unwrap().count(), 12, "no part left");
+        let there = files.iter().map(|f| lib.join(f.file_name().unwrap())).collect();
+        session(move |w| {
+            w.organiser.add_to_album(Plan { album: "Trip".into(), files: there }, None);
+            w.window.close();
+        });
         let conn = crate::library::open(&crate::library::default_path()).unwrap();
         assert_eq!(crate::library::album_named(&conn, "Trip").unwrap().unwrap().count, 12);
 

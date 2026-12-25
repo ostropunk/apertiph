@@ -8,10 +8,10 @@ use crate::testutil::{TempDir, find, in_a_window};
 /// a frame a second.)
 const A_MOMENT: Duration = Duration::from_millis(2500);
 
-struct Opened {
-    window: adw::ApplicationWindow,
-    view: Rc<LibraryView>,
-    paths: Vec<PathBuf>,
+pub(super) struct Opened {
+    pub window: adw::ApplicationWindow,
+    pub view: Rc<LibraryView>,
+    pub paths: Vec<PathBuf>,
 }
 
 impl Opened {
@@ -54,7 +54,7 @@ impl Opened {
     }
 
     /// Until GTK is done with what was asked of it, also after a change of the list.
-    async fn a_moment(&self) {
+    pub async fn a_moment(&self) {
         glib::timeout_future(A_MOMENT).await;
         self.view.organiser.all_done().await;
         while self.view.has_list_just_changed() {
@@ -62,7 +62,7 @@ impl Opened {
         }
     }
 
-    fn choose(&self, i: u32) {
+    pub fn choose(&self, i: u32) {
         self.view.grid.grab_focus();
         self.view.grid.scroll_to(i, gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT, None);
     }
@@ -88,12 +88,12 @@ impl Opened {
         assert_eq!(self.view.target_paths(), Ok(vec![path.to_path_buf()]));
     }
 
-    fn act(&self, name: &str) {
+    pub fn act(&self, name: &str) {
         self.view.page.activate_action(&format!("pic.{name}"), None).unwrap();
     }
 
     /// Presses a button by its text, and waits for what it does.
-    async fn press(&self, label: &str) {
+    pub async fn press(&self, label: &str) {
         let is_it = |w: &gtk::Widget| {
             w.is_mapped()
                 && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))
@@ -103,13 +103,14 @@ impl Opened {
         self.a_moment().await;
     }
 
-    async fn delete(&self) {
+    pub async fn delete(&self) {
+        let n = self.view.target_paths().unwrap().len();
         self.act("trash");
         self.a_moment().await;
-        self.press(&t!("menu.trash")).await;
+        self.press(&tn!("menu.trash", n)).await;
     }
 
-    async fn undo(&self) {
+    pub async fn undo(&self) {
         self.act("undo");
         self.a_moment().await;
     }
@@ -410,7 +411,7 @@ fn window_grid_choice_made_during_a_scan_stays() {
 }
 
 /// Runs `test` with the library page in a window.
-fn with_the_grid(test: impl AsyncFnOnce(&Opened) + 'static) {
+pub(super) fn with_the_grid(test: impl AsyncFnOnce(&Opened) + 'static) {
     let folder = TempDir::new("grid");
     let path = folder.path().canonicalize().unwrap();
     in_a_window(async move |app| {
@@ -558,7 +559,7 @@ fn window_grid_after_a_trash_in_part_the_next_isnt_chosen() {
         // One is gone by then, by other hands.
         std::fs::remove_file(&paths[5]).unwrap();
         library::mark_missing(&view.conn, &paths[5..6]).unwrap();
-        o.press(&t!("menu.trash")).await;
+        o.press(&tn!("menu.trash", 2)).await;
         assert!(!paths[4].exists() && view.pictures.n_items() == 38);
         assert!(view.selected_paths().is_empty());
         assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));

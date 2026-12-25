@@ -4,7 +4,7 @@ use super::schema::SCHEMA;
 use super::*;
 use crate::testutil::TempDir;
 use image::{ImageFormat, Rgba, RgbaImage};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use std::collections::HashSet;
 
 fn picture(path: &Path, seed: u8) {
@@ -264,10 +264,7 @@ fn an_old_library_is_brought_up_to_date() {
         c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((added, rating), (42, 0));
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 7);
-    let folder: Option<String> =
-        c.query_row("SELECT folder FROM albums", [], |r| r.get(0)).optional().unwrap();
-    assert_eq!(folder, None); // the column is there
+    assert_eq!(v, 8);
     drop(c);
     open(&db).unwrap(); // opening again changes nothing
 }
@@ -288,7 +285,14 @@ fn added_is_when_the_file_arrived() {
             rusqlite::params![pic.to_string_lossy(), now() + 1000],
         )
         .unwrap();
-        c.execute_batch("PRAGMA user_version = 3;").unwrap();
+        c.execute_batch(
+            "DROP INDEX pictures_outside;
+             ALTER TABLE pictures DROP COLUMN outside;
+             ALTER TABLE pictures DROP COLUMN trashed;
+             ALTER TABLE albums ADD COLUMN folder TEXT;
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
     }
     let c = open(&db).unwrap();
     let added: i64 = c.query_row("SELECT added FROM pictures", [], |r| r.get(0)).unwrap();
@@ -304,7 +308,7 @@ fn ratings_and_favourites() {
     let best_first = Sort { by: SortBy::Rating, reverse: false };
     assert_eq!(sorted_names(&conn, &View::Rated(4), best_first), ["b", "a"]);
     assert_eq!(view_names(&conn, &View::Favourites), ["c"]);
-    let want = ViewCounts { favourites: 1, recent: 3, rated: [2, 2, 2, 2, 1] };
+    let want = ViewCounts { favourites: 1, recent: 3, rated: [2, 2, 2, 2, 1], all: 3 };
     assert_eq!(view_counts(&conn).unwrap(), want);
     let pics = pictures_in(&conn, &View::All, Sort::default()).unwrap();
     assert!(pics.iter().any(|x| x.rating == 5 && !x.favourite));
@@ -516,11 +520,17 @@ fn export_and_import_into_another_library() {
     let m = |c: &Connection, n: &str| marks(c, &p(n)).unwrap().unwrap();
     assert_eq!(
         m(&other, "a.png"),
-        Marks { rating: 4, favourite: false, tags: vec!["Cat".into()], albums: vec!["Best of".into()] }
+        Marks {
+            rating: 4,
+            favourite: false,
+            tags: vec!["Cat".into()],
+            albums: vec!["Best of".into()],
+            outside: false
+        }
     );
     assert_eq!(
         m(&other, "b2.png"),
-        Marks { rating: 0, favourite: true, tags: vec!["Cat".into()], albums: vec![] }
+        Marks { rating: 0, favourite: true, tags: vec!["Cat".into()], albums: vec![], outside: false }
     );
     // The album's order came along: c, then a.
     let order: Vec<String> = other
@@ -667,8 +677,11 @@ fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
         set_rating(&conn, given, 4).unwrap();
         set_favourite(&conn, given, true).unwrap();
         add_tag(&conn, given, "Cat").unwrap();
-        let album = create_album(&conn, "Trip").unwrap().unwrap();
-        add_to_album(&conn, album, given).unwrap();
+        // (Out of the library, one in an album stays an entry: it isn't away.)
+        if case != "taken out" {
+            let album = create_album(&conn, "Trip").unwrap().unwrap();
+            add_to_album(&conn, album, given).unwrap();
+        }
         let before = marks(&conn, &original).unwrap().unwrap();
         let bytes = std::fs::read(&original).unwrap();
         let elsewhere = d.path().join("Elsewhere");
@@ -792,9 +805,9 @@ fn an_unplugged_disk_costs_nothing() {
     add_tag(&conn, &p[2..3], "Cat").unwrap();
     add_to_album(&conn, album, &p[3..]).unwrap();
     let before: Vec<_> = p.iter().map(|x| marks(&conn, x).unwrap()).collect();
-    let months_go_by = |conn: &mut Connection| {
+    let months_go_by = |conn: &mut Connection, still_shown: &[&str]| {
         scan(conn, true).unwrap(); // (all of it happens within a second here)
-        assert!(names(conn, None).is_empty(), "not shown while they are away");
+        assert_eq!(names(conn, None), still_shown, "not shown while they are away");
         conn.execute("UPDATE pictures SET missing_since = missing_since - ?1", [KEEP_MISSING_SECS * 12])
             .unwrap();
         scan(conn, true).unwrap();
@@ -812,7 +825,7 @@ fn an_unplugged_disk_costs_nothing() {
         if empty {
             std::fs::create_dir(&root).unwrap();
         }
-        months_go_by(&mut conn);
+        months_go_by(&mut conn, &[]);
         if empty {
             std::fs::remove_dir(&root).unwrap();
         }
@@ -820,7 +833,8 @@ fn an_unplugged_disk_costs_nothing() {
         all_back(&mut conn);
     }
     remove_root(&conn, &root).unwrap();
-    months_go_by(&mut conn);
+    // The one in an album lies outside the library's folders now.
+    months_go_by(&mut conn, &["album.png"]);
     add_root(&conn, &root).unwrap();
     all_back(&mut conn);
 }
@@ -914,7 +928,7 @@ fn a_scan_that_sees_a_rename_first_keeps_the_marks() {
 /// Today's library (made by the version before these tables were last touched) opens as it is, and
 /// a scan of its folders changes nothing in it.
 #[test]
-fn a_library_of_version_6_opens_unchanged() {
+fn a_library_of_version_6_loses_nothing() {
     let d = TempDir::new("lib-version-6");
     let db = d.path().join("library.db");
     let dir = d.path().to_string_lossy();
@@ -953,10 +967,31 @@ fn a_library_of_version_6_opens_unchanged() {
     for name in ["a.png", "2024/b.png", "c.png", "2024", "."] {
         std::fs::File::open(root.join(name)).unwrap().set_modified(then).unwrap();
     }
-    let before = all(&Connection::open(&db).unwrap());
-    assert!(before.len() > 15);
+    let then_all = all(&Connection::open(&db).unwrap());
+    assert!(then_all.len() > 15);
     let conn = open(&db).unwrap();
+    // The library as it was is kept.
+    let backups = backup::list(&db);
+    assert!(backups.len() == 1 && backups[0].why == backup::Why::BeforeUpgrade, "{backups:?}");
+    let kept = Connection::open(&backups[0].path).unwrap();
+    assert_eq!(all(&kept), then_all);
+    assert_eq!(kept.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 6);
+    // All of it is there, but for the folder that an album's pictures were copied to.
+    let folder = format!(", Text(\"{dir}/Pictures\")");
+    let new_columns = ", Integer(0), Integer(0)"; // not outside, not in the trash
+    let before: Vec<String> = then_all
+        .iter()
+        .map(|row| match row.split_once(':').unwrap().0 {
+            "albums" => row.strip_suffix(&folder).unwrap().to_string(),
+            "pictures" => format!("{row}{new_columns}"),
+            _ => row.clone(),
+        })
+        .collect();
     assert_eq!(all(&conn), before);
+    // The one that was gone shows in its album, as missing.
+    let trip = album_named(&conn, "Trip").unwrap().unwrap();
+    let shown = pictures_in(&conn, &View::Album(trip.id), Sort::default()).unwrap();
+    assert_eq!((trip.count, shown.iter().filter(|p| p.missing).count()), (3, 1));
     for full in [false, true] {
         assert_eq!(scan_with(&conn, full, &HashSet::new()).unwrap(), ScanReport::default());
     }

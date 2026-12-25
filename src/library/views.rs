@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use super::marks::{is_shown, is_shown_in};
 use super::{now, roots};
 use crate::folder;
 
@@ -17,13 +18,17 @@ pub struct Picture {
     pub date: i64,
     pub rating: u8,
     pub favourite: bool,
+    /// It lies outside the library's folders.
+    pub outside: bool,
+    /// Its file isn't where it was (only an album shows it then).
+    pub missing: bool,
 }
 
 /// What the grid shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
     All,
-    /// The pictures directly in this folder.
+    /// The pictures directly in this library folder.
     Folder(PathBuf),
     Album(i64),
     Tag(i64),
@@ -110,7 +115,9 @@ pub fn first_pictures_in(
     use rusqlite::types::Value as V;
     let (join, filter, arg): (&str, String, V) = match view {
         View::All => ("", "1".into(), V::Null),
-        View::Folder(f) => ("", "p.folder = ?1".into(), V::Text(f.to_string_lossy().into_owned())),
+        View::Folder(f) => {
+            ("", "p.folder = ?1 AND NOT p.outside".into(), V::Text(f.to_string_lossy().into_owned()))
+        }
         View::Album(id) => {
             ("JOIN album_pictures ap ON ap.picture = p.id", "ap.album = ?1".into(), V::Integer(*id))
         }
@@ -147,9 +154,13 @@ pub fn first_pictures_in(
         Some(n) if !by_name => format!("LIMIT {n}"),
         _ => String::new(),
     };
+    let shown = match view {
+        View::Album(_) => is_shown_in("ap.album", "p"),
+        _ => is_shown("p"),
+    };
     let sql = format!(
-        "SELECT p.path, {DATE} AS d, p.rating, p.favourite FROM pictures p {join}
-         WHERE p.missing_since IS NULL AND {filter} ORDER BY {order} {limit_sql}"
+        "SELECT p.path, {DATE} AS d, p.rating, p.favourite, p.outside, p.missing_since IS NOT NULL
+         FROM pictures p {join} WHERE {shown} AND {filter} ORDER BY {order} {limit_sql}"
     );
     let mut st = conn.prepare(&sql)?;
     let map = |r: &rusqlite::Row| {
@@ -158,6 +169,8 @@ pub fn first_pictures_in(
             date: r.get(1)?,
             rating: r.get::<_, i64>(2)? as u8,
             favourite: r.get(3)?,
+            outside: r.get(4)?,
+            missing: r.get(5)?,
         })
     };
     let rows = if uses_arg { st.query_map([arg], map)? } else { st.query_map([], map)? };
@@ -256,7 +269,7 @@ pub fn preview(conn: &Connection, node: &FolderNode, n: usize, sort: Sort) -> ru
 pub fn folder_tree(conn: &Connection) -> rusqlite::Result<Vec<FolderNode>> {
     let counts: HashMap<PathBuf, usize> = {
         let mut st = conn
-            .prepare("SELECT folder, COUNT(*) FROM pictures WHERE missing_since IS NULL GROUP BY folder")?;
+            .prepare("SELECT folder, COUNT(*) FROM pictures WHERE missing_since IS NULL AND NOT outside GROUP BY folder")?;
         st.query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, i64>(1)? as usize)))?
             .collect::<Result<_, _>>()?
     };
@@ -288,8 +301,9 @@ pub fn dates(conn: &Connection) -> rusqlite::Result<Vec<Year>> {
     let mut st = conn.prepare(&format!(
         "SELECT CAST(strftime('%Y', d, 'unixepoch', 'localtime') AS INTEGER) AS y,
                 CAST(strftime('%m', d, 'unixepoch', 'localtime') AS INTEGER) AS m, COUNT(*)
-         FROM (SELECT {DATE} AS d FROM pictures p WHERE p.missing_since IS NULL)
-         GROUP BY y, m ORDER BY y DESC, m DESC"
+         FROM (SELECT {DATE} AS d FROM pictures p WHERE {})
+         GROUP BY y, m ORDER BY y DESC, m DESC",
+        is_shown("p")
     ))?;
     let mut out: Vec<Year> = vec![];
     for row in
@@ -307,6 +321,8 @@ pub fn dates(conn: &Connection) -> rusqlite::Result<Vec<Year>> {
 /// How many pictures each of the fixed views holds.
 #[derive(Debug, Default, PartialEq)]
 pub struct ViewCounts {
+    /// All pictures.
+    pub all: usize,
     pub favourites: usize,
     pub recent: usize,
     /// Rated at least 1–5 (index 0 = at least 1).
@@ -316,15 +332,23 @@ pub struct ViewCounts {
 pub fn view_counts(conn: &Connection) -> rusqlite::Result<ViewCounts> {
     // One pass over the pictures, every count at once.
     conn.query_row(
-        "SELECT COUNT(*) FILTER (WHERE favourite = 1), COUNT(*) FILTER (WHERE added >= ?1),
-                COUNT(*) FILTER (WHERE rating >= 1), COUNT(*) FILTER (WHERE rating >= 2),
-                COUNT(*) FILTER (WHERE rating >= 3), COUNT(*) FILTER (WHERE rating >= 4),
-                COUNT(*) FILTER (WHERE rating >= 5)
-         FROM pictures WHERE missing_since IS NULL",
+        &format!(
+            "SELECT COUNT(*) FILTER (WHERE favourite = 1), COUNT(*) FILTER (WHERE added >= ?1),
+                    COUNT(*) FILTER (WHERE rating >= 1), COUNT(*) FILTER (WHERE rating >= 2),
+                    COUNT(*) FILTER (WHERE rating >= 3), COUNT(*) FILTER (WHERE rating >= 4),
+                    COUNT(*) FILTER (WHERE rating >= 5), COUNT(*)
+             FROM pictures p WHERE {}",
+            is_shown("p")
+        ),
         [now() - RECENT_SECS],
         |r| {
             let n = |i| r.get::<_, i64>(i).map(|n| n as usize);
-            Ok(ViewCounts { favourites: n(0)?, recent: n(1)?, rated: [n(2)?, n(3)?, n(4)?, n(5)?, n(6)?] })
+            Ok(ViewCounts {
+                favourites: n(0)?,
+                recent: n(1)?,
+                rated: [n(2)?, n(3)?, n(4)?, n(5)?, n(6)?],
+                all: n(7)?,
+            })
         },
     )
 }

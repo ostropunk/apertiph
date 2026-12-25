@@ -10,7 +10,7 @@ use gtk::{gio, glib};
 
 use crate::contract::cli::{self, Request};
 use crate::contract::{dbus, style};
-use crate::library::bring::Outcome;
+use crate::library::add_to_album::Outcome;
 use crate::window::{Reply, Window};
 use crate::{APP_ID, keys, organise};
 
@@ -43,12 +43,12 @@ impl App {
     }
 
     /// Carries out a request. Putting pictures into an album needs no window, unless Snaps has
-    /// to ask what to do with pictures from outside the library.
+    /// to ask where to save some that won't last where they are.
     fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
         // No album named: it's asked in the window.
-        let args = match &request {
+        let plan = match &request {
             Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
-            Request::AddToAlbum(args) if !args.album.is_empty() => args.clone(),
+            Request::AddToAlbum(plan) if !plan.album.is_empty() => plan.clone(),
             _ => return self.window().handle(request, reply),
         };
         if let Some(w) = self.window.borrow().clone() {
@@ -57,12 +57,11 @@ impl App {
         }
         // No window: none is made unless Snaps has to ask.
         let guard = self.app.hold();
-        let plan = args.plan();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let outcome = organise::run_off_thread(plan.clone()).await;
             match (&outcome, weak.upgrade()) {
-                (Ok(Outcome::Ask { .. }), Some(a)) => {
+                (Ok(Outcome::Temporary(_)), Some(a)) => {
                     let w = a.window();
                     w.present();
                     w.organiser.settle(plan, outcome, Some(reply));

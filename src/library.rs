@@ -8,13 +8,19 @@
 //! - [`views`]: what the grid and the sidebar show
 //! - [`writer`]: the window's writes, off its thread
 //! - [`marks`]: what only the library knows: ratings, favourites, tags, albums
-//! - [`bring`]: putting pictures into an album by name, from inside or outside the library
+//! - [`outside`]: pictures outside the library's folders, which have entries of their own
+//! - [`add_to_album`]: putting pictures into an album by name
+//! - [`backup`]: copies of the library file
 //!
 //! All of them work on a [`Connection`] and know nothing of GTK; callers use them as
 //! `library::…` (everything public is re-exported here).
 
-pub mod bring;
+pub mod add_to_album;
+#[cfg(test)]
+mod album_tests;
+pub mod backup;
 mod marks;
+mod outside;
 mod scan;
 mod schema;
 #[cfg(test)]
@@ -24,6 +30,7 @@ mod views;
 mod writer;
 
 pub use marks::*;
+pub use outside::*;
 pub use scan::*;
 pub use views::*;
 pub use writer::Writer;
@@ -71,6 +78,13 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    if schema::is_old(&conn)? {
+        // Whatever goes wrong with the change of its tables, there is the library as it was.
+        backup::make(&conn, path, backup::Why::BeforeUpgrade).map_err(|e| {
+            let cant_open = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN);
+            rusqlite::Error::SqliteFailure(cant_open, Some(t!("backup.before_upgrade", error = e)))
+        })?;
+    }
     schema::bring_up_to_date(&conn)?;
     Ok(conn)
 }

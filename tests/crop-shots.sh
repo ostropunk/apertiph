@@ -184,9 +184,9 @@ k -k Home; for stars in 1 2 3 4; do k -M ctrl $stars -m ctrl; done; want "$(rati
 ydotool key 29:1; hold 44; ydotool key 29:0; sleep 0.5
 want "$(rating 07)" 3 "Ctrl+Z held takes one step back"
 k -M ctrl z -m ctrl; sleep 0.5; want "$(rating 07)" 2 "Ctrl+Z again"
-# Return held on Move to Trash: the question comes up, and stays.
+# Return held on Move File to Trash: the question comes up, and stays.
 F=$(ls "$H"/Pictures/05-*)
-k -k End; k -k Menu; sleep 0.5; go_to Down "'Move to Trash'"; hold 28
+k -k End; k -k Menu; sleep 0.5; go_to Down "'Move File to Trash'"; hold 28
 [ -f "$F" ] || fail "Return held answered the question: 05 is in the trash"
 hears "to the trash?" "the question stays"; shot 55-question 0.2
 ydotool key 28:1 28:0; sleep 1.5

@@ -12,10 +12,9 @@ use super::scan::WHOLE;
 use super::{REWRITE_SECS, begin, now, text};
 
 /// The library's record of a picture, if it holds one.
-fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
-    conn.prepare_cached("SELECT id FROM pictures WHERE path = ?1")?
-        .query_row([path.to_string_lossy()], |r| r.get(0))
-        .optional()
+pub(super) fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
+    let Some(path) = text(path) else { return Ok(None) };
+    conn.prepare_cached("SELECT id FROM pictures WHERE path = ?1")?.query_row([path], |r| r.get(0)).optional()
 }
 
 /// The ids of those pictures that the library holds: they stay when a picture is renamed.
@@ -23,11 +22,32 @@ pub fn ids_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>
     paths.iter().filter_map(|p| id_of(conn, p).transpose()).collect()
 }
 
-/// Whether a row of `pictures` has something that only the library knows, in SQL.
-pub(super) const HAS_MARKS: &str = "(rating > 0 OR favourite
-     OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = pictures.id)
-     OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = pictures.id)
-     OR EXISTS (SELECT 1 FROM edits WHERE picture = pictures.id))";
+/// Whether the row `p` of `pictures` has something that only the library knows, in SQL.
+pub(super) fn has_marks(p: &str) -> String {
+    format!(
+        "({p}.rating > 0 OR {p}.favourite
+          OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = {p}.id)
+          OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = {p}.id)
+          OR EXISTS (SELECT 1 FROM edits WHERE picture = {p}.id))"
+    )
+}
+
+/// Whether the picture `p` shows in the library: it is there, and if it lies outside the library's
+/// folders, something is known of it. (Its last mark or album taken away, it goes; Undo gives them back.)
+pub(super) fn is_shown(p: &str) -> String {
+    format!("({p}.missing_since IS NULL AND (NOT {p}.outside OR {}))", has_marks(p))
+}
+
+/// Whether the picture `p` shows in the album `album`, which has it: also when it is missing, but for
+/// one that Snaps put in the trash, and one whose copy (which got its marks) is in the album.
+pub(super) fn is_shown_in(album: &str, p: &str) -> String {
+    format!(
+        "({p}.missing_since IS NULL OR NOT {p}.trashed AND NOT EXISTS (
+            SELECT 1 FROM album_pictures twin_place JOIN pictures twin ON twin.id = twin_place.picture
+            WHERE twin_place.album = {album} AND twin.missing_since IS NULL
+              AND twin.fingerprint = {p}.fingerprint AND twin.fingerprint != ''))"
+    )
+}
 
 /// Gives the picture `to` the rating, the tags, the places in albums and the quick edits that `from`
 /// has.
@@ -135,10 +155,13 @@ pub fn tags(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
 pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
     named(
         conn,
-        "SELECT a.id, a.name, COUNT(p.id) FROM albums a
-         LEFT JOIN album_pictures ap ON ap.album = a.id
-         LEFT JOIN pictures p ON p.id = ap.picture AND p.missing_since IS NULL
-         GROUP BY a.id ORDER BY a.name COLLATE NOCASE",
+        &format!(
+            "SELECT a.id, a.name, COUNT(p.id) FROM albums a
+             LEFT JOIN album_pictures ap ON ap.album = a.id
+             LEFT JOIN pictures p ON p.id = ap.picture AND {}
+             GROUP BY a.id ORDER BY a.name COLLATE NOCASE",
+            is_shown_in("a.id", "p")
+        ),
     )
 }
 
@@ -184,11 +207,12 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
     Ok(true)
 }
 
-/// Whether the library has this picture (not missing): one with the same `fingerprint` (which is
-/// only a part of the file), and then every byte of it.
+/// Whether the library's folders have this picture: one with the same `fingerprint` (which is only a
+/// part of the file), and then every byte of it.
 pub fn has_same_picture(conn: &Connection, file: &Path, fingerprint: &str) -> rusqlite::Result<bool> {
-    let mut st =
-        conn.prepare_cached("SELECT path FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL")?;
+    let mut st = conn.prepare_cached(
+        "SELECT path FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL AND NOT outside",
+    )?;
     let alike: Vec<String> = st.query_map([fingerprint], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(alike.iter().any(|p| crate::fsx::same_contents(file, Path::new(p)).unwrap_or(false)))
 }
@@ -196,33 +220,39 @@ pub fn has_same_picture(conn: &Connection, file: &Path, fingerprint: &str) -> ru
 /// The album with this name (case doesn't matter).
 pub fn album_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<Named>> {
     conn.query_row(
-        "SELECT a.id, a.name, (SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
-                               WHERE ap.album = a.id AND p.missing_since IS NULL)
-         FROM albums a WHERE a.name = ?1",
+        &format!(
+            "SELECT a.id, a.name, (SELECT COUNT(*) FROM album_pictures ap
+                                   JOIN pictures p ON p.id = ap.picture
+                                   WHERE ap.album = a.id AND {})
+             FROM albums a WHERE a.name = ?1",
+            is_shown_in("a.id", "p")
+        ),
         [name.trim()],
         |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize }),
     )
     .optional()
 }
 
-/// The folder pictures from outside the library are copied or moved into, for this album.
-pub fn album_folder(conn: &Connection, id: i64) -> rusqlite::Result<Option<PathBuf>> {
-    let f: Option<String> =
-        conn.query_row("SELECT folder FROM albums WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
-    Ok(f.map(PathBuf::from))
+/// Whether the library can keep marks and quick edits of the picture at `path`: it has an entry, or is
+/// where the next scan finds it.
+pub fn can_have_marks(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
+    Ok(known(conn, path)? || super::is_scanned(&super::roots(conn)?, path))
 }
 
-pub fn set_album_folder(conn: &Connection, id: i64, folder: &Path) -> rusqlite::Result<()> {
-    conn.execute("UPDATE albums SET folder = ?2 WHERE id = ?1", params![id, text(folder)])?;
-    Ok(())
+/// Those of `paths` whose files the library knows to be gone.
+pub fn missing_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<HashSet<PathBuf>> {
+    let mut st =
+        conn.prepare_cached("SELECT 1 FROM pictures WHERE path = ?1 AND missing_since IS NOT NULL")?;
+    let mut missing = HashSet::new();
+    for p in paths {
+        if st.exists([p.to_string_lossy()])? {
+            missing.insert(p.clone());
+        }
+    }
+    Ok(missing)
 }
 
-/// Whether a path is inside one of the library's folders.
-pub fn in_library(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
-    Ok(super::roots(conn)?.iter().any(|r| path.starts_with(r)))
-}
-
-/// Whether the library has a record of this picture (found by a scan, not missing).
+/// Whether the library has a record of this picture (not missing).
 pub fn known(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM pictures WHERE path = ?1 AND missing_since IS NULL",
@@ -303,7 +333,27 @@ pub fn put_back_in_album(conn: &Connection, album: i64, places: &[(PathBuf, i64)
 
 /// Pictures back from the trash: not missing any more (their marks still there).
 pub fn came_back(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
-    each_picture(conn, paths, "UPDATE pictures SET missing_since = NULL WHERE id = ?1", &[]).map(|_| ())
+    let sql = "UPDATE pictures SET missing_since = NULL, trashed = 0 WHERE id = ?1";
+    each_picture(conn, paths, sql, &[]).map(|_| ())
+}
+
+/// How many albums have any of these pictures.
+pub fn albums_with(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+    let mut st = conn.prepare_cached(
+        "SELECT ap.album FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path = ?1",
+    )?;
+    let mut albums = HashSet::new();
+    for p in paths {
+        for album in st.query_map([p.to_string_lossy()], |r| r.get::<_, i64>(0))? {
+            albums.insert(album?);
+        }
+    }
+    Ok(albums.len())
+}
+
+/// Whether nothing is in the album, missing pictures and ones in the trash counted.
+pub fn is_album_empty(conn: &Connection, album: i64) -> rusqlite::Result<bool> {
+    Ok(!conn.prepare("SELECT 1 FROM album_pictures WHERE album = ?1")?.exists([album])?)
 }
 
 /// Which of these pictures have this tag.
@@ -333,6 +383,8 @@ pub struct Marks {
     pub favourite: bool,
     pub tags: Vec<String>,
     pub albums: Vec<String>,
+    /// It lies outside the library's folders.
+    pub outside: bool,
 }
 
 /// Where the picture with this id is, as far as the library knows, and its marks.
@@ -346,11 +398,11 @@ pub fn place_and_marks(conn: &Connection, id: i64) -> rusqlite::Result<Option<(P
 }
 
 pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> {
-    let Some((id, rating, favourite)) = conn
+    let Some((id, rating, favourite, outside)) = conn
         .query_row(
-            "SELECT id, rating, favourite FROM pictures WHERE path = ?1",
+            "SELECT id, rating, favourite, outside FROM pictures WHERE path = ?1",
             [path.to_string_lossy()],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)),
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)),
         )
         .optional()?
     else {
@@ -364,6 +416,7 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
     Ok(Some(Marks {
         rating: rating as u8,
         favourite,
+        outside,
         tags: list(
             "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1 ORDER BY t.name COLLATE NOCASE",
         )?,
@@ -436,26 +489,49 @@ pub(super) fn give_up_path(conn: &Connection, path: &str) -> rusqlite::Result<()
     Ok(())
 }
 
-/// Snaps moved or renamed a picture: the record follows it (with its marks). A trashed picture
-/// that had the new name before keeps its own.
+/// Snaps moved or renamed a picture: the record follows it (with its marks), out of the library's
+/// folders too if it is in an album. (If it isn't, it left the library: missing, its marks kept in case
+/// it comes back.) A trashed picture that had the new name before keeps its own.
 pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
     let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let is_outside = !super::is_scanned(&super::roots(conn)?, to);
     let tx = begin(conn)?;
     // (If a scan came first, the record has moved already.)
-    if from != to && id_of(&tx, from)?.is_some() {
-        give_up_path(&tx, &to.to_string_lossy())?;
+    let Some(id) = id_of(&tx, from)?.filter(|_| from != to) else { return Ok(()) };
+    let stays: bool = tx.query_row(
+        "SELECT outside OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = ?1) FROM pictures WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    if is_outside && !stays {
+        tx.execute(GONE_BY_SNAPS, params![id, gone_for_good()])?;
+        return tx.commit();
     }
+    give_up_path(&tx, &to.to_string_lossy())?;
     tx.execute(
-        "UPDATE pictures SET path = ?2, folder = ?3 WHERE path = ?1",
-        params![from.to_string_lossy(), to.to_string_lossy(), folder],
+        "UPDATE pictures SET path = ?2, folder = ?3, outside = ?4 WHERE id = ?1",
+        params![id, to.to_string_lossy(), folder, is_outside],
     )?;
     tx.commit()
 }
 
-/// Snaps put pictures in the trash, or moved them out of the library: missing (their marks kept, in
-/// case they come back). They count as gone for longer than [`REWRITE_SECS`]: no program is about to
-/// save them again, so what gets one's name next is another picture.
+const GONE_BY_SNAPS: &str = "UPDATE pictures SET missing_since = ?2 WHERE id = ?1";
+
+/// Since when a picture that Snaps itself took away is missing: longer than [`REWRITE_SECS`]. No program
+/// is about to save it again, so what gets its name next is another picture.
+fn gone_for_good() -> i64 {
+    now() - REWRITE_SECS - 1
+}
+
+/// Snaps put pictures in the trash: they show nowhere, not in their albums either, but keep their marks
+/// and their places there, in case they come back.
+pub fn mark_trashed(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
+    let sql = "UPDATE pictures SET missing_since = ?2, trashed = 1 WHERE id = ?1";
+    each_picture(conn, paths, sql, params![gone_for_good()]).map(|_| ())
+}
+
+/// Another program took pictures away, for the tests.
+#[cfg(test)]
 pub fn mark_missing(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
-    let sql = "UPDATE pictures SET missing_since = ?2 WHERE id = ?1";
-    each_picture(conn, paths, sql, params![now() - REWRITE_SECS - 1]).map(|_| ())
+    each_picture(conn, paths, GONE_BY_SNAPS, params![gone_for_good()]).map(|_| ())
 }

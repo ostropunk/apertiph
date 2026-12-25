@@ -20,11 +20,12 @@ pictures = { one = "{count} picture", other = "{count} pictures" }
 edit = "Edit…"
 add_folder = "Add Folder to Library…"
 add_to_album = "Add to Album…"
-copy_to = "Copy to Folder…"
+copy_to = { one = "Copy File To…", other = "Copy Files To…" }
 delete_album = "Delete Album…"
 export = "Export Library…"
 export_pictures = "Export…"
 favourite = "Favourite"
+find_file = "Find File…"
 folder_export = "Export Pictures…"
 folder_rename = "Rename Pictures…"
 folder_to_album = "Make Album from Folder…"
@@ -32,7 +33,7 @@ folder_tree_to_album = "Make Album from Folder and Subfolders…"
 import = "Import Library…"
 import_move = "Move When Importing"
 import_pictures = "Import Pictures…"
-move_to = "Move to Folder…"
+move_to = { one = "Move File To…", other = "Move Files To…" }
 new_album = "New Album…"
 no_rating = "No rating"
 open_folder = "Open Folder…"
@@ -40,7 +41,7 @@ open_picture = "Open Picture…"
 places_online = "Look Up Places Online"
 rating = "Rating"
 remove_from_album = "Remove from This Album"
-rename = "Rename…"
+rename = { one = "Rename File…", other = "Rename Files…" }
 rename_album = "Rename Album…"
 repair_name = "Repair File Name"
 reverse = "Reverse Order"
@@ -53,7 +54,7 @@ sidecars = "Write XMP Sidecars"
 sort_by = "Sort By"
 stars = { one = "{count} star", other = "{count} stars" }
 tags = "Tags…"
-trash = "Move to Trash"
+trash = { one = "Move File to Trash", other = "Move Files to Trash" }
 
 [marks]
 choose_first = "Choose a picture first"
@@ -63,7 +64,7 @@ favourites = "Favourites: {pictures}"
 focus_elsewhere = "“{chosen}” is chosen, but the focus is on “{focused}”. Choose one of them first"
 no_longer_favourites = "No longer favourites: {pictures}"
 none_in_sight = { one = "The chosen picture wasn't in sight. Repeat to do it", other = "None of the {count} chosen pictures were in sight. Repeat to do it with them" }
-not_in_library = "These pictures aren't in the library: add their folder first"
+not_in_library = "These pictures aren't in the library: put them in an album, or add their folder, first"
 part_left = { one = "1 of the {chosen} chosen pictures is still here. Repeat to do it with that one", other = "{count} of the {chosen} chosen pictures are still here. Repeat to do it with those" }
 rated = { one = "Rated {count} star: {pictures}", other = "Rated {count} stars: {pictures}" }
 rating_removed = "Rating removed from {pictures}"
@@ -71,42 +72,42 @@ taken_out_of_album = "Taken out of the album: {pictures}"
 wasnt_in_sight = "“{name}” wasn't in sight. Repeat to do it with this picture"
 
 [albums]
-add_folders = { one = "Add Its Folder", other = "Add Their Folders" }
 add_title = { one = "Add {count} picture to an Album", other = "Add {count} pictures to an Album" }
 add_to = "Add to “{name}”"
 add_to_spoken = "Add to album {name}"
 albums = "Albums"
 another_has_name = "Another album has that name"
 cancelled = "Cancelled: nothing was added"
-change = "Change…"
-change_folder = "Change the folder"
-copy = "Copy"
-copy_or_move_into = "Copy or Move Into"
 couldnt_make = "Couldn't make the album: {error}"
 delete = "Delete Album"
-delete_body = "Its pictures stay where they are, with their tags and ratings."
+delete_body = "The album goes, not the pictures: every file stays where it is, with its tags and ratings."
 delete_title = "Delete the album “{name}”?"
 deleted = "Album “{name}” deleted"
-folder_outside = "“{name}” isn't in the library: pick one of its folders"
+find_title = "Where Is “{name}” Now?"
+found = "“{name}” is now “{file}”"
 from_folder_done = "Album “{name}” made: {pictures}"
 from_folder_title = "Make an Album from “{name}”"
-has_to_ask = "Snaps has to ask about pictures from outside the library"
-into = "Into"
+has_to_ask = "Snaps has to ask where to save pictures that won't last where they are"
 made = "New album “{name}”: add pictures with Add to Album"
 make = "Make"
-move = "Move"
+missing_many = { one = "{count} picture's file is missing", other = "The files of {count} pictures are missing" }
+missing_one = "The file of “{name}” is missing"
 name_taken = "An album has that name already: pick it from the list"
 name_taken_short = "An album has that name already"
 needs_name = "An album needs a name"
 new_album = "New album"
 new_title = "New Album"
-no_library_folder = "No library folder yet: add one first"
 no_such = "No album is called “{name}”"
 none_yet = "None yet: name a new one above"
-outside_body = { one = "The album “{album}” holds only pictures from your library. Copy or move it into a library folder, or add the folder it's in to the library.", other = "The album “{album}” holds only pictures from your library. Copy or move them into a library folder, or add the folders they're in to the library." }
-outside_many = { one = "{count} picture isn't in your library", other = "{count} pictures aren't in your library" }
-outside_one = "“{name}” isn't in your library"
+not_missing = "“{name}” isn't missing"
+rename_title = "Rename the Album “{name}”"
 renamed = "Album renamed to “{name}”"
+save = "Save…"
+save_here = "Save Here"
+save_title = "Save in"
+temporary_body = { one = "It is in a folder for temporary files, which get removed. Save a copy of it in another folder, and that goes into the album “{album}”.", other = "They are in folders for temporary files, which get removed. Save copies of them in another folder, and those go into the album “{album}”." }
+temporary_many = { one = "{count} picture won't last where it is", other = "{count} pictures won't last where they are" }
+temporary_one = "“{name}” won't last where it is"
 
 [tags]
 add = "Add “{name}”"
@@ -140,15 +141,17 @@ originals_stay = { one = "{text}; {count} original is still there: {error}", oth
 partly_done = "{done} of {of} done; {error}"
 relative_link = "“{name}” is a link that would lead nowhere from there: it stays where it is"
 rename = "Rename"
-rename_title = "Rename “{name}”"
+rename_title = "Rename the File “{name}”"
 renamed = "Renamed to “{name}”"
 repair = "Repair"
 repaired = { one = "Repaired the name of {count} picture", other = "Repaired the names of {count} pictures" }
 same_file = "it is the same file"
 there_already = "“{name}” is there already"
 trash_body = { one = "You can get it back from the trash.", other = "You can get them back from the trash." }
-trash_many = { one = "Move {count} picture to the trash?", other = "Move {count} pictures to the trash?" }
-trash_one = "Move “{name}” to the trash?"
+trash_many = { one = "Move the file of {count} picture to the trash?", other = "Move the files of {count} pictures to the trash?" }
+trash_many_in_albums = { one = "They are in {count} album, all or some, and go from there too", other = "They are in {count} albums, all or some, and go from there too" }
+trash_one = "Move the file “{name}” to the trash?"
+trash_one_in_albums = { one = "It is in {count} album, and goes from there too", other = "It is in {count} albums, and goes from there too" }
 trashed = "{pictures} in the trash"
 trashed_error = "{pictures} in the trash; {error}"
 
@@ -229,7 +232,7 @@ couldnt_open = "Couldn't open the library; nothing done here is kept: {error}"
 not_a_folder = "“{name}” isn't a folder in the library"
 pictures = "Pictures"
 remove = "Remove"
-remove_body = "Its pictures stay where they are; Snaps just stops showing them here. If you add it again, their ratings, tags and albums are there too."
+remove_body = "Its pictures stay where they are, and in the albums they are in; Snaps just stops showing the others. If you add it again, their ratings and tags are there too."
 remove_button = "Remove Folder from Library"
 remove_button_spoken = "Remove folder from library"
 remove_title = "Remove “{name}” from the library?"
@@ -250,6 +253,10 @@ taken = "Date Taken"
 folder_spoken = "Folder {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favourite"
+missing = "Missing"
+missing_spoken = "its file is missing"
+outside = "outside the library's folders"
+outside_note = "Outside the library's folders"
 spoken = "{name}, {date}"
 unreadable = "can't be read"
 
@@ -318,8 +325,9 @@ in_library = "In the Library"
 list_comma = ", "
 no = "No"
 none = "None"
-not_in_library = "Not in the library: add its folder to rate it, tag it or put it in an album."
+not_in_library = "Not in the library: put it in an album, or add its folder, to rate it or tag it."
 nothing_open = "No picture open."
+outside = "The file is outside the library's folders."
 yes = "Yes"
 
 [zoom]
@@ -362,16 +370,21 @@ moved = { one = "{count} found where it had moved", other = "{count} found where
 newer = "the file is from a newer Snaps (version {version})"
 not_export = "the file isn't a Snaps export: {error}"
 
-[bring]
+[add_to_album]
 added = { one = "{count} picture added to the album “{album}”", other = "{count} pictures added to the album “{album}”" }
 already_all = "All already in the album “{album}”"
 already_one = "Already in the album “{album}”"
-file_error = "“{name}”: {error}"
-library_error = "The library: {error}"
+name_not_text = "“{name}”: the file's name isn't valid text, so the library can't keep it: give it another name first"
 name_taken = "The album's name is taken"
 no_pictures = "No pictures given"
-not_a_file = "“{name}” isn't a file"
 not_a_picture = "“{name}” isn't a picture Snaps can show"
+temporary = "“{name}” is in a folder for temporary files, which get removed: save it somewhere else first"
+too_many = { one = "Only {count} picture at a time", other = "Only {count} pictures at a time" }
+unreadable = "“{name}” can't be read"
+
+[backup]
+before_upgrade = "couldn't keep a copy of the library before bringing it up to date: {error}"
+damaged = "the library file is damaged: {error}"
 
 [turn]
 animated = "it's an animation"
@@ -496,6 +509,7 @@ gone = "the file is gone"
 not_local = "not a local file"
 
 [keys]
+copy_to_folder = "Copy the file to a folder"
 edit = "Edit the picture"
 edit_arrow = "Arrow"
 edit_crop = "Crop"
@@ -513,13 +527,15 @@ edit_select = "Choose and move"
 edit_shape = "Box, ellipse or line"
 edit_size = "Size the chosen item or the crop (Ctrl: one pixel)"
 edit_text = "Write"
+move_to_folder = "Move the file to a folder"
+move_to_trash = "Move the file to the trash"
+rename = "Rename the file"
 section.editing = "Editing"
 add_to_album = "Add to album"
 back_to_the_library = "Back to the library"
 choose_all = "Choose all"
 choose_more_pictures = "Choose more pictures"
 close = "Close"
-copy_to_folder = "Copy to folder"
 favourite = "Favourite"
 first_picture = "First picture"
 fit_to_window = "Fit to window"
@@ -528,8 +544,6 @@ information = "Information"
 keyboard_shortcuts = "Keyboard shortcuts"
 last_picture = "Last picture"
 move_a_zoomed_picture = "Move a zoomed picture"
-move_to_folder = "Move to folder"
-move_to_trash = "Move to trash"
 next_picture = "Next picture"
 no_rating = "No rating"
 open_folder = "Open folder"
@@ -540,7 +554,6 @@ pause_the_slideshow = "Pause the slideshow"
 picture_menu = "Picture menu (where the pointer or focus is)"
 previous_picture = "Previous picture"
 rate_1_to_5_stars = "Rate 1 to 5 stars"
-rename = "Rename"
 rotate_left = "Rotate left (the file)"
 rotate_right = "Rotate right (the file)"
 section.library = "Library"
@@ -563,23 +576,19 @@ zoom_out = "Zoom out"
 
 [cli]
 about = "View and organise pictures"
-add_folder = "Add the folders of pictures from outside the library to the library"
 add_to_album = "Put pictures into an album (made if it doesn't exist), without opening a window"
 add_to_album_choose = "Ask which album, in Snaps' window"
 add_to_album_files = "The pictures"
-add_to_album_long = "Put pictures into an album (made if it doesn't exist), without opening a window.\n\nAn album holds only pictures from the library. One from outside it is copied or moved into a library folder (the album remembers which), or its folder is added to the library; without --copy, --move or --add-folder Snaps asks. With --choose and no name, Snaps asks which album, in its window."
+add_to_album_long = "Put pictures into an album (made if it doesn't exist), without opening a window.\n\nAn album only points to its pictures: their files stay where they are, in the library's folders or outside them. If one is in a folder for temporary files, Snaps asks where to save a copy first. With --choose and no name, Snaps asks which album, in its window."
 add_to_album_name = "The album's name (with --choose: none, only pictures)"
-add_to_album_to = "The library folder to copy or move into (remembered for the album)"
 after_help = "With files or folders: shows them in the running window, or starts one."
 album = "Show this album's pictures in the grid"
-copy = "Copy pictures from outside the library into a library folder"
 error_line = "snaps: {error}\n"
 export = "Write what only the library knows (ratings, favourites, tags, albums) to a TOML file"
 export_file = "The file to write"
 folder = "Show this library folder in the grid"
 import = "Add the marks in a file made by `snaps export` to the library (nothing is taken away)"
 import_file = "The file to read"
-move = "Move pictures from outside the library into a library folder"
 paths = "Pictures or folders to show"
 slideshow = "Show pictures one after another, in full screen"
 slideshow_album = "An album instead"
@@ -587,7 +596,6 @@ slideshow_interval = "Seconds per picture (default: the last one chosen in Snaps
 slideshow_paths = "A folder or pictures (default: what the window shows, else all pictures)"
 
 [dbus]
-bad_how = "how: “{how}”, not one of copy, move, add-folder, ask"
 no_method = "No method {method}"
 slideshow_both = "Slideshow: paths or an album, not both"
 whole_paths = "“{path}”: give whole paths (from /)"
@@ -598,6 +606,9 @@ not_here = "not here"
 not_library_folder = "Not a library folder: shown in the viewer"
 
 [error]
+file = "“{name}”: {error}"
+library = "The library: {error}"
+not_a_file = "“{name}” isn't a file"
 stumbled = "Snaps stumbled"
 
 [format]

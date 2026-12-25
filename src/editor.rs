@@ -222,14 +222,14 @@ impl Editor {
         fingerprint: String,
     ) {
         let size = original.dimensions();
-        let read = library::in_library(&self.conn, &path)
+        let read = library::can_have_marks(&self.conn, &path)
             .and_then(|inside| library::edits(&self.conn, &path).map(|saved| (inside, saved)));
         let (in_library, saved) = match read {
             Ok(r) => r,
             // It may have edits: better not to start over without them.
             Err(e) => {
                 self.nav.pop();
-                return self.organiser.tell(&t!("bring.library_error", error = e));
+                return self.organiser.tell(&t!("error.library", error = e));
             }
         };
         let (mut kept, mut outdated, mut unusable) = (Edits::new(size), false, false);
@@ -830,7 +830,7 @@ impl Editor {
                         o.copied = Some(edits);
                     }
                 }
-                Err(error) => e.organiser.tell(&t!("bring.file_error", name = name, error = error)),
+                Err(error) => e.organiser.tell(&t!("error.file", name = name, error = error)),
             }
         });
     }

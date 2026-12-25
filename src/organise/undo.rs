@@ -42,6 +42,8 @@ pub(super) enum Step {
         album: i64,
         places: Vec<(PathBuf, i64)>,
     },
+    /// A missing picture's places in albums went to the file the user pointed out.
+    PointedTo(library::PointedOut),
     /// Files put somewhere else: moved or renamed (from, to), and the copies made.
     Placed {
         moved: Vec<(PathBuf, PathBuf)>,
@@ -120,6 +122,11 @@ impl Organiser {
         self.notify_if_hidden(text);
         self.told_of.set(Some(id));
         id
+    }
+
+    /// Keeps what was done for Ctrl+Z, without a word: more comes of it.
+    pub(super) fn remember(&self, text: &str, step: Step) {
+        self.history.add(text, step);
     }
 
     /// Says what went wrong with a change made a while ago: with that change's Undo, unless it has
@@ -236,7 +243,7 @@ impl Organiser {
                 let take_out = move |c: &Connection| {
                     library::remove_from_album(c, album, &paths)?;
                     // An album made for these pictures goes with them.
-                    let empty = library::albums(c)?.iter().any(|a| a.id == album && a.count == 0);
+                    let empty = library::is_album_empty(c, album)?;
                     if made && empty { library::delete_album(c, album) } else { Ok(()) }
                 };
                 self.write(take_out, move |o, r| done(o, r, vec![]));
@@ -245,6 +252,9 @@ impl Organiser {
                 let paths = paths_of(&places);
                 let put_back = move |c: &Connection| library::put_back_in_album(c, album, &places);
                 self.write(put_back, move |o, r| done(o, r, paths));
+            }
+            Step::PointedTo(before) => {
+                self.write(move |c| library::undo_pointing(c, &before), move |o, r| done(o, r, vec![]));
             }
             Step::Placed { moved, copies } => self.unplace(moved, copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
@@ -281,7 +291,7 @@ impl Organiser {
                     // Moved out of the library before: its record waits as missing.
                     library::came_back(c, std::slice::from_ref(to))?;
                 }
-                library::mark_missing(c, &gone)
+                library::mark_trashed(c, &gone)
             };
             o.keep_up(follow).await;
             let undone = if copies.is_empty() { undone } else { t!("undo.copies_in_trash", text = undone) };

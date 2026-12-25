@@ -104,7 +104,7 @@ python3 "$T/a11y.py" | grep -q "button: 'Export…'" && fail "buttons: shown wit
 k -M shift -k Right -m shift; sleep 0.6
 python3 "$T/a11y.py" | grep -q "button: 'Export…'" || fail "buttons: not shown with two chosen"
 shot 64-buttons 0.2
-python3 "$T/a11y.py" --press "Rename…" || fail "buttons: no Rename…"
+python3 "$T/a11y.py" --press "Rename Files…" || fail "buttons: no Rename Files…"
 sleep 1; python3 "$T/a11y.py" | grep -q "Rename 2 Pictures" || fail "buttons: Rename… isn't for the two"
 k -k Escape; sleep 0.5
 

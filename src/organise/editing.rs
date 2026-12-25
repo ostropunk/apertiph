@@ -83,7 +83,7 @@ impl Organiser {
 
     /// A picture and its edits, to make a copy of off the main thread.
     pub(super) fn with_edits(&self, path: PathBuf) -> WithEdits {
-        let edits = library::edits(&self.conn, &path).map_err(|e| t!("bring.library_error", error = e));
+        let edits = library::edits(&self.conn, &path).map_err(|e| t!("error.library", error = e));
         WithEdits { path, edits }
     }
 

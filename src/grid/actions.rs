@@ -157,7 +157,7 @@ impl LibraryView {
         let (View::Album(id), old) = self.current.borrow().clone() else { return };
         let weak = Rc::downgrade(self);
         self.organiser.ask_name(
-            &t!("files.rename_title", name = old),
+            &t!("albums.rename_title", name = old),
             &t!("files.rename"),
             &old,
             move |name| {
@@ -222,16 +222,15 @@ impl LibraryView {
     }
 
     pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
-        self.first_selected(u64::MAX)
+        self.first_chosen(u64::MAX).into_iter().map(|p| p.path).collect()
     }
 
     /// The first `n` of the pictures chosen.
-    pub(super) fn first_selected(&self, n: u64) -> Vec<PathBuf> {
+    pub(super) fn first_chosen(&self, n: u64) -> Vec<Picture> {
         let sel = self.grid_sel.selection();
         (0..sel.size().min(n))
             .filter_map(|i| self.pictures.item(sel.nth(i as u32)))
             .filter_map(|o| picture_of(&o))
-            .map(|p| p.path)
             .collect()
     }
 

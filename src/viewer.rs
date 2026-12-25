@@ -579,7 +579,7 @@ impl Viewer {
                     v.files_changed(moved, &[]);
                     v.refresh_info();
                 }
-                Change::Roots(_) => {}
+                Change::Outside => {}
                 Change::Edited(path) => v.edited(path),
                 Change::Turned { done, after, failed, by, viewer } => {
                     v.files_turned(done, after, failed, *by, *viewer)

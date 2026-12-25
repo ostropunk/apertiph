@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 
-use crate::library::bring::{How, Plan};
+use crate::library::add_to_album::Plan;
 
 // Every help text is a key in the language files (cli.…).
 #[derive(Parser, Debug)]
@@ -36,10 +36,9 @@ pub enum Command {
         files: Vec<PathBuf>,
         #[arg(long, help = t!("cli.add_to_album_choose"))]
         choose: bool,
-        #[command(flatten)]
-        how: HowArgs,
-        #[arg(long, value_name = "FOLDER", help = t!("cli.add_to_album_to"))]
-        to: Option<PathBuf>,
+        /// What a bar made for an earlier Snaps gives. Nothing is moved: it means nothing.
+        #[arg(long = "move", hide = true)]
+        _move: bool,
     },
     #[command(about = t!("cli.export"))]
     Export {
@@ -62,28 +61,6 @@ pub enum Command {
     },
 }
 
-#[derive(Args, Debug)]
-#[group(multiple = false)]
-pub struct HowArgs {
-    #[arg(long, help = t!("cli.copy"))]
-    pub copy: bool,
-    #[arg(long = "move", help = t!("cli.move"))]
-    pub move_: bool,
-    #[arg(long, help = t!("cli.add_folder"))]
-    pub add_folder: bool,
-}
-
-impl HowArgs {
-    fn how(&self) -> Option<How> {
-        match (self.copy, self.move_, self.add_folder) {
-            (true, _, _) => Some(How::Copy),
-            (_, true, _) => Some(How::Move),
-            (_, _, true) => Some(How::AddFolder),
-            _ => None,
-        }
-    }
-}
-
 /// What to show in a slideshow.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Show {
@@ -101,27 +78,11 @@ pub enum Request {
     Open(Vec<PathBuf>),
     ShowAlbum(String),
     ShowFolder(PathBuf),
-    AddToAlbum(PlanArgs),
+    AddToAlbum(Plan),
     Slideshow(Show, Option<u32>),
     /// Write the library's marks to a file / add a file's marks to the library.
     Export(PathBuf),
     Import(PathBuf),
-}
-
-/// [`Plan`] as asked (PartialEq for the tests).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlanArgs {
-    /// "": ask which album.
-    pub album: String,
-    pub files: Vec<PathBuf>,
-    pub how: Option<How>,
-    pub to: Option<PathBuf>,
-}
-
-impl PlanArgs {
-    pub fn plan(&self) -> Plan {
-        Plan { album: self.album.clone(), files: self.files.clone(), how: self.how, to: self.to.clone() }
-    }
 }
 
 fn absolute(cwd: &Path, p: &Path) -> PathBuf {
@@ -150,12 +111,10 @@ impl Cli {
     pub fn request(self, cwd: &Path) -> Request {
         let abs = |v: Vec<PathBuf>| v.iter().map(|p| absolute(cwd, p)).collect::<Vec<_>>();
         match self.command {
-            Some(Command::AddToAlbum { name, files, choose, how, to }) => Request::AddToAlbum(PlanArgs {
+            Some(Command::AddToAlbum { name, files, choose, _move }) => Request::AddToAlbum(Plan {
                 // With --choose the first is a picture too, and the album "" (asked for).
                 album: if choose { String::new() } else { name.to_string_lossy().into_owned() },
                 files: abs(if choose { std::iter::once(name).chain(files).collect() } else { files }),
-                how: how.how(),
-                to: to.map(|t| absolute(cwd, &t)),
             }),
             Some(Command::Slideshow { paths, album, interval }) => {
                 let show = match (album, paths.is_empty()) {
@@ -216,41 +175,27 @@ mod tests {
     #[test]
     fn add_to_album() {
         assert_eq!(
-            req("add-to-album Shots s.png --copy --to Pics/shots"),
-            Request::AddToAlbum(PlanArgs {
-                album: "Shots".into(),
-                files: vec![p("/home/u/s.png")],
-                how: Some(How::Copy),
-                to: Some(p("/home/u/Pics/shots")),
-            })
+            req("add-to-album Shots s.png"),
+            Request::AddToAlbum(Plan { album: "Shots".into(), files: vec![p("/home/u/s.png")] })
         );
-        assert!(matches!(req("add-to-album A s.png"), Request::AddToAlbum(PlanArgs { how: None, .. })));
-        assert!(matches!(
-            req("add-to-album A s.png --add-folder"),
-            Request::AddToAlbum(PlanArgs { how: Some(How::AddFolder), .. })
-        ));
         assert_eq!(
-            req("add-to-album --choose s.png t.png --move"),
-            Request::AddToAlbum(PlanArgs {
+            req("add-to-album --choose s.png t.png"),
+            Request::AddToAlbum(Plan {
                 album: String::new(),
                 files: vec![p("/home/u/s.png"), p("/home/u/t.png")],
-                how: Some(How::Move),
-                to: None,
             })
         );
-        assert!(matches!(
-            req("add-to-album --choose s.png"),
-            Request::AddToAlbum(PlanArgs { ref album, ref files, .. }) if album.is_empty() && files.len() == 1
-        ));
         assert!(fails("add-to-album A"));
-        // As a bar sends it: the path after "--" (a name starting with "-" stays a path).
-        assert!(matches!(
+        for gone in ["--copy", "--add-folder", "--to Pics"] {
+            assert!(fails(&format!("add-to-album A s.png {gone}")), "{gone}");
+        }
+        // As the bar sends it: the path after "--" (a name starting with "-" stays a path), and
+        // --move, which means nothing any more.
+        assert_eq!(
             req("add-to-album --choose --move -- -odd.png"),
-            Request::AddToAlbum(PlanArgs { ref album, ref files, how: Some(How::Move), .. })
-                if album.is_empty() && files == &[p("/home/u/-odd.png")]
-        ));
+            Request::AddToAlbum(Plan { album: String::new(), files: vec![p("/home/u/-odd.png")] })
+        );
         assert!(fails("add-to-album --choose"));
-        assert!(fails("add-to-album A s.png --copy --move"));
     }
 
     #[test]

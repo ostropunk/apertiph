@@ -44,9 +44,9 @@ impl Organiser {
     }
 
     /// Copies or moves files into a folder (as the library spells it).
-    pub(super) fn place_all(self: &Rc<Self>, targets: Vec<PathBuf>, dest: PathBuf, moving: bool) {
+    pub fn place_all(self: &Rc<Self>, targets: Vec<PathBuf>, dest: PathBuf, moving: bool) {
         self.run_to_end(|o| async move {
-            let (d, roots) = (dest.clone(), library::roots(&o.conn).unwrap_or_default());
+            let d = dest.clone();
             let batch = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
                 for from in targets {
@@ -58,17 +58,7 @@ impl Organiser {
             .await
             .unwrap_or_else(|_| Batch::stumbled());
             let moved = batch.moved.clone();
-            let follow = move |c: &Connection| {
-                moved.iter().try_for_each(|(from, to)| {
-                    if roots.iter().any(|r| to.starts_with(r)) {
-                        library::moved(c, from, to)
-                    } else {
-                        // Out of the library: its marks are kept, in case it comes back.
-                        library::mark_missing(c, std::slice::from_ref(from))
-                    }
-                })
-            };
-            o.keep_up(follow).await;
+            o.keep_up(move |c| moved.iter().try_for_each(|(from, to)| library::moved(c, from, to))).await;
             let folder = name_of(&dest);
             let text = batch.text(|done| {
                 if moving {
@@ -87,12 +77,19 @@ impl Organiser {
         } else {
             tn!("files.trash_many", targets.len())
         };
-        let body = tn!("files.trash_body", targets.len());
+        let back = tn!("files.trash_body", targets.len());
+        let body = match (library::albums_with(&self.conn, &targets).unwrap_or(0), targets.len()) {
+            (0, _) => back,
+            (n, 1) => t!("sentence.then", text = tn!("files.trash_one_in_albums", n), more = back),
+            (n, _) => t!("sentence.then", text = tn!("files.trash_many_in_albums", n), more = back),
+        };
         let (weak, window) = (Rc::downgrade(self), self.window.clone());
         // Before the next key is read, both when it asks and when it is answered: a quick hand's Return
         // is for the question, and its Right goes on from the next picture, not from this one.
         glib::MainContext::default().spawn_local_with_priority(glib::Priority::HIGH, async move {
-            if !ui::confirm(&window, &heading, &body, &t!("menu.trash"), ui::Return::Confirms).await {
+            if !ui::confirm(&window, &heading, &body, &tn!("menu.trash", targets.len()), ui::Return::Confirms)
+                .await
+            {
                 return;
             }
             let Some(o) = weak.upgrade() else { return };
@@ -200,6 +197,25 @@ impl Organiser {
     }
 }
 
+/// `dir/name`, or `dir/stem (2).ext`… if that is taken by another file; and whether the same
+/// picture is there already (every byte the same): saving a screenshot twice makes no second copy.
+pub(super) fn free_place(dir: &Path, from: &Path) -> (PathBuf, bool) {
+    let name = name_of(from);
+    let p = Path::new(&name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut to = dir.join(&name);
+    let mut n = 2;
+    while fsx::name_taken(&to) {
+        if fsx::same_contents(from, &to).unwrap_or(false) {
+            return (to, true);
+        }
+        to = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    (to, false)
+}
+
 /// Puts a picture in the desktop's trash, its sidecar with it, off the main thread (it may be in
 /// the middle of being turned). Gives the files that went there.
 pub(super) async fn trash(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
@@ -249,7 +265,7 @@ fn trash_all(pictures: Vec<PathBuf>, library: &library::Writer) -> Trashed {
         }
     }
     let gone = done.pictures.clone();
-    log_if_failed(library.run_and_wait(move |c| library::mark_missing(c, &gone)));
+    log_if_failed(library.run_and_wait(move |c| library::mark_trashed(c, &gone)));
     done
 }
 

@@ -26,18 +26,18 @@ use rusqlite::Connection;
 
 use crate::fsx::{self, name_of};
 use crate::library;
-use crate::library::bring::{self, How, Outcome, Plan};
+use crate::library::add_to_album::{self, Outcome, Plan};
 use crate::turn_log::{TurnLog, Turns};
 use crate::ui;
 
 pub use editing::can_edit;
 
-/// Told how bringing pictures into an album ended: what to say, or why it didn't happen.
-pub type BringDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
+/// Told how putting pictures into an album ended: what to say, or why it didn't happen.
+pub type AddDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
 
 /// Runs `plan` off the main thread, on a connection of its own. Errors are sentences for the user.
 pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
-    gio::spawn_blocking(move || bring::run_in_default_library(&plan).map_err(|e| e.to_string()))
+    gio::spawn_blocking(move || add_to_album::run_in_default_library(&plan).map_err(|e| e.to_string()))
         .await
         .unwrap_or_else(|_| Err(t!("error.stumbled")))
 }
@@ -45,15 +45,10 @@ pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
 /// The answer to give for an outcome: what was done, and how many pictures were added.
 pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, usize), String> {
     match outcome? {
-        Outcome::Done { album, added, originals_stay, .. } => {
-            let text = bring::done_text(&album, added, plan.files.len());
-            let text = match originals_stay {
-                Some((n, e)) => tn!("files.originals_stay", n, text = text, error = e),
-                None => text,
-            };
-            Ok((text, added))
+        Outcome::Done { album, added, .. } => {
+            Ok((add_to_album::done_text(&album, added, plan.files.len()), added))
         }
-        Outcome::Ask { .. } => Err(t!("albums.has_to_ask")),
+        Outcome::Temporary(_) => Err(t!("albums.has_to_ask")),
     }
 }
 
@@ -68,8 +63,8 @@ pub enum Change {
     /// Undo took a change of these pictures back, moving files (from, to) if that was it, or taking
     /// them out of the trash.
     Undone { moved: Vec<(PathBuf, PathBuf)>, paths: Vec<PathBuf>, from_trash: bool },
-    /// Folders added to the library (to bring pictures into an album).
-    Roots(Vec<PathBuf>),
+    /// Pictures outside the library's folders may have got entries: the scanner watches them.
+    Outside,
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
     /// viewer asked, for the picture it showed as its `viewer`th (it has turned it on screen).
     /// `after`: the turns each of `done` has had then (see `turn_log`).
@@ -83,6 +78,10 @@ pub enum Change {
 pub struct MenuFor {
     /// In an album: Remove from This Album.
     pub in_album: bool,
+    /// More than one picture.
+    pub many: bool,
+    /// Their files are missing: nothing can be done with those, but one can be found (Find File).
+    pub missing: bool,
     /// A picture that can be shown: Rotate.
     pub rotate: bool,
     /// One picture, not animated: Edit.
@@ -93,8 +92,14 @@ pub struct MenuFor {
 
 /// The picture menu's items (`pic.*`), for a page's menu.
 pub fn picture_menu(what: MenuFor) -> gio::Menu {
-    let MenuFor { in_album, rotate, edit, misnamed } = what;
+    let MenuFor { in_album, many, missing, rotate, edit, misnamed } = what;
+    let n = if many { 2 } else { 1 };
     let menu = gio::Menu::new();
+    if missing && !many {
+        let section = gio::Menu::new();
+        section.append(Some(&t!("menu.find_file")), Some("pic.find-file"));
+        menu.append_section(None, &section);
+    }
     if edit {
         let section = gio::Menu::new();
         section.append(Some(&t!("menu.edit")), Some("pic.edit"));
@@ -120,18 +125,21 @@ pub fn picture_menu(what: MenuFor) -> gio::Menu {
         marks.append(Some(&t!("menu.remove_from_album")), Some("pic.remove-from-album"));
     }
     menu.append_section(None, &marks);
+    if missing {
+        return menu;
+    }
     let files = gio::Menu::new();
     if crate::settings::share_command().is_some() {
         files.append(Some(&t!("menu.send_to")), Some("pic.send-to"));
     }
-    files.append(Some(&t!("menu.copy_to")), Some("pic.copy-to"));
-    files.append(Some(&t!("menu.move_to")), Some("pic.move-to"));
-    files.append(Some(&t!("menu.rename")), Some("pic.rename"));
+    files.append(Some(&tn!("menu.copy_to", n)), Some("pic.copy-to"));
+    files.append(Some(&tn!("menu.move_to", n)), Some("pic.move-to"));
+    files.append(Some(&tn!("menu.rename", n)), Some("pic.rename"));
     files.append(Some(&t!("menu.export_pictures")), Some("pic.export"));
     if misnamed {
         files.append(Some(&t!("menu.repair_name")), Some("pic.repair-names"));
     }
-    files.append(Some(&t!("menu.trash")), Some("pic.trash"));
+    files.append(Some(&tn!("menu.trash", n)), Some("pic.trash"));
     menu.append_section(None, &files);
     menu
 }
@@ -423,7 +431,7 @@ impl Organiser {
             }),
         );
         add("tags", Box::new(|o, t| o.tags_dialog(t)));
-        add("add-to-album", Box::new(|o, t| o.album_dialog(Plan { files: t, ..Plan::default() }, None)));
+        add("add-to-album", Box::new(|o, t| o.album_dialog(t, None)));
         let alb = album.clone();
         add(
             "remove-from-album",
@@ -440,16 +448,26 @@ impl Organiser {
                 });
             }),
         );
-        add("rename", Box::new(|o, t| o.rename_dialog(t)));
-        add("export", Box::new(|o, t| o.export_dialog(t)));
-        add("repair-names", Box::new(|o, t| o.repair_names(t)));
-        add("copy-to", Box::new(|o, t| o.copy_or_move(t, false)));
-        add("move-to", Box::new(|o, t| o.copy_or_move(t, true)));
-        add("trash", Box::new(|o, t| o.confirm_trash(t)));
-        add("send-to", Box::new(|o, t| o.send_to(t)));
-        add("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
-        add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
-        add("edit", Box::new(|o, t| o.edit(t)));
+        add("find-file", Box::new(|o, t| o.find_file(&t[0])));
+        // What is done with the files: those that are there.
+        let with_files = |name: &str, f: Action| {
+            let what = Box::new(move |o: &Rc<Organiser>, t: Vec<PathBuf>| {
+                if let Some(there) = o.those_there(t) {
+                    f(o, there);
+                }
+            });
+            add(name, what);
+        };
+        with_files("rename", Box::new(|o, t| o.rename_dialog(t)));
+        with_files("export", Box::new(|o, t| o.export_dialog(t)));
+        with_files("repair-names", Box::new(|o, t| o.repair_names(t)));
+        with_files("copy-to", Box::new(|o, t| o.copy_or_move(t, false)));
+        with_files("move-to", Box::new(|o, t| o.copy_or_move(t, true)));
+        with_files("trash", Box::new(|o, t| o.confirm_trash(t)));
+        with_files("send-to", Box::new(|o, t| o.send_to(t)));
+        with_files("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
+        with_files("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
+        with_files("edit", Box::new(|o, t| o.edit(t)));
         // Undo needs no picture chosen: it takes back the latest change.
         group.add_action(&ui::action_once("undo", self, |o| o.undo_last()));
         if crate::settings::share_command().is_none() {
@@ -458,10 +476,10 @@ impl Organiser {
         group
     }
 
-    /// Puts pictures into an album by name (made if needed), asking what to do with pictures from
-    /// outside the library unless `plan` says. `done` (from the command line or D-Bus) is told
-    /// the end; without one, it's said in a toast.
-    pub fn bring_in(self: &Rc<Self>, plan: Plan, done: Option<BringDone>) {
+    /// Puts pictures into an album by name (made if needed); only entries, no file is touched. Those
+    /// that won't last where they are: it asks where to save them first. `done` (from the command
+    /// line or D-Bus) is told the end; without one, it's said in a toast.
+    pub fn add_to_album(self: &Rc<Self>, plan: Plan, done: Option<AddDone>) {
         self.run_to_end(|o| async move {
             let outcome = run_off_thread(plan.clone()).await;
             o.settle(plan, outcome, done);
@@ -469,16 +487,14 @@ impl Organiser {
     }
 
     /// What came of running `plan`: done (the pages catch up), or a question first.
-    pub fn settle(self: &Rc<Self>, plan: Plan, outcome: Result<Outcome, String>, done: Option<BringDone>) {
+    pub fn settle(self: &Rc<Self>, plan: Plan, outcome: Result<Outcome, String>, done: Option<AddDone>) {
         match &outcome {
-            Ok(Outcome::Ask { outside, folder }) => {
+            Ok(Outcome::Temporary(files)) => {
                 self.window.present(); // (it may have been closed meanwhile)
-                return self.ask_how(plan, outside.clone(), folder.clone(), done);
+                return self.ask_to_save(plan, files.clone(), done);
             }
-            Ok(Outcome::Done { roots_added, album_id, new, made, .. }) => {
-                if !roots_added.is_empty() {
-                    self.changed(Change::Roots(roots_added.clone()));
-                }
+            Ok(Outcome::Done { album_id, new, made, .. }) => {
+                self.changed(Change::Outside);
                 self.changed(Change::Marks);
                 if done.is_none() && !new.is_empty() {
                     let step = undo::Step::IntoAlbum { album: *album_id, paths: new.clone(), made: *made };

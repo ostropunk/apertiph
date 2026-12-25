@@ -1,8 +1,8 @@
 //! Keeps the library up to date in the background: scans when asked and when the folders change.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use notify::{RecursiveMode, Watcher};
@@ -78,8 +78,17 @@ impl Failures {
 /// How often to look whether a library folder that isn't there has come back.
 const LOOK_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
+/// The pictures outside the library's folders, for the watcher's thread: of all that happens in the
+/// folders they are in, only what happens to them matters.
+type Outside = Arc<Mutex<HashSet<PathBuf>>>;
+
 fn hidden(p: &std::path::Path) -> bool {
     p.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
+}
+
+/// What a lock holds, also after a thread that had it stopped by a fault.
+fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Scanner {
@@ -98,8 +107,14 @@ impl Scanner {
                         return;
                     }
                 };
+                if let Err(e) = library::forget_unmarked_outside(&conn) {
+                    gtk::glib::g_warning!("snaps", "library: {e}");
+                }
                 // Changes in the folders become scans of the folders they happened in.
                 let watcher_tx = wtx.clone();
+                let outside = Outside::default();
+                let watched_roots = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+                let (outside_now, roots_now) = (outside.clone(), watched_roots.clone());
                 let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                     let Ok(ev) = res else { return };
                     if ev.kind.is_access() {
@@ -108,7 +123,11 @@ impl Scanner {
                     let force: Vec<PathBuf> = ev
                         .paths
                         .iter()
-                        .filter(|p| !hidden(p))
+                        .filter(|p| {
+                            let is_scanned =
+                                !hidden(p) && lock(&roots_now).iter().any(|root| p.starts_with(root));
+                            is_scanned || lock(&outside_now).contains(*p)
+                        })
                         .filter_map(|p| p.parent().map(Into::into))
                         .collect();
                     if !force.is_empty() {
@@ -116,23 +135,36 @@ impl Scanner {
                     }
                 })
                 .ok();
-                let mut watched: HashSet<PathBuf> = HashSet::new();
-                // Watches the library's folders that are there; gives those that aren't, or are
-                // empty (`away`: those it gave before).
+                let mut watched: HashMap<PathBuf, RecursiveMode> = HashMap::new();
+                // Watches the library's folders that are there, and those with pictures outside them;
+                // gives those that aren't, or are empty (`away`: those it gave before).
                 let mut rewatch = |conn: &rusqlite::Connection, away: &HashSet<PathBuf>| {
                     let roots: HashSet<PathBuf> =
                         library::roots(conn).unwrap_or_default().into_iter().collect();
+                    let pictures = library::outside_pictures(conn).unwrap_or_default();
+                    // Their folders, but for those in a library folder: that is watched as a whole.
+                    let folders = pictures.iter().filter_map(|p| p.parent());
+                    let mut wanted: HashMap<PathBuf, RecursiveMode> = folders
+                        .filter(|f| f.is_absolute() && !roots.iter().any(|r| f.starts_with(r)))
+                        .map(|f| (f.to_path_buf(), RecursiveMode::NonRecursive))
+                        .collect();
+                    wanted.extend(roots.iter().map(|r| (r.clone(), RecursiveMode::Recursive)));
+                    *lock(&outside) = pictures;
+                    *lock(&watched_roots) = roots;
                     let now_away: HashSet<PathBuf> =
-                        roots.iter().filter(|r| library::is_away(r)).cloned().collect();
+                        wanted.keys().filter(|f| library::is_away(f)).cloned().collect();
                     if let Some(w) = watcher.as_mut() {
                         // One that is back is another folder than the one watched: its disk's.
-                        for old in watched.iter().filter(|r| !roots.contains(*r) || away.contains(*r)) {
-                            let _ = w.unwatch(old);
-                        }
-                        watched.retain(|r| roots.contains(r) && !away.contains(r));
-                        for new in &roots {
-                            if !watched.contains(new) && w.watch(new, RecursiveMode::Recursive).is_ok() {
-                                watched.insert(new.clone());
+                        watched.retain(|folder, how| {
+                            let stays = wanted.get(folder) == Some(how) && !away.contains(folder);
+                            if !stays {
+                                let _ = w.unwatch(folder);
+                            }
+                            stays
+                        });
+                        for (new, how) in wanted {
+                            if !watched.contains_key(&new) && w.watch(&new, how).is_ok() {
+                                watched.insert(new, how);
                             }
                         }
                     }
@@ -209,6 +241,10 @@ impl Scanner {
                             match result {
                                 Ok(()) => {
                                     failures = Failures::default();
+                                    // A picture outside the library's folders was found elsewhere.
+                                    if r.moved > 0 {
+                                        away = rewatch(&conn, &away);
+                                    }
                                 }
                                 // What was asked for is still to be done; said once.
                                 Err(e) => {

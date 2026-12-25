@@ -154,10 +154,9 @@ impl Tab {
 }
 
 /// The sidebar's rows for `tab`, from the library as it is now; and whether the library has no
-/// folders at all.
+/// folders and nothing else either.
 pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
     let tree = library::folder_tree(conn).unwrap_or_default();
-    let total: usize = tree.iter().map(FolderNode::total).sum();
     let counts = library::view_counts(conn).unwrap_or_default();
     let view = |view: View, label: &str, count: usize| Place::View {
         view,
@@ -166,15 +165,12 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         children: vec![],
     };
     let roots: Vec<Place> = tree.into_iter().map(|node| Place::Folder { node, root: true }).collect();
-    let empty = roots.is_empty();
+    let albums = library::albums(conn).unwrap_or_default();
+    let empty = roots.is_empty() && counts.all == 0 && albums.is_empty();
     match tab {
         Tab::Folders => return (roots, empty),
         Tab::Albums => {
-            let albums = library::albums(conn)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| view(View::Album(a.id), &a.name, a.count))
-                .collect();
+            let albums = albums.into_iter().map(|a| view(View::Album(a.id), &a.name, a.count)).collect();
             return (albums, empty);
         }
         Tab::Dates => {
@@ -195,7 +191,7 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         }
         Tab::Library => {}
     }
-    let mut out = vec![view(View::All, &t!("place.all"), total)];
+    let mut out = vec![view(View::All, &t!("place.all"), counts.all)];
     if counts.favourites > 0 {
         out.push(view(View::Favourites, &t!("place.favourites"), counts.favourites));
     }

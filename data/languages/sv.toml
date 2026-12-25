@@ -19,11 +19,12 @@ pictures = { one = "{count} bild", other = "{count} bilder" }
 edit = "Redigera…"
 add_folder = "Lägg till mapp i biblioteket…"
 add_to_album = "Lägg i album…"
-copy_to = "Kopiera till mapp…"
+copy_to = { one = "Kopiera filen till…", other = "Kopiera filerna till…" }
 delete_album = "Ta bort album…"
 export = "Exportera biblioteket…"
 export_pictures = "Exportera…"
 favourite = "Favorit"
+find_file = "Hitta filen…"
 folder_export = "Exportera bilderna…"
 folder_rename = "Byt namn på bilderna…"
 folder_to_album = "Skapa album av mappen…"
@@ -31,7 +32,7 @@ folder_tree_to_album = "Skapa album av mappen och undermapparna…"
 import = "Importera bibliotek…"
 import_move = "Flytta vid import"
 import_pictures = "Importera bilder…"
-move_to = "Flytta till mapp…"
+move_to = { one = "Flytta filen till…", other = "Flytta filerna till…" }
 new_album = "Nytt album…"
 no_rating = "Inget betyg"
 open_folder = "Öppna mapp…"
@@ -39,7 +40,7 @@ open_picture = "Öppna bild…"
 places_online = "Slå upp platser på nätet"
 rating = "Betyg"
 remove_from_album = "Ta ur det här albumet"
-rename = "Byt namn…"
+rename = { one = "Byt namn på filen…", other = "Byt namn på filerna…" }
 rename_album = "Byt namn på albumet…"
 repair_name = "Laga filnamnet"
 reverse = "Omvänd ordning"
@@ -52,7 +53,7 @@ sidecars = "Skriv XMP-sidofiler"
 sort_by = "Sortera efter"
 stars = { one = "{count} stjärna", other = "{count} stjärnor" }
 tags = "Taggar…"
-trash = "Flytta till papperskorgen"
+trash = { one = "Flytta filen till papperskorgen", other = "Flytta filerna till papperskorgen" }
 
 [marks]
 choose_first = "Välj en bild först"
@@ -62,7 +63,7 @@ favourites = "Favoriter: {pictures}"
 focus_elsewhere = "”{chosen}” är vald, men fokus är på ”{focused}”. Välj en av dem först"
 no_longer_favourites = "Inte längre favoriter: {pictures}"
 none_in_sight = { one = "Den valda bilden syntes inte. Upprepa för att göra det", other = "Ingen av de {count} valda bilderna syntes. Upprepa för att göra det med dem" }
-not_in_library = "De här bilderna finns inte i biblioteket: lägg till deras mapp först"
+not_in_library = "De här bilderna finns inte i biblioteket: lägg dem i ett album, eller lägg till deras mapp, först"
 part_left = { one = "1 av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med den", other = "{count} av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med dem" }
 rated = { one = "Betyg {count} stjärna: {pictures}", other = "Betyg {count} stjärnor: {pictures}" }
 rating_removed = "Betyget borttaget från {pictures}"
@@ -70,42 +71,42 @@ taken_out_of_album = "Tagna ur albumet: {pictures}"
 wasnt_in_sight = "”{name}” syntes inte. Upprepa för att göra det med den bilden"
 
 [albums]
-add_folders = { one = "Lägg till dess mapp", other = "Lägg till deras mappar" }
 add_title = { one = "Lägg {count} bild i ett album", other = "Lägg {count} bilder i ett album" }
 add_to = "Lägg i ”{name}”"
 add_to_spoken = "Lägg i albumet {name}"
 albums = "Album"
 another_has_name = "Ett annat album heter så"
 cancelled = "Avbrutet: inget lades till"
-change = "Byt…"
-change_folder = "Byt mapp"
-copy = "Kopiera"
-copy_or_move_into = "Kopiera eller flytta till"
 couldnt_make = "Kunde inte skapa albumet: {error}"
 delete = "Ta bort album"
-delete_body = "Bilderna ligger kvar där de är, med sina taggar och betyg."
+delete_body = "Albumet försvinner, inte bilderna: varje fil ligger kvar där den är, med sina taggar och betyg."
 delete_title = "Ta bort albumet ”{name}”?"
 deleted = "Albumet ”{name}” är borttaget"
-folder_outside = "”{name}” finns inte i biblioteket: välj en av dess mappar"
+find_title = "Var är ”{name}” nu?"
+found = "”{name}” är nu ”{file}”"
 from_folder_done = "Albumet ”{name}” skapat: {pictures}"
 from_folder_title = "Skapa ett album av ”{name}”"
-has_to_ask = "Snaps behöver fråga om bilder utanför biblioteket"
-into = "Till"
+has_to_ask = "Snaps behöver fråga var bilder som inte blir kvar där de är ska sparas"
 made = "Nytt album ”{name}”: lägg i bilder med Lägg i album"
 make = "Skapa"
-move = "Flytta"
+missing_many = { one = "Filen till {count} bild saknas", other = "Filerna till {count} bilder saknas" }
+missing_one = "Filen till ”{name}” saknas"
 name_taken = "Ett album heter redan så: välj det i listan"
 name_taken_short = "Ett album heter redan så"
 needs_name = "Ett album behöver ett namn"
 new_album = "Nytt album"
 new_title = "Nytt album"
-no_library_folder = "Ingen biblioteksmapp än: lägg till en först"
 no_such = "Inget album heter ”{name}”"
 none_yet = "Inga än: ge ett nytt ett namn ovan"
-outside_body = { one = "Albumet ”{album}” rymmer bara bilder från ditt bibliotek. Kopiera eller flytta den till en biblioteksmapp, eller lägg till mappen den ligger i i biblioteket.", other = "Albumet ”{album}” rymmer bara bilder från ditt bibliotek. Kopiera eller flytta dem till en biblioteksmapp, eller lägg till mapparna de ligger i i biblioteket." }
-outside_many = { one = "{count} bild finns inte i ditt bibliotek", other = "{count} bilder finns inte i ditt bibliotek" }
-outside_one = "”{name}” finns inte i ditt bibliotek"
+not_missing = "”{name}” saknas inte"
+rename_title = "Byt namn på albumet ”{name}”"
 renamed = "Albumet heter nu ”{name}”"
+save = "Spara…"
+save_here = "Spara här"
+save_title = "Spara i"
+temporary_body = { one = "Den ligger i en mapp för tillfälliga filer, som tas bort. Spara en kopia i en annan mapp, så läggs den i albumet ”{album}”.", other = "De ligger i mappar för tillfälliga filer, som tas bort. Spara kopior i en annan mapp, så läggs de i albumet ”{album}”." }
+temporary_many = { one = "{count} bild blir inte kvar där den är", other = "{count} bilder blir inte kvar där de är" }
+temporary_one = "”{name}” blir inte kvar där den är"
 
 [tags]
 add = "Lägg till ”{name}”"
@@ -139,15 +140,17 @@ originals_stay = { one = "{text}; {count} original är kvar: {error}", other = "
 partly_done = "{done} av {of} klara; {error}"
 relative_link = "”{name}” är en länk som inte skulle leda någonstans därifrån: den är kvar där den är"
 rename = "Byt namn"
-rename_title = "Byt namn på ”{name}”"
+rename_title = "Byt namn på filen ”{name}”"
 renamed = "Heter nu ”{name}”"
 repair = "Laga"
 repaired = { one = "Lagade namnet på {count} bild", other = "Lagade namnen på {count} bilder" }
 same_file = "det är samma fil"
 there_already = "”{name}” finns redan där"
 trash_body = { one = "Du kan få tillbaka den från papperskorgen.", other = "Du kan få tillbaka dem från papperskorgen." }
-trash_many = { one = "Flytta {count} bild till papperskorgen?", other = "Flytta {count} bilder till papperskorgen?" }
-trash_one = "Flytta ”{name}” till papperskorgen?"
+trash_many = { one = "Flytta filen till {count} bild till papperskorgen?", other = "Flytta filerna till {count} bilder till papperskorgen?" }
+trash_many_in_albums = { one = "De finns i {count} album, alla eller några, och försvinner därifrån också", other = "De finns i {count} album, alla eller några, och försvinner därifrån också" }
+trash_one = "Flytta filen ”{name}” till papperskorgen?"
+trash_one_in_albums = { one = "Den finns i {count} album, och försvinner därifrån också", other = "Den finns i {count} album, och försvinner därifrån också" }
 trashed = "{pictures} i papperskorgen"
 trashed_error = "{pictures} i papperskorgen; {error}"
 
@@ -228,7 +231,7 @@ couldnt_open = "Kunde inte öppna biblioteket; inget som görs här sparas: {err
 not_a_folder = "”{name}” är ingen mapp i biblioteket"
 pictures = "Bilder"
 remove = "Ta bort"
-remove_body = "Bilderna ligger kvar där de är; Snaps slutar bara visa dem här. Lägger du till mappen igen finns deras betyg, taggar och album kvar."
+remove_body = "Bilderna ligger kvar där de är, och i de album de finns i; Snaps slutar bara visa de andra. Lägger du till den igen är deras betyg och taggar kvar."
 remove_button = "Ta bort mappen från biblioteket"
 remove_button_spoken = "Ta bort mappen från biblioteket"
 remove_title = "Ta bort ”{name}” från biblioteket?"
@@ -249,6 +252,10 @@ taken = "Datum tagen"
 folder_spoken = "Mappen {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favorit"
+missing = "Saknas"
+missing_spoken = "filen saknas"
+outside = "utanför bibliotekets mappar"
+outside_note = "Utanför bibliotekets mappar"
 spoken = "{name}, {date}"
 unreadable = "går inte att läsa"
 
@@ -317,8 +324,9 @@ in_library = "I biblioteket"
 list_comma = ", "
 no = "Nej"
 none = "Inga"
-not_in_library = "Inte i biblioteket: lägg till dess mapp för att betygsätta den, tagga den eller lägga den i ett album."
+not_in_library = "Finns inte i biblioteket: lägg den i ett album, eller lägg till dess mapp, för att ge den betyg eller taggar."
 nothing_open = "Ingen bild öppen."
+outside = "Filen ligger utanför bibliotekets mappar."
 yes = "Ja"
 
 [zoom]
@@ -361,16 +369,21 @@ moved = { one = "{count} hittad där den flyttats", other = "{count} hittade dä
 newer = "filen kommer från en nyare Snaps (version {version})"
 not_export = "filen är ingen export från Snaps: {error}"
 
-[bring]
+[add_to_album]
 added = { one = "{count} bild lagd i albumet ”{album}”", other = "{count} bilder lagda i albumet ”{album}”" }
 already_all = "Alla finns redan i albumet ”{album}”"
 already_one = "Finns redan i albumet ”{album}”"
-file_error = "”{name}”: {error}"
-library_error = "Biblioteket: {error}"
+name_not_text = "”{name}”: filnamnet är inte giltig text, så biblioteket kan inte hålla reda på den: byt namn på den först"
 name_taken = "Albumets namn är upptaget"
 no_pictures = "Inga bilder angivna"
-not_a_file = "”{name}” är inte en fil"
 not_a_picture = "”{name}” är inte en bild Snaps kan visa"
+temporary = "”{name}” ligger i en mapp för tillfälliga filer, som tas bort: spara den någon annanstans först"
+too_many = { one = "Bara {count} bild åt gången", other = "Bara {count} bilder åt gången" }
+unreadable = "”{name}” går inte att läsa"
+
+[backup]
+before_upgrade = "kunde inte spara en kopia av biblioteket innan det uppdaterades: {error}"
+damaged = "biblioteksfilen är skadad: {error}"
 
 [turn]
 animated = "den är en animering"
@@ -495,6 +508,7 @@ gone = "filen är borta"
 not_local = "inte en lokal fil"
 
 [keys]
+copy_to_folder = "Kopiera filen till en mapp"
 edit = "Redigera bilden"
 edit_arrow = "Pil"
 edit_crop = "Beskär"
@@ -512,13 +526,15 @@ edit_select = "Välj och flytta"
 edit_shape = "Ruta, ellips eller linje"
 edit_size = "Ändra storlek på det valda eller beskärningen (Ctrl: en pixel)"
 edit_text = "Skriv"
+move_to_folder = "Flytta filen till en mapp"
+move_to_trash = "Flytta filen till papperskorgen"
+rename = "Byt namn på filen"
 section.editing = "Redigera"
 add_to_album = "Lägg i album"
 back_to_the_library = "Tillbaka till biblioteket"
 choose_all = "Välj alla"
 choose_more_pictures = "Välj fler bilder"
 close = "Stäng"
-copy_to_folder = "Kopiera till mapp"
 favourite = "Favorit"
 first_picture = "Första bilden"
 fit_to_window = "Anpassa till fönstret"
@@ -527,8 +543,6 @@ information = "Information"
 keyboard_shortcuts = "Kortkommandon"
 last_picture = "Sista bilden"
 move_a_zoomed_picture = "Flytta en inzoomad bild"
-move_to_folder = "Flytta till mapp"
-move_to_trash = "Flytta till papperskorgen"
 next_picture = "Nästa bild"
 no_rating = "Inget betyg"
 open_folder = "Öppna mapp"
@@ -539,7 +553,6 @@ pause_the_slideshow = "Pausa bildspelet"
 picture_menu = "Bildmeny (där pekaren eller fokus är)"
 previous_picture = "Föregående bild"
 rate_1_to_5_stars = "Betygsätt 1 till 5 stjärnor"
-rename = "Byt namn"
 rotate_left = "Rotera åt vänster (filen)"
 rotate_right = "Rotera åt höger (filen)"
 section.library = "Bibliotek"
@@ -562,23 +575,19 @@ zoom_out = "Zooma ut"
 
 [cli]
 about = "Visa och ordna bilder"
-add_folder = "Lägg till mapparna för bilder utanför biblioteket i biblioteket"
 add_to_album = "Lägg bilder i ett album (skapas om det inte finns), utan att öppna ett fönster"
 add_to_album_choose = "Fråga vilket album, i Snaps fönster"
 add_to_album_files = "Bilderna"
-add_to_album_long = "Lägg bilder i ett album (skapas om det inte finns), utan att öppna ett fönster.\n\nEtt album rymmer bara bilder från biblioteket. En bild utanför kopieras eller flyttas till en biblioteksmapp (albumet minns vilken), eller så läggs dess mapp till i biblioteket; utan --copy, --move eller --add-folder frågar Snaps. Med --choose och inget namn frågar Snaps vilket album, i sitt fönster."
+add_to_album_long = "Lägg bilder i ett album (skapas om det inte finns), utan att öppna ett fönster.\n\nEtt album pekar bara på sina bilder: filerna ligger kvar där de är, i bibliotekets mappar eller utanför dem. Ligger en i en mapp för tillfälliga filer frågar Snaps först var en kopia ska sparas. Med --choose och inget namn frågar Snaps vilket album, i sitt fönster."
 add_to_album_name = "Albumets namn (med --choose: inget, bara bilder)"
-add_to_album_to = "Biblioteksmappen att kopiera eller flytta till (minns för albumet)"
 after_help = "Med filer eller mappar: visar dem i fönstret som är öppet, eller öppnar ett."
 album = "Visa albumets bilder i rutnätet"
-copy = "Kopiera bilder utanför biblioteket till en biblioteksmapp"
 error_line = "snaps: {error}\n"
 export = "Skriv det bara biblioteket vet (betyg, favoriter, taggar, album) till en TOML-fil"
 export_file = "Filen att skriva"
 folder = "Visa den här biblioteksmappen i rutnätet"
 import = "Lägg till markeringarna i en fil från `snaps export` i biblioteket (inget tas bort)"
 import_file = "Filen att läsa"
-move = "Flytta bilder utanför biblioteket till en biblioteksmapp"
 paths = "Bilder eller mappar att visa"
 slideshow = "Visa bilder en efter en, i helskärm"
 slideshow_album = "Ett album i stället"
@@ -586,7 +595,6 @@ slideshow_interval = "Sekunder per bild (standard: det senast valda i Snaps, ann
 slideshow_paths = "En mapp eller bilder (standard: det fönstret visar, annars alla bilder)"
 
 [dbus]
-bad_how = "how: ”{how}”, inte en av copy, move, add-folder, ask"
 no_method = "Ingen metod {method}"
 slideshow_both = "Slideshow: sökvägar eller ett album, inte båda"
 whole_paths = "”{path}”: ange hela sökvägar (från /)"
@@ -597,6 +605,9 @@ not_here = "inte här"
 not_library_folder = "Ingen biblioteksmapp: visas i visaren"
 
 [error]
+file = "”{name}”: {error}"
+library = "Biblioteket: {error}"
+not_a_file = "”{name}” är inte en fil"
 stumbled = "Snaps snubblade"
 
 [format]

@@ -51,7 +51,7 @@ Three layers. The lower ones never use the higher ones.
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `writer` (the window's changes, on a thread of their own), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `writer` (the window's changes, on a thread of their own), `marks` (ratings, favourites, tags, albums), `add_to_album` (pictures into an album by name: only entries, no file touched), `outside` (pictures outside the library's folders: their entries, finding their files again, pointing one out), `backup` (copies of the library file), `transfer` (export and import, TOML); `tests.rs` |
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `colour_profile.rs` | what a file says of its colours, and making a copy's sRGB |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
@@ -73,7 +73,7 @@ Three layers. The lower ones never use the higher ones.
 | `fitted.rs` | a large picture no larger than the screens show it, for the viewer and the edit page |
 | `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `animation`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
 | `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `cropping` (the Crop tool), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
-| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `sidecars` (written after a change of marks, if chosen), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file), `work` (work on files goes on to its end when the window is closed) |
+| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the question about pictures that won't last, Find File), `files`, `naming` (the Rename, Import and Export dialog), `sidecars` (written after a change of marks, if chosen), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file), `work` (work on files goes on to its end when the window is closed) |
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, words for a screen reader, asking before something is taken away |
@@ -121,16 +121,16 @@ has the same limits, but for TIFF, where only the tag changes.
 
 ## The library file
 
-SQLite, schema version 7 (`PRAGMA user_version`; older files are brought up to date on opening):
+SQLite, schema version 8 (`PRAGMA user_version`; older files are brought up to date on opening):
 
 | Table | Holds |
 |---|---|
 | `roots` | the folders added to the library |
-| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4) |
+| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4); `outside`: it lies outside the library's folders; `trashed`: Snaps put it in the trash (version 8). A missing picture whose place another has got has a path that starts with `missing:` |
 | `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
 | `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on, `+` and the MD5 of all of it (older edits: only the `fingerprint`, which doesn't see a change in the middle of a file over 128 KB) (version 7) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
-| `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
+| `albums`, `album_pictures` | gathered albums and their pictures, in order (`albums.folder`, versions 3 to 7, is gone) |
 
 Many can read it while one writes (WAL). Writing waits its turn, and never for long: a scan reads the
 files first and has the library locked only while it writes what it found, some hundred pictures at a
@@ -157,7 +157,7 @@ Errors: `io.github.ostropunk.Snaps.Error.Failed`, with a sentence for the user.
 | `Open` | `as paths` | as `snaps PATH…` |
 | `ShowAlbum` | `s name` | as `snaps --album` |
 | `ShowFolder` | `s path` | as `snaps --folder` |
-| `AddToAlbum` | `s name, as files, s how, s to` → `u added` | as `snaps add-to-album`; `how`: `copy`, `move`, `add-folder`, or `""` (ask); `to`: `""` or a library folder. Answers once the user has (if asked) |
+| `AddToAlbum` | `s name, as files` → `u added` | as `snaps add-to-album`; `""` asks which album. Answers once the user has (if asked) |
 | `Slideshow` | `as paths, s album, u interval` | as `snaps slideshow`; empty/0: not given |
 | `Current` | property `s` | the picture on screen, `""` when none |
 | `CurrentChanged` | signal `s path` | it changed (also `PropertiesChanged`) |

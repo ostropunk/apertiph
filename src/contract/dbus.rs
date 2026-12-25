@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gtk::{gio, glib, prelude::*};
 
-use crate::contract::cli::{PlanArgs, Request, Show};
-use crate::library::bring::How;
+use crate::contract::cli::{Request, Show};
+use crate::library::add_to_album::Plan;
 
 pub const PATH: &str = "/io/github/ostropunk/Snaps";
 pub const INTERFACE: &str = "io.github.ostropunk.Snaps";
@@ -30,8 +30,6 @@ const XML: &str = r#"
     <method name="AddToAlbum">
       <arg name="name" type="s" direction="in"/>
       <arg name="files" type="as" direction="in"/>
-      <arg name="how" type="s" direction="in"/>
-      <arg name="to" type="s" direction="in"/>
       <arg name="added" type="u" direction="out"/>
     </method>
     <method name="Slideshow">
@@ -66,11 +64,8 @@ fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
             Request::ShowFolder(paths(vec![p])?.remove(0))
         }
         "AddToAlbum" => {
-            let (album, files, how, to) =
-                params.get::<(String, Vec<String>, String, String)>().ok_or_else(bad)?;
-            let how: Option<How> = How::parse(&how).ok_or_else(|| t!("dbus.bad_how", how = how))?;
-            let to = if to.is_empty() { None } else { Some(paths(vec![to])?.remove(0)) };
-            Request::AddToAlbum(PlanArgs { album, files: paths(files)?, how, to })
+            let (album, files) = params.get::<(String, Vec<String>)>().ok_or_else(bad)?;
+            Request::AddToAlbum(Plan { album, files: paths(files)? })
         }
         "Slideshow" => {
             let (p, album, interval) = params.get::<(Vec<String>, String, u32)>().ok_or_else(bad)?;
@@ -164,12 +159,12 @@ mod tests {
         assert_eq!(request("Open", &v), Ok(Request::Open(vec![PathBuf::from("/a.png")])));
         let v = (vec!["a.png".to_string()],).to_variant();
         assert!(request("Open", &v).is_err());
-        let v = ("Trip", vec!["/s.png".to_string()], "copy", "").to_variant();
-        assert!(matches!(
+        let v = ("Trip", vec!["/s.png".to_string()]).to_variant();
+        assert_eq!(
             request("AddToAlbum", &v),
-            Ok(Request::AddToAlbum(PlanArgs { how: Some(How::Copy), to: None, .. }))
-        ));
-        let v = ("Trip", vec!["/s.png".to_string()], "throw", "").to_variant();
+            Ok(Request::AddToAlbum(Plan { album: "Trip".into(), files: vec![PathBuf::from("/s.png")] }))
+        );
+        let v = ("Trip", vec!["s.png".to_string()]).to_variant();
         assert!(request("AddToAlbum", &v).is_err());
         let v = (Vec::<String>::new(), "Trip", 0u32).to_variant();
         assert_eq!(request("Slideshow", &v), Ok(Request::Slideshow(Show::Album("Trip".into()), None)));

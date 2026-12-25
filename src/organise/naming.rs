@@ -571,7 +571,7 @@ impl Organiser {
                 (_, Ok(_)) => {}
                 // The pictures are there, and the scanner finds them; the album wasn't filled.
                 (_, Err(e)) => {
-                    text = t!("sentence.then", text = text, more = t!("bring.library_error", error = e));
+                    text = t!("sentence.then", text = text, more = t!("error.library", error = e));
                 }
             }
             let Batch { moved, copies, .. } = batch;

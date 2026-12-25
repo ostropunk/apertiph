@@ -45,7 +45,7 @@ pub(super) struct MenuState {
 impl MenuState {
     pub fn menu_for(self) -> organise::MenuFor {
         let MenuState { shown, misnamed, edit, .. } = self;
-        organise::MenuFor { in_album: false, rotate: shown, edit, misnamed }
+        organise::MenuFor { rotate: shown, edit, misnamed, ..Default::default() }
     }
 }
 

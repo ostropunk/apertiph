@@ -164,7 +164,11 @@ impl LibraryView {
             label.set_label(&name);
             picture.set_alternative_text(Some(&name));
             v.show_marks(item, &marks, &pic);
-            v.show_thumb(&picture, &pic.path, item.position());
+            if pic.missing {
+                picture.set_paintable(Some(&v.broken_icon()));
+            } else {
+                v.show_thumb(&picture, &pic.path, item.position());
+            }
         });
         let weak = Rc::downgrade(self);
         factory.connect_unbind(move |_, item| {
@@ -198,14 +202,12 @@ impl LibraryView {
                 v.show_view(View::Folder(folder.path), name);
                 return;
             }
-            let pos = pos - v.tile_count();
-            let files: Vec<PathBuf> = (0..v.pictures.n_items())
-                .filter_map(|i| v.pictures.item(i))
-                .filter_map(|o| picture_of(&o))
-                .map(|p| p.path)
-                .collect();
+            if let Some(p) = v.pictures.item(pos).and_then(|o| picture_of(&o)).filter(|p| p.missing) {
+                return v.organiser.tell_missing(&[p.path]);
+            }
+            let (files, start) = v.files_from(pos);
             if let Some(f) = v.on_open.borrow().as_ref() {
-                f(files, pos as usize);
+                f(files, start);
             }
         });
     }
@@ -213,9 +215,13 @@ impl LibraryView {
     /// What the picture menu can do with what is chosen.
     pub(super) fn menu_for(&self) -> crate::organise::MenuFor {
         // A few tell enough: whether it is one, and whether one is misnamed.
-        let chosen = self.first_selected(crate::organise::LOOKED_AT as u64);
+        let chosen = self.first_chosen(crate::organise::LOOKED_AT as u64);
+        let (many, any) = (chosen.len() > 1, !chosen.is_empty());
+        let chosen: Vec<PathBuf> = chosen.into_iter().filter(|p| !p.missing).map(|p| p.path).collect();
         crate::organise::MenuFor {
             in_album: self.in_album(),
+            many,
+            missing: any && chosen.is_empty(),
             rotate: true,
             edit: crate::organise::can_edit(&chosen),
             misnamed: crate::organise::any_misnamed(&chosen),
@@ -229,6 +235,14 @@ impl LibraryView {
     /// A picture's heart and stars, on screen and spoken.
     fn show_marks(&self, item: &gtk::ListItem, marks: &gtk::Box, pic: &Picture) {
         clear(marks);
+        if pic.missing {
+            marks.append(&gtk::Label::builder().label(t!("cell.missing")).css_classes(["caption"]).build());
+        }
+        if pic.outside {
+            let icon = small_icon("snaps-outside-symbolic");
+            icon.set_tooltip_text(Some(&t!("cell.outside_note")));
+            marks.append(&icon);
+        }
         if pic.favourite {
             marks.append(&small_icon("snaps-heart-symbolic"));
         }
@@ -252,8 +266,13 @@ impl LibraryView {
     fn spoken(&self, pic: &Picture) -> String {
         let mut spoken = t!("cell.spoken", name = name_of(&pic.path), date = date_text(pic.date));
         let mut and = |more: String| spoken = t!("cell.and", text = spoken, more = more);
-        if self.unreadable.borrow().contains(&pic.path) {
+        if pic.missing {
+            and(t!("cell.missing_spoken"));
+        } else if self.unreadable.borrow().contains(&pic.path) {
             and(t!("cell.unreadable"));
+        }
+        if pic.outside {
+            and(t!("cell.outside"));
         }
         if pic.favourite {
             and(t!("cell.favourite"));

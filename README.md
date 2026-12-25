@@ -1,7 +1,7 @@
 # Snaps
 
 A picture viewer for Linux that can also organise. Your folders are your albums; a small library on
-top adds tags, ratings and albums gathered from several folders. It never changes your files unless
+top adds tags, ratings and albums gathered from anywhere. It never changes your files unless
 you ask.
 
 Early days: the viewer, the library, organising and the command line work (milestones 1–4). See
@@ -126,9 +126,13 @@ in), dragging moves a zoomed picture, a double click switches between fit and 10
 | `snaps export FILE` | write ratings, favourites, tags and albums to a TOML file |
 | `snaps import FILE` | add the marks in such a file to the library (nothing is taken away) |
 
-An album holds only library pictures. For one from outside the library, `add-to-album` asks
-whether to copy or move it into a library folder (the album remembers which) or to add its folder
-to the library; `--copy`, `--move` or `--add-folder` (and `--to FOLDER`) decide up front.
+**Albums point to pictures.** Nothing done with an album copies, moves, renames or deletes a file, and
+several albums can have the same picture. It can lie anywhere: one outside the library's folders gets an
+entry of its own (its folder isn't taken in), with ratings, tags and edits like the others, and shows
+with a small mark. If the file is moved or renamed, Snaps finds it again: always when Snaps did it, else
+in the same folder or in the library's folders. If it is gone, or its disk isn't connected, it stays in
+the album as **Missing**; **Find File…** in its menu points it out. A picture in a folder for temporary
+files wouldn't last: Snaps asks where to save a copy of it first.
 
 Other programs can do the same over D-Bus (`io.github.ostropunk.Snaps`, see
 [docs/specs.md](docs/specs.md#d-bus)), and read the picture on screen. A stylesheet in
@@ -151,14 +155,14 @@ the raw data is left to a raw developer such as darktable. The info panel and th
 a RAW's date and camera through LibRaw too, so RAF and CR3 files (which the EXIF reader doesn't
 know) get them as well.
 
-**Names by a pattern.** **Rename…** (F2), on one picture or many, names them by a pattern: plain
+**Names by a pattern.** **Rename File…** (F2), on one picture or many, names them by a pattern: plain
 text around tokens, which the dialog's buttons put in: `{date}` (when it was taken, else the file's
 date; `{date:%Y%m%d}` takes any strftime format), `{time}`, `{place}` (the town at the picture's
 GPS position), `{country}` (its code, `SE`), `{camera}`, `{n}` (a counter; `{n:3}` three digits)
 and `{name}` (the old name). Date and place can be typed in for all. A token with nothing to fill
 it is left out with its separator, the ending stays the picture's own, names that would clash get
 " (2)", and the preview shows the new names before anything happens. Undo (Ctrl+z) takes it back.
-With more than one picture chosen, **Rename…** and **Export…** also show in the grid's header bar;
+With more than one picture chosen, **Rename Files…** and **Export…** also show in the grid's header bar;
 a folder's menu in the sidebar (right click, or the Menu key) has **Rename Pictures…** and
 **Export Pictures…** for all its pictures.
 
@@ -226,8 +230,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
 ## Testing
 
 - `cargo test`: decoding, EXIF, name patterns and place names, folder order, zoom arithmetic, the library (scanning, moved and
-  missing pictures, the folder tree, marks, tags, albums, views, export and import), bringing
-  pictures into albums, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
+  missing pictures, the folder tree, marks, tags, albums, views, export and import), putting
+  pictures into albums (every file stays where it is, byte for byte), rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
   `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
 - `tests/closing.sh`: closing the window while there is work to finish, and undo while there is, in
@@ -254,7 +258,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   file of the user's own and the `language` setting (the other tests run Snaps in English);
   `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
   XMP sidecars, and exports and imports; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
-  line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
+  line, add-to-album (from outside the library, refusals, the question, cancel; no file touched), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which

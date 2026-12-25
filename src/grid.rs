@@ -2,6 +2,8 @@
 //! right. Choosing a picture opens it in the viewer.
 
 mod actions;
+#[cfg(test)]
+mod album_window_tests;
 mod build;
 mod cells;
 mod events;
@@ -265,18 +267,28 @@ impl LibraryView {
     /// chosen one, else the first.
     pub fn shown_pictures(&self) -> (Vec<PathBuf>, usize) {
         self.catch_up();
-        let files: Vec<PathBuf> = (0..self.pictures.n_items())
-            .filter_map(|i| self.pictures.item(i))
-            .filter_map(|o| picture_of(&o))
-            .map(|p| p.path)
-            .collect();
         let sel = self.grid_sel.selection();
-        // The grid starts with the sub-folders' tiles: the list doesn't.
         let tiles = self.tile_count();
         let first = (0..sel.size()).map(|i| sel.nth(i as u32)).filter(|&p| p >= tiles).min();
-        let start = first.map_or(0, |p| (p - tiles) as usize);
-        let start = start.min(files.len().saturating_sub(1));
-        (files, start)
+        self.files_from(first.unwrap_or(0))
+    }
+
+    /// The pictures shown that have a file, and which of them is the one at `pos` in the grid (else the
+    /// next, else the last).
+    pub(super) fn files_from(&self, pos: u32) -> (Vec<PathBuf>, usize) {
+        let mut start = 0;
+        let mut files = vec![];
+        for i in 0..self.pictures.n_items() {
+            let Some(picture) = self.pictures.item(i).and_then(|o| picture_of(&o)) else { continue };
+            if i <= pos {
+                start = files.len();
+            }
+            if !picture.missing {
+                files.push(picture.path);
+            }
+        }
+        let last = files.len().saturating_sub(1);
+        (files, start.min(last))
     }
 
     /// Shows an album by name. Err says why not.
@@ -316,14 +328,6 @@ impl LibraryView {
                 });
                 self.loader.request(p, pos.unwrap_or(0));
             }
-        }
-    }
-
-    /// Folders added to the library elsewhere (bringing a picture into an album): the scanner
-    /// watches them from now on.
-    pub fn roots_added(&self, roots: &[PathBuf]) {
-        for r in roots {
-            self.scanner.send(Command::AddRoot(r.clone()));
         }
     }
 

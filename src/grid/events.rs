@@ -188,7 +188,7 @@ impl LibraryView {
         self.organiser.connect_changed(move |change: &Change| {
             let Some(v) = weak.upgrade() else { return };
             match change {
-                Change::Roots(roots) => v.roots_added(roots),
+                Change::Outside => v.scanner.send(Command::Scan { full: false, force: vec![] }),
                 Change::Files { moved, .. } => v.target.borrow_mut().files_renamed(moved),
                 Change::Deleted(paths) => v.target.borrow_mut().user_deleted(paths),
                 Change::Undone { moved, paths, from_trash } => {

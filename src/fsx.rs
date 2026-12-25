@@ -173,7 +173,7 @@ pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     }
     let meta = fs::metadata(from)?;
     if !meta.is_file() {
-        return Err(io::Error::other(t!("bring.not_a_file", name = from.display())));
+        return Err(io::Error::other(t!("error.not_a_file", name = from.display())));
     }
     let mut source = File::open(from)?;
     let mut part = Part::beside(to)?;

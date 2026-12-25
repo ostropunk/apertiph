@@ -159,7 +159,7 @@ fn keys_held_down_answer_no_question() {
         k.view().menu_button.grab_focus();
         k.press("Return").await;
         assert!(k.open_menu().is_some());
-        k.go_down_to(&t!("menu.trash")).await;
+        k.go_down_to(&tn!("menu.trash", 1)).await;
         k.hold("Return").await;
         assert!(k.question().is_some(), "the question is still there");
         assert_eq!((k.gone(), k.rotated()), (vec![1], vec![]));
@@ -409,7 +409,7 @@ fn keys_held_down_are_known_after_another_is_let_go_of() {
         k.view().menu_button.grab_focus();
         k.choose(2).await;
         k.press("Menu").await;
-        k.go_down_to(&t!("menu.trash")).await;
+        k.go_down_to(&tn!("menu.trash", 1)).await;
         let held = "-P a -s 50 -P Return -s 500 -p a -s 6000 -p Return";
         let pressing = keyboard(held, gio::SubprocessFlags::NONE);
         glib::timeout_future(Duration::from_millis(1200)).await;

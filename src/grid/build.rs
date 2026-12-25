@@ -211,7 +211,8 @@ pub(super) fn widgets() -> Widgets {
     content_header.pack_start(&rotate);
     // Renaming and exporting several chosen pictures: fades in with more than one.
     let many_box = gtk::Box::builder().css_classes(["linked"]).build();
-    for (label, action) in [(t!("menu.rename"), "pic.rename"), (t!("menu.export_pictures"), "pic.export")] {
+    for (label, action) in [(tn!("menu.rename", 2), "pic.rename"), (t!("menu.export_pictures"), "pic.export")]
+    {
         many_box
             .append(&gtk::Button::builder().label(&label).action_name(action).focus_on_click(false).build());
     }

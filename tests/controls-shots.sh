@@ -60,11 +60,11 @@ shot 70-grid-turned
 # Right click on the second cell: its menu, and it's the one chosen.
 to 690 220; right_click
 shot 71-grid-menu 0.3
-python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "grid: no picture menu on a right click"
+python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move File to Trash' || fail "grid: no picture menu on a right click"
 k -k Escape
 k -k Menu
 shot 72-grid-menu-key 0.3
-python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "grid: no picture menu on the Menu key"
+python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move File to Trash' || fail "grid: no picture menu on the Menu key"
 k -k Escape
 
 # The viewer: the bar shows when it opens, then fades (the log says which: it fades by its
@@ -120,10 +120,10 @@ k -k BackSpace; sleep 1
 # Right click on the picture: the menu.
 to 500 300; right_click
 shot 75-viewer-menu 0.3
-python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "viewer: no picture menu on a right click"
+python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move File to Trash' || fail "viewer: no picture menu on a right click"
 k -k Escape
 k -k Menu
-python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move to Trash' || fail "viewer: no picture menu on the Menu key"
+python3 "$T/a11y.py" 2>/dev/null | grep -q 'Move File to Trash' || fail "viewer: no picture menu on the Menu key"
 k -k Escape
 # Play: a slideshow (full screen), the button now pauses, Stop ends it.
 press "Start slideshow (F5)"; sleep 1.5

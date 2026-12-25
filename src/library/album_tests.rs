@@ -1,0 +1,551 @@
+//! Albums point to pictures: what goes in, what becomes of an entry when its file moves or goes, and
+//! that no file is ever touched.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use super::add_to_album::{Error, Outcome, Plan, run};
+use super::*;
+use crate::testutil::TempDir;
+
+struct Setup {
+    d: TempDir,
+    conn: Connection,
+    /// A library folder with `a.png`, and one outside with `shot.png` and `other.png`.
+    lib: PathBuf,
+    out: PathBuf,
+}
+
+fn picture(path: &Path, seed: u8) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([seed, 0, 0])).save(path).unwrap();
+}
+
+fn setup(name: &str) -> Setup {
+    let d = TempDir::new(name);
+    let top = d.path().canonicalize().unwrap();
+    let (lib, out) = (top.join("lib"), top.join("out"));
+    picture(&lib.join("a.png"), 1);
+    picture(&out.join("shot.png"), 2);
+    picture(&out.join("other.png"), 3);
+    let conn = open(&d.path().join("db/library.db")).unwrap();
+    add_root(&conn, &lib).unwrap();
+    let s = Setup { d, conn, lib, out };
+    s.scan();
+    s
+}
+
+impl Setup {
+    fn scan(&self) -> ScanReport {
+        scan_with(&self.conn, true, &Default::default()).unwrap()
+    }
+
+    fn run(&self, album: &str, files: &[PathBuf]) -> Result<Outcome, Error> {
+        run(&self.conn, &Plan { album: album.into(), files: files.to_vec() }, &[self.d.path().join("tmp")])
+    }
+
+    fn add(&self, album: &str, files: &[PathBuf]) -> i64 {
+        match self.run(album, files) {
+            Ok(Outcome::Done { album_id, .. }) => album_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn shown(&self, view: View) -> Vec<Picture> {
+        pictures_in(&self.conn, &view, Sort { by: SortBy::Name, reverse: false }).unwrap()
+    }
+
+    fn paths(&self, view: View) -> Vec<PathBuf> {
+        self.shown(view).into_iter().map(|p| p.path).collect()
+    }
+}
+
+/// Every file and link below `dir`: its contents (or where it leads) and its date.
+fn everything(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, i64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut all = BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let (p, meta) = (e.path(), e.path().symlink_metadata().unwrap());
+        if meta.is_dir() {
+            all.extend(everything(&p));
+        }
+        let holds = match (meta.is_symlink(), meta.is_file()) {
+            (true, _) => std::fs::read_link(&p).unwrap().as_os_str().as_bytes().to_vec(),
+            (_, true) => std::fs::read(&p).unwrap(),
+            _ => vec![],
+        };
+        all.insert(p, (holds, meta.mtime() * 1_000_000_000 + meta.mtime_nsec(), meta.ino()));
+    }
+    all
+}
+
+/// Whatever is done with albums, every file is byte for byte where it was: same contents, date and
+/// place on the disk, and none more.
+#[test]
+fn no_album_action_touches_a_file() {
+    let s = setup("album-files");
+    let (a, shot, other) = (s.lib.join("a.png"), s.out.join("shot.png"), s.out.join("other.png"));
+    std::fs::write(s.out.join("shot.png.xmp"), "edits").unwrap();
+    picture(&s.lib.join("sub/other.png"), 3); // the same picture as the one outside
+    std::os::unix::fs::symlink(&shot, s.out.join("link.png")).unwrap();
+    let link = s.out.join("link.png");
+    s.scan();
+    let files = || (everything(&s.lib), everything(&s.out));
+    let before = files();
+
+    let trip = s.add("Trip", &[a.clone(), shot.clone(), other.clone(), link]);
+    assert_eq!(s.paths(View::Album(trip)).len(), 3);
+    s.add("Trip", std::slice::from_ref(&shot));
+    let second = s.add("Second", &[shot.clone(), a.clone()]);
+    let places = album_places(&s.conn, trip, std::slice::from_ref(&shot)).unwrap();
+    remove_from_album(&s.conn, trip, std::slice::from_ref(&shot)).unwrap();
+    put_back_in_album(&s.conn, trip, &places).unwrap();
+    rename_album(&s.conn, second, "Third").unwrap();
+    set_rating(&s.conn, std::slice::from_ref(&shot), 4).unwrap();
+    let undo = point_to(&s.conn, &shot, &other).unwrap().unwrap();
+    undo_pointing(&s.conn, &undo).unwrap();
+    s.scan();
+    let export = s.d.path().join("export.toml");
+    transfer::export(&s.conn, &export).unwrap();
+    let mut elsewhere = open(&s.d.path().join("db/second.db")).unwrap();
+    transfer::import(&mut elsewhere, &export).unwrap();
+    delete_album(&s.conn, trip).unwrap();
+    delete_album(&s.conn, second).unwrap();
+    remove_root(&s.conn, &s.lib).unwrap();
+    forget_unmarked_outside(&s.conn).unwrap();
+    s.scan();
+    assert!(files() == before, "a file was changed, moved, added or removed");
+}
+
+#[test]
+fn library_pictures_go_straight_in() {
+    let s = setup("album-inside");
+    let r = s.run("Trip", &[s.lib.join("a.png"), s.lib.join("../lib/a.png")]).unwrap();
+    assert!(matches!(&r, Outcome::Done { album, added: 1, made: true, .. } if album == "Trip"), "{r:?}");
+    let r = s.run("trip", &[s.lib.join("a.png")]).unwrap();
+    assert!(matches!(r, Outcome::Done { added: 0, made: false, .. }));
+    // One saved just now, which no scan has seen.
+    picture(&s.lib.join("new.png"), 9);
+    let id = s.add("Trip", &[s.lib.join("new.png")]);
+    assert_eq!(s.paths(View::Album(id)), [s.lib.join("a.png"), s.lib.join("new.png")]);
+    assert!(s.shown(View::Album(id)).iter().all(|p| !p.outside));
+}
+
+/// Two albums point to one file, outside the library's folders. Only that file is in the library.
+#[test]
+fn an_outside_picture_has_an_entry_of_its_own() {
+    let s = setup("album-outside");
+    let shot = s.out.join("shot.png");
+    let ids = [s.add("One", std::slice::from_ref(&shot)), s.add("Two", std::slice::from_ref(&shot))];
+    for id in ids {
+        let shown = s.shown(View::Album(id));
+        assert!(shown.len() == 1 && shown[0].outside && !shown[0].missing, "{shown:?}");
+    }
+    assert!(!known(&s.conn, &s.out.join("other.png")).unwrap(), "its folder isn't taken in");
+    assert_eq!(roots(&s.conn).unwrap(), std::slice::from_ref(&s.lib));
+    assert_eq!(set_rating(&s.conn, std::slice::from_ref(&shot), 5).unwrap(), 1);
+    add_tag(&s.conn, std::slice::from_ref(&shot), "Boat").unwrap();
+    let edits = SavedEdits { svg: "<svg/>".into(), fingerprint: "x".into() };
+    assert!(set_edits(&s.conn, &shot, Some(&edits)).unwrap());
+    s.scan();
+    let tag = tags(&s.conn).unwrap()[0].id;
+    for view in [View::All, View::Rated(5), View::Tag(tag), View::Recent] {
+        assert!(s.paths(view.clone()).contains(&shot), "{view:?}");
+    }
+    assert!(!s.paths(View::Folder(s.out.clone())).contains(&shot));
+    let tree = folder_tree(&s.conn).unwrap();
+    assert_eq!((tree.len(), tree[0].total()), (1, 1), "not under Folders");
+    assert_eq!(view_counts(&s.conn).unwrap().all, 2);
+    assert_eq!(marks(&s.conn, &shot).unwrap().unwrap().albums, ["One", "Two"]);
+
+    // The albums go: it stays, for its marks. Without any it doesn't show, and Undo can still give them
+    // back; the next start forgets it.
+    ids.iter().for_each(|id| delete_album(&s.conn, *id).unwrap());
+    assert_eq!((s.paths(View::All).len(), forget_unmarked_outside(&s.conn).unwrap()), (2, 0));
+    set_rating(&s.conn, std::slice::from_ref(&shot), 0).unwrap();
+    remove_tag(&s.conn, std::slice::from_ref(&shot), "Boat").unwrap();
+    set_edits(&s.conn, &shot, None).unwrap();
+    assert_eq!((s.paths(View::All).len(), view_counts(&s.conn).unwrap().all), (1, 1));
+    set_favourite(&s.conn, std::slice::from_ref(&shot), true).unwrap();
+    assert_eq!(s.paths(View::All).len(), 2);
+    set_favourite(&s.conn, std::slice::from_ref(&shot), false).unwrap();
+    assert_eq!(forget_unmarked_outside(&s.conn).unwrap(), 1);
+    assert!(!known(&s.conn, &shot).unwrap());
+}
+
+/// One in a hidden folder of a library folder: no scan looks there, so it is kept as one outside.
+#[test]
+fn a_hidden_folder_is_outside() {
+    let s = setup("album-hidden");
+    let hidden = s.lib.join(".private/h.png");
+    picture(&hidden, 7);
+    let id = s.add("Trip", std::slice::from_ref(&hidden));
+    s.scan();
+    let shown = s.shown(View::Album(id));
+    assert!(shown.len() == 1 && shown[0].outside && !shown[0].missing, "{shown:?}");
+    // It isn't in the sidebar's folders, nor counted there.
+    let tree = folder_tree(&s.conn).unwrap();
+    assert_eq!((tree.len(), tree[0].count, tree[0].children.len()), (1, 1, 0), "{tree:?}");
+    // Moved into it, and out again.
+    let (a, there) = (s.lib.join("a.png"), s.lib.join(".private/a.png"));
+    s.add("Trip", std::slice::from_ref(&a));
+    for (from, to, is_outside) in [(&a, &there, true), (&there, &a, false)] {
+        std::fs::rename(from, to).unwrap();
+        moved(&s.conn, from, to).unwrap();
+        s.scan();
+        let all = s.shown(View::Album(id));
+        assert!(all.iter().any(|p| p.path == *to && p.outside == is_outside && !p.missing), "{all:?}");
+    }
+}
+
+/// A library of version 7 whose album has a picture from a folder that was taken out since: the
+/// picture shows in the album again after the upgrade, where it lies.
+#[test]
+fn an_upgrade_finds_the_pictures_of_a_folder_taken_out() {
+    let s = setup("album-upgrade");
+    let (a, shot) = (s.lib.join("a.png"), s.out.join("shot.png"));
+    let id = s.add("Trip", &[a.clone(), shot.clone()]);
+    s.conn
+        .execute_batch(
+            "DROP INDEX pictures_outside; UPDATE pictures SET missing_since = 1 WHERE outside;
+             ALTER TABLE pictures DROP COLUMN outside; ALTER TABLE pictures DROP COLUMN trashed;
+             ALTER TABLE albums ADD COLUMN folder TEXT; PRAGMA user_version = 7;",
+        )
+        .unwrap();
+    let conn = open(&s.d.path().join("db/library.db")).unwrap();
+    scan_with(&conn, false, &Default::default()).unwrap();
+    let shown = pictures_in(&conn, &View::Album(id), Sort { by: SortBy::Name, reverse: false }).unwrap();
+    let is: Vec<_> = shown.iter().map(|p| (p.path.clone(), p.outside, p.missing)).collect();
+    assert_eq!(is, [(a, false, false), (shot, true, false)]);
+}
+
+/// What the entry points to after the file was moved by another program, and a scan.
+#[test]
+fn an_entry_follows_its_file() {
+    let shot = |s: &Setup| s.out.join("shot.png");
+    type Move = fn(&Setup) -> PathBuf;
+    let cases: [(&str, Move, bool); 5] = [
+        ("renamed in its folder", |s| s.out.join("renamed.png"), true),
+        ("into the library", |s| s.lib.join("shot.png"), false),
+        ("into a folder of it, under another name", |s| s.lib.join("2024/x.png"), false),
+        // (Within its own library folder.)
+        ("inside, renamed", |s| s.lib.join("b.png"), false),
+        ("copied there, seen, then removed", |s| s.lib.join("copy.png"), false),
+    ];
+    for (case, to, is_outside) in cases {
+        let s = setup("album-follow");
+        let from = if case.starts_with("inside") { s.lib.join("a.png") } else { shot(&s) };
+        let id = s.add("Trip", &[from.clone(), s.out.join("other.png")]);
+        set_rating(&s.conn, std::slice::from_ref(&from), 3).unwrap();
+        let to = to(&s);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        if case.starts_with("copied") {
+            std::fs::copy(&from, &to).unwrap();
+            s.scan();
+            std::fs::remove_file(&from).unwrap();
+        } else {
+            std::fs::rename(&from, &to).unwrap();
+        }
+        scan_with(&s.conn, false, &[to.parent().unwrap().to_path_buf()].into()).unwrap();
+        let shown = s.shown(View::Album(id));
+        let it = shown.iter().find(|p| p.path == to).unwrap_or_else(|| panic!("{case}: {shown:?}"));
+        assert_eq!((it.rating, it.outside, it.missing, shown.len()), (3, is_outside, false, 2), "{case}");
+    }
+}
+
+/// Gone, or its disk isn't there: it stays in the album, shown as missing, for as long as it takes.
+#[test]
+fn a_missing_picture_stays_in_its_album() {
+    let s = setup("album-missing");
+    let (shot, a) = (s.out.join("shot.png"), s.lib.join("a.png"));
+    let id = s.add("Trip", &[shot.clone(), a.clone()]);
+    let away = s.d.path().join("away");
+    std::fs::rename(&s.out, &away).unwrap();
+    std::fs::rename(&a, s.d.path().join("a-elsewhere.png")).unwrap();
+    s.scan();
+    s.conn.execute("UPDATE pictures SET missing_since = 5 WHERE missing_since IS NOT NULL", []).unwrap();
+    s.scan();
+    assert!(s.shown(View::Album(id)).iter().all(|p| p.missing));
+    assert_eq!((s.paths(View::Album(id)).len(), albums(&s.conn).unwrap()[0].count), (2, 2));
+    assert_eq!(s.paths(View::All).len(), 0, "only the album shows it");
+    assert_eq!(missing_of(&s.conn, &[shot.clone(), a.clone()]).unwrap().len(), 2);
+    // Its marks can still be changed, and it can be taken out.
+    assert_eq!(set_rating(&s.conn, std::slice::from_ref(&shot), 2).unwrap(), 1);
+    assert_eq!(remove_from_album(&s.conn, id, std::slice::from_ref(&a)).unwrap(), 1);
+    // The disk is there again.
+    std::fs::rename(&away, &s.out).unwrap();
+    s.scan();
+    let shown = s.shown(View::Album(id));
+    assert_eq!((shown.len(), shown[0].missing, shown[0].rating), (1, false, 2));
+}
+
+/// While a disk is away, a copy of its picture elsewhere doesn't take the picture's place.
+#[test]
+fn a_copy_doesnt_replace_one_that_is_only_away() {
+    let s = setup("album-away");
+    let shot = s.out.join("shot.png");
+    let id = s.add("Trip", std::slice::from_ref(&shot));
+    std::fs::copy(&shot, s.lib.join("copy.png")).unwrap();
+    s.scan();
+    std::fs::rename(&s.out, s.d.path().join("away")).unwrap();
+    s.scan();
+    assert_eq!(s.paths(View::Album(id)), [shot]);
+}
+
+/// Put in the trash by Snaps: out of its albums, and at its place in them when it comes back.
+#[test]
+fn a_trashed_picture_leaves_its_albums_until_it_is_back() {
+    let s = setup("album-trash");
+    let files = [s.out.join("shot.png"), s.lib.join("a.png"), s.out.join("other.png")];
+    let id = s.add("Trip", &files);
+    s.add("Second", &files[..1]);
+    assert_eq!(albums_with(&s.conn, &files[..1]).unwrap(), 2);
+    assert_eq!(albums_with(&s.conn, &files).unwrap(), 2);
+    let places = album_places(&s.conn, id, &files).unwrap();
+    mark_trashed(&s.conn, &files[..2]).unwrap();
+    let kept: Vec<Vec<u8>> = files[..2].iter().map(|f| std::fs::read(f).unwrap()).collect();
+    files[..2].iter().for_each(|f| std::fs::remove_file(f).unwrap());
+    s.scan();
+    assert_eq!(s.paths(View::Album(id)), files[2..]);
+    assert!(!is_album_empty(&s.conn, id).unwrap());
+    for (f, bytes) in files.iter().zip(kept) {
+        std::fs::write(f, bytes).unwrap();
+    }
+    came_back(&s.conn, &files[..2]).unwrap();
+    s.scan();
+    assert_eq!(s.paths(View::Album(id)).len(), 3);
+    assert_eq!(album_places(&s.conn, id, &files).unwrap(), places);
+    // Taken away by another program after that, it is missing, like any other.
+    std::fs::remove_file(&files[0]).unwrap();
+    s.scan();
+    assert!(s.shown(View::Album(id)).iter().any(|p| p.path == files[0] && p.missing));
+}
+
+/// Moved in Snaps: always followed. Out of the library's folders it stays in its albums.
+#[test]
+fn a_move_in_snaps_is_followed_anywhere() {
+    let s = setup("album-move");
+    let (a, there) = (s.lib.join("a.png"), s.out.join("a.png"));
+    let id = s.add("Trip", std::slice::from_ref(&a));
+    std::fs::rename(&a, &there).unwrap();
+    moved(&s.conn, &a, &there).unwrap();
+    s.scan();
+    let shown = s.shown(View::Album(id));
+    assert!(shown.len() == 1 && shown[0].path == there && shown[0].outside, "{shown:?}");
+    std::fs::rename(&there, &a).unwrap();
+    moved(&s.conn, &there, &a).unwrap();
+    let shown = s.shown(View::Album(id));
+    assert!(shown.len() == 1 && shown[0].path == a && !shown[0].outside, "{shown:?}");
+    // In no album: out of the library, its marks kept should it come back.
+    delete_album(&s.conn, id).unwrap();
+    std::fs::rename(&a, &there).unwrap();
+    moved(&s.conn, &a, &there).unwrap();
+    assert!(!known(&s.conn, &there).unwrap() && s.paths(View::All).is_empty());
+}
+
+/// A folder taken out of the library: its pictures in albums stay where they are, and in the albums.
+#[test]
+fn a_folder_taken_out_leaves_its_pictures_in_albums() {
+    let s = setup("album-root");
+    picture(&s.lib.join("b.png"), 8);
+    let a = s.lib.join("a.png");
+    let id = s.add("Trip", std::slice::from_ref(&a));
+    s.scan();
+    remove_root(&s.conn, &s.lib).unwrap();
+    s.scan();
+    let shown = s.shown(View::Album(id));
+    assert!(shown.len() == 1 && shown[0].outside && !shown[0].missing, "{shown:?}");
+    assert_eq!(s.paths(View::All), std::slice::from_ref(&a));
+    // Added again: no longer outside, though the file is the same.
+    add_root(&s.conn, &s.lib).unwrap();
+    s.scan();
+    assert!(!s.shown(View::Album(id))[0].outside);
+    assert_eq!(s.paths(View::Folder(s.lib.clone())).len(), 2);
+}
+
+/// The user points out where a missing one is, also when that file is another; and takes that back.
+#[test]
+fn a_missing_picture_is_pointed_out() {
+    let s = setup("album-point");
+    let (shot, other) = (s.out.join("shot.png"), s.out.join("other.png"));
+    let ids = [s.add("One", std::slice::from_ref(&shot)), s.add("Two", std::slice::from_ref(&shot))];
+    set_rating(&s.conn, std::slice::from_ref(&shot), 4).unwrap();
+    // The same file, where Snaps doesn't look.
+    let elsewhere = s.d.path().canonicalize().unwrap().join("elsewhere/s.png");
+    std::fs::create_dir(elsewhere.parent().unwrap()).unwrap();
+    std::fs::rename(&shot, &elsewhere).unwrap();
+    s.scan();
+    assert!(s.shown(View::Album(ids[0]))[0].missing);
+    assert!(point_to(&s.conn, &shot, &elsewhere).unwrap().is_some());
+    for id in ids {
+        let shown = s.shown(View::Album(id));
+        assert!(shown.len() == 1 && shown[0].path == elsewhere && shown[0].rating == 4, "{shown:?}");
+    }
+    // Another file, with a tag and an album of its own.
+    std::fs::remove_file(&elsewhere).unwrap();
+    s.add("One", std::slice::from_ref(&other));
+    add_tag(&s.conn, std::slice::from_ref(&other), "Boat").unwrap();
+    set_rating(&s.conn, std::slice::from_ref(&other), 2).unwrap();
+    s.scan();
+    let all = |c: &Connection| ids.map(|id| pictures_in(c, &View::Album(id), Sort::default()).unwrap());
+    let (before, marks_before) = (all(&s.conn), marks(&s.conn, &other).unwrap());
+    let undo = point_to(&s.conn, &elsewhere, &other).unwrap().unwrap();
+    for id in ids {
+        assert_eq!(s.paths(View::Album(id)), std::slice::from_ref(&other));
+    }
+    let own = marks(&s.conn, &other).unwrap().unwrap();
+    assert_eq!((own.rating, own.tags), (2, vec!["Boat".to_string()]), "it keeps its own marks");
+    undo_pointing(&s.conn, &undo).unwrap();
+    assert_eq!((all(&s.conn), marks(&s.conn, &other).unwrap()), (before, marks_before));
+    // Not to what isn't there.
+    assert_eq!(point_to(&s.conn, &elsewhere, &s.out.join("nothing.png")).unwrap(), None);
+}
+
+/// What can't go in is refused before anything is written: nothing is half done.
+#[test]
+fn what_cant_go_in_is_refused_whole() {
+    let s = setup("album-refuse");
+    let good = s.out.join("shot.png");
+    let odd = s.out.join(OsStr::from_bytes(b"odd\xff.png"));
+    std::fs::copy(&good, &odd).unwrap();
+    std::fs::write(s.out.join("notes.png"), "x").unwrap();
+    std::fs::write(s.out.join("notes.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(s.out.join("nowhere"), s.out.join("dead.png")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", s.out.join("zero.png")).unwrap();
+    let pipe = s.out.join("pipe.png");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let tmp = s.d.path().canonicalize().unwrap().join("tmp/t.png");
+    picture(&tmp, 6);
+    std::os::unix::fs::symlink(&tmp, s.out.join("to-tmp.png")).unwrap();
+    let bad: Vec<(&str, PathBuf)> = vec![
+        ("a folder", s.out.clone()),
+        ("a device", "/dev/null".into()),
+        ("a link to a device", s.out.join("zero.png")),
+        ("a pipe", pipe),
+        ("a link that leads nowhere", s.out.join("dead.png")),
+        ("gone", s.out.join("gone.png")),
+        ("no picture", s.out.join("notes.txt")),
+        ("a name that isn't text", odd),
+        ("a relative path", "shot.png".into()),
+    ];
+    for (what, path) in bad {
+        let r = s.run("New", &[good.clone(), path]);
+        assert!(r.is_err(), "{what}: {r:?}");
+    }
+    for path in [tmp.clone(), s.out.join("to-tmp.png")] {
+        assert_eq!(s.run("New", &[good.clone(), path]).unwrap(), Outcome::Temporary(vec![tmp.clone()]));
+    }
+    assert!(matches!(s.run("  ", std::slice::from_ref(&good)), Err(Error::NoName)));
+    assert!(matches!(s.run("New", &[]), Err(Error::NoPictures)));
+    assert!(matches!(s.run("New", &vec![good.clone(); 100_001]), Err(Error::TooMany)));
+    assert!(albums(&s.conn).unwrap().is_empty() && !known(&s.conn, &good).unwrap());
+    // A library folder there is one that the user chose.
+    add_root(&s.conn, tmp.parent().unwrap()).unwrap();
+    s.add("New", std::slice::from_ref(&tmp));
+}
+
+#[test]
+fn where_files_dont_last() {
+    let places = ["/tmp", "/run/user/1", "/home/u/.cache"].map(PathBuf::from);
+    for (path, is_so) in [
+        ("/tmp/a.png", true),
+        ("/run/user/1/x/a.png", true),
+        ("/home/u/.cache/viewer/a.png", true),
+        ("/home/u/.var/app/org.example.Chat/cache/a.png", true),
+        ("/home/u/.var/app/org.example.Chat/data/a.png", false),
+        ("/home/u/tmp/a.png", false),
+        ("/tmpfiles/a.png", false),
+    ] {
+        assert_eq!(is_temporary(&places, Path::new(path)), is_so, "{path}");
+    }
+}
+
+/// The library folder went to another disk, and a link to it is in its place: however the file is
+/// named, it is the library's picture, not one outside.
+#[test]
+fn a_library_folder_reached_through_a_link() {
+    let s = setup("album-link");
+    let big = s.d.path().canonicalize().unwrap().join("big");
+    std::fs::rename(&s.lib, &big).unwrap();
+    std::os::unix::fs::symlink(&big, &s.lib).unwrap();
+    s.scan();
+    let id = s.add("Trip", &[big.join("a.png")]);
+    s.add("Trip", &[s.lib.join("a.png")]);
+    let shown = s.shown(View::Album(id));
+    assert!(shown.len() == 1 && shown[0].path == s.lib.join("a.png") && !shown[0].outside, "{shown:?}");
+}
+
+/// Two scanned pages: one size, the same edges, different in the middle. The library knows them apart.
+#[test]
+fn pictures_that_only_look_alike_are_two() {
+    let s = setup("album-alike");
+    let page = |path: &Path, ink: u8| {
+        let mut img = image::RgbImage::from_pixel(400, 400, image::Rgb([255; 3]));
+        img.put_pixel(200, 200, image::Rgb([ink; 3]));
+        img.save(path).unwrap();
+    };
+    page(&s.lib.join("page.bmp"), 1);
+    page(&s.out.join("page.bmp"), 2);
+    s.scan();
+    let print = fingerprint_now(&s.out.join("page.bmp"));
+    assert_eq!(print, fingerprint_now(&s.lib.join("page.bmp")));
+    assert!(!has_same_picture(&s.conn, &s.out.join("page.bmp"), &print).unwrap());
+    assert!(has_same_picture(&s.conn, &s.lib.join("page.bmp"), &print).unwrap());
+    let id = s.add("Pages", &[s.lib.join("page.bmp"), s.out.join("page.bmp")]);
+    assert_eq!(s.paths(View::Album(id)).len(), 2);
+}
+
+/// To another library, and one that has other folders: pictures outside are where they were, or missing
+/// in their albums; nothing is left out without a word.
+#[test]
+fn an_export_brings_outside_pictures_along() {
+    let s = setup("album-export");
+    let (a, shot, other) = (s.lib.join("a.png"), s.out.join("shot.png"), s.out.join("other.png"));
+    let album = s.add("Trip", &[shot.clone(), a.clone(), other.clone()]);
+    set_rating(&s.conn, std::slice::from_ref(&shot), 5).unwrap();
+    remove_from_album(&s.conn, album, std::slice::from_ref(&other)).unwrap();
+    add_tag(&s.conn, std::slice::from_ref(&other), "Boat").unwrap();
+    s.add("Gone", &[s.out.join("other.png")]);
+    let file = s.d.path().join("marks.toml");
+    let exported = transfer::export(&s.conn, &file).unwrap();
+    assert_eq!((exported.pictures, exported.albums), (3, 2));
+    std::fs::rename(&other, s.d.path().join("later.png")).unwrap();
+
+    // A new library, without any folder.
+    let mut new = open(&s.d.path().join("new/library.db")).unwrap();
+    let got = transfer::import(&mut new, &file).unwrap();
+    assert_eq!((got.found, got.missing, got.albums_made), (2, 1, 2));
+    let shown = |c: &Connection, name: &str| -> Vec<(PathBuf, bool, bool, u8)> {
+        let id = album_named(c, name).unwrap().unwrap().id;
+        let all = pictures_in(c, &View::Album(id), Sort { by: SortBy::Name, reverse: false }).unwrap();
+        all.into_iter().map(|p| (p.path, p.outside, p.missing, p.rating)).collect()
+    };
+    assert_eq!(shown(&new, "Trip"), [(a.clone(), true, false, 0), (shot.clone(), true, false, 5)]);
+    assert_eq!(shown(&new, "Gone"), [(other.clone(), true, true, 0)]);
+    assert_eq!(marks(&new, &other).unwrap().unwrap().tags, ["Boat"]);
+    // Again: nothing more. Then its file turns up, in a folder that is added.
+    transfer::import(&mut new, &file).unwrap();
+    assert_eq!(shown(&new, "Trip").len(), 2);
+    let found = s.out.join("found");
+    std::fs::create_dir(&found).unwrap();
+    std::fs::rename(s.d.path().join("later.png"), found.join("x.png")).unwrap();
+    add_root(&new, &found).unwrap();
+    scan(&mut new, true).unwrap();
+    assert_eq!(shown(&new, "Gone"), [(found.join("x.png"), false, false, 0)]);
+
+    // From an older Snaps: its albums' folder means nothing now. And paths that aren't places.
+    let old = format!(
+        "snaps_export = 1\n[[picture]]\npath = '{0}'\nrating = 9\n[[picture]]\npath = 'a/b.png'\noutside = true\n\
+         [[album]]\nname = 'Old'\nfolder = '/x'\npictures = ['{0}', 'a/b.png', '/dev/null']\n\
+         [[picture]]\npath = '/dev/null'\n",
+        shot.display()
+    );
+    std::fs::write(&file, old).unwrap();
+    let mut other = open(&s.d.path().join("other/library.db")).unwrap();
+    transfer::import(&mut other, &file).unwrap();
+    let all = shown(&other, "Old");
+    assert_eq!(all, [("/dev/null".into(), true, true, 0), (shot, true, false, 5)]);
+}

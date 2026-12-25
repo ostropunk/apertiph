@@ -277,7 +277,8 @@ impl LibraryView {
         self.watch.will_settle.set(false);
         let is_doubted = self.watch.is_focus_doubted.take();
         if self.watch.has_choice_changed.take() {
-            let single = if self.chosen_pictures() == 1 { self.first_selected(1).pop() } else { None };
+            let single =
+                if self.chosen_pictures() == 1 { self.first_chosen(1).pop().map(|p| p.path) } else { None };
             self.target.borrow_mut().user_chose(single.as_deref(), self.focused_path().as_deref());
             if single.is_some() {
                 self.focus_target();

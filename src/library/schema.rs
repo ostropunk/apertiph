@@ -1,6 +1,8 @@
 //! The library file's tables. `PRAGMA user_version` says which version a file has; an older one
 //! is brought up to date when it is opened.
 
+use std::path::Path;
+
 use rusqlite::Connection;
 
 pub(super) const SCHEMA: &str = "
@@ -45,6 +47,15 @@ const SCHEMA_V2: &str = "
 /// Version 3: the folder an album copies pictures from outside the library into.
 const SCHEMA_V3: &str = "ALTER TABLE albums ADD COLUMN folder TEXT;";
 
+/// The version of the tables that this Snaps works with.
+const VERSION: i64 = 8;
+
+/// Whether an older Snaps made the file. (A new one has no version yet.)
+pub(super) fn is_old(conn: &Connection) -> rusqlite::Result<bool> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok((1..VERSION).contains(&version))
+}
+
 /// Makes the tables a new file needs, and brings an older file up to date (each step at once).
 pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
@@ -86,7 +97,40 @@ pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 8 {
+        albums_only_point(conn)?;
+    }
     Ok(())
+}
+
+/// Version 8: an album only points to pictures. `outside`: one that lies where no scan looks (outside
+/// the library's folders), which has an entry of its own. `trashed`: Snaps itself put it in the trash.
+/// `albums.folder`, where an album's pictures were copied to, is gone.
+fn albums_only_point(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = super::begin(conn)?;
+    if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 8 {
+        return Ok(()); // another Snaps was faster
+    }
+    tx.execute_batch(
+        "ALTER TABLE pictures ADD COLUMN outside INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE pictures ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE albums DROP COLUMN folder;
+         CREATE INDEX pictures_outside ON pictures(path) WHERE outside;",
+    )?;
+    // Those in albums whose folder was taken out of the library: they may well be where they were.
+    let roots = super::roots(&tx)?;
+    let in_albums: Vec<(i64, String)> = tx
+        .prepare("SELECT id, path FROM pictures WHERE id IN (SELECT picture FROM album_pictures)")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, path) in in_albums {
+        let path = Path::new(&path);
+        if path.is_absolute() && !super::is_scanned(&roots, path) {
+            tx.execute("UPDATE pictures SET outside = 1 WHERE id = ?1", [id])?;
+        }
+    }
+    tx.execute_batch("PRAGMA user_version = 8")?;
+    tx.commit()
 }
 
 /// Version 4: `added` is when the file came to the computer (`arrived_of`), not when Snaps first
