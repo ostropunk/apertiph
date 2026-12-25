@@ -96,9 +96,8 @@ the library: Snaps then is just a viewer.
 ## Organising
 
 - **Tags, rating (0–5), favourite:** on one picture or a selection.
-- **Gathered albums:** a named list of pictures from anywhere in the library; one picture can be in
-  many. Removing it from an album never touches the file. It shows in the grid's sort,
-  like everything else.
+- **Gathered albums:** a named list of pictures from anywhere; one picture can be in many. An album never
+  touches a file: see "Albums point to pictures". It shows in the grid's sort, like everything else.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
   (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
   shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
@@ -133,7 +132,7 @@ the library: Snaps then is just a viewer.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps.
   A picture moved out of the library or trashed keeps its marks in the library, in case it comes
-  back; one without any is forgotten after 30 days.
+  back (moved out while it is in an album, it stays as one outside the library's folders); one without any is forgotten after 30 days.
 - **Whose marks a file gets** when a scan finds it new, or not as the library knows it (marks:
   rating, favourite, tags, albums). The first of these that fits:
   1. The library knows it at this place, with these contents: its own.
@@ -240,27 +239,66 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **Sizes** go by the picture's longer side, so they look the same on a small and a large one.
 - **Leaving with unfinished edits asks** (keep, discard, go on), also when another picture is
   opened from outside or the window is closed.
-- **Pictures outside the library** have nowhere to keep edits: only Save a Copy… there.
+- **Pictures the library has no entry of** have nowhere to keep edits: only Save a Copy… there. (One
+  outside its folders has one once it is in an album.)
 - **Colours** are told apart by brightness, not only by hue: amber, blue, white, black. Text has an
   outline, so it reads on any background.
 - **Rotating the file** turns its edits with it.
 
-### Pictures from outside the library
+### Albums point to pictures
 
-An album holds only pictures from the library, never a file somewhere else (user, 2026-12-07: no
-albums of pictures from here and there). A picture from outside (a screenshot sent to an album,
-one opened from a file manager) is brought in first, in one of these ways:
+An album is only entries in the library that point to files (user, 2026-12-25; it replaces the rule of
+2026-12-07, that an album holds only pictures from library folders). Several albums can point to one
+file. **Nothing done with an album copies, moves, renames or deletes a file**, whichever way it is asked:
+the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one library file.
 
-- **Copy** or **move** it into a library folder. Each album remembers the folder it copies into;
-  the question shows it, with "Change…" to pick another library folder. The same picture already
-  there isn't copied again; another file with its name gets "name (2).png".
-- **Add its folder** to the library: all of that folder's pictures come in.
+- **A picture outside the library's folders** can be in an album where it lies. The library keeps an
+  entry for that one file; its folder isn't taken in. The entry has marks and quick edits like any
+  other.
+  - It shows in its albums, and with the rest in the Library and Dates tabs, with a mark (a frame with an
+    arrow out of it, read out as "outside the library's folders"); not under Folders, which are the ones
+    the user added. One in a hidden folder of a library folder counts as outside too: no scan looks there.
+  - It comes in only by being put in an album. It stays while it is in one, or has a rating, a tag, quick
+    edits or is a favourite. When the last of these is taken away it no longer shows, and it is forgotten
+    the next time Snaps starts (until then Undo can give them back).
+  - A library folder that is taken out leaves its pictures that are in albums as such entries. A
+    library folder added around one makes it a picture like the others.
+- **An entry follows its file**, unlike a link. Moved or renamed in Snaps: always, wherever to. By
+  another program: a scan finds it by its fingerprint, in its own folder under another name or anywhere
+  in the library's folders. (The folders of pictures outside are watched for what happens to those files
+  only.) A file that was first copied into the library and then removed (a move to another disk) is found
+  as well: the copy takes its places.
+- **A file that isn't there** (deleted by another program, its disk away) stays in its albums as
+  "Missing", for as long as it takes; only the album shows it. **Find File…** points it out again: the
+  file chosen takes its places in all albums, and its marks if it has none itself. It can also be taken
+  out of the album. What Snaps itself put in the trash doesn't show in albums, and is back in its place
+  when it is back.
+- **Files that won't last** (in a temporary folder, the session's runtime folder, a program's cache)
+  aren't put in: Snaps says so and offers to save copies in a folder first (file management), and those go
+  in. A library folder in such a place is the user's own choice, and is none.
+- **All or nothing:** what isn't an ordinary file (a folder, a device, a pipe, a link that leads nowhere),
+  isn't a picture, or has a name that isn't text is refused before anything is written, with its name;
+  so are more than 100,000 at once. A link outside the library counts as the file it leads to.
 
-Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, in its window.
+### File management
+
+Copy File To…, Move File To…, Rename File…, Import, Export, Move File to Trash: these are about files, and
+say so. Before a file that is in albums goes to the trash, the question says in how many. Files are
+imported by file management, then put in the album if one was named.
 
 ## Library
 
 - One SQLite file in `~/.local/share/snaps/library.db`.
+- **Backups** (user, 2026-12-25), made by SQLite itself (never a plain copy of a file in use), readable
+  by the user only, each checked before it counts, in `backups` next to the library:
+  - before a newer Snaps changes the library's tables (without one, it doesn't), and at most once a day
+    when something has changed, off the window's thread;
+  - the last 7 are kept, and one a month for the 6 months before them; and the last 3 made before
+    an upgrade, and before going back;
+  - `snaps backups` lists them, `snaps restore BACKUP` goes back to one; the library there was is kept as
+    a backup too.
+  - A library file that is damaged, or gone while there are backups, is said to be so at the start, with the
+    offer to go back to the newest good backup. Snaps never starts silently with an empty one.
 - **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a
   fingerprint (size + a hash of the first and last bytes) so a moved or renamed file is found again
   and keeps its tags.
@@ -271,8 +309,8 @@ Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, 
 - **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
   folder date), and a watch on the folders while it runs. A file that is gone isn't
   shown, and stays in the library for 30 days in case it comes back from a move. One with a rating,
-  a tag or an album, or a favourite, stays for as long as it takes: it may be on a disk that is
-  unplugged. A library folder that isn't there is looked for every 30 seconds while Snaps runs.
+  a tag, an album or quick edits, or a favourite, stays for as long as it takes: it may be on a disk
+  that is unplugged. A library folder that isn't there is looked for every 30 seconds while Snaps runs.
 - **Thumbnails:** the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file managers
   and other viewers: what they made, Snaps reuses, and the other way round.
 
@@ -287,8 +325,9 @@ To…), to a share hub named by a setting: by default the ostrobar bar's Share, 
   - `snaps [FILE|FOLDER]…`: open in the running window (or start one).
   - `snaps --album NAME` / `--folder PATH`: open the grid there (a folder outside the library opens
     in the viewer).
-  - `snaps add-to-album NAME FILE… [--copy|--move|--add-folder] [--to FOLDER]`: put pictures into
-    an album (made if needed) without opening a window. See "Pictures from outside the library".
+  - `snaps add-to-album NAME FILE…`: put pictures into an album (made if needed) without opening a
+    window. See "Albums point to pictures". The old `--copy`, `--add-folder` and `--to` are gone, and
+    D-Bus' `how` and `to`. `--move` is still taken, and means nothing: the bar's "Snaps album" gives it.
   - `snaps slideshow [FOLDER|FILE…|--album NAME] [--interval SECONDS]`; without a target, what the
     window shows.
 - **D-Bus** (`io.github.ostropunk.Snaps`, session bus): the same actions, plus `Current` (the picture on screen)
@@ -301,14 +340,14 @@ To…), to a share hub named by a setting: by default the ostrobar bar's Share, 
   `{uris}` the pictures as file: URIs one a line, `{label}` a name; not set: `ostrobar share
   sendFrom snaps picture {uris} {label}` when `ostrobar` is installed; `[]`: off.
 - **`snaps add-to-album --choose FILE…`**: Snaps asks which album, in its window (a bar's "Send
-  to → Snaps album" uses it).
+  to → Snaps album" uses it). It moves nothing.
 
 ### On the ostrobar side (lives in ostrobar, not here)
 
 - A themeApps entry `snaps`: `~/.config/snaps/style.css` a link to the bar's file, so open windows
   follow a theme switch.
 - Share's `picture` type (file: URIs): its receiver `bar.snaps` ("Snaps album":
-  `snaps add-to-album --choose --move`), capture's "Send to…" under the last screenshot, the
+  `snaps add-to-album --choose --move`; `--move` can go, it means nothing any more), capture's "Send to…" under the last screenshot, the
   phone and Copy taking pictures, and `share sendFrom` (an app's own receiver left out) for
   Snaps' Send To….
 - Set as wallpaper (done 2026-12-13, ostrobar d4cace6): Send To… → the bar's "Wallpaper"
@@ -327,7 +366,7 @@ Each one is usable on its own and ends with its tests passing.
 3. **Organising** (done 2026-12-07): tags, ratings, favourites, gathered albums, views;
    copy/move/rename/trash. Set as wallpaper came with the bar (milestone 5).
 4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
-   stylesheet; pictures from outside the library are copied, moved or their folder added.
+   stylesheet; pictures from outside the library in albums (since 2026-12-25 where they lie).
 5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Snaps' Send To…
    and `add-to-album --choose`. Set as wallpaper: the bar's Wallpaper receiver (2026-12-13).
 6. **More formats:** HEIC/AVIF (done 2026-12-13, libheif), then RAW previews (done 2026-12-13,
