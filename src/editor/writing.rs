@@ -10,6 +10,13 @@ pub(super) struct Writing {
     pub popover: gtk::Popover,
 }
 
+#[cfg(test)]
+impl Writing {
+    pub fn item(&self) -> &Item {
+        &self.item
+    }
+}
+
 impl Editor {
     /// Writes in the chosen text. False: none is chosen.
     pub(super) fn write_chosen(self: &Rc<Self>) -> bool {

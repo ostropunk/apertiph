@@ -247,8 +247,8 @@ impl Editor {
             let Some(e) = weak.upgrade().filter(|_| key == gdk::Key::Escape) else {
                 return glib::Propagation::Proceed;
             };
-            if e.dragging.get() {
-                // It ends with the button.
+            if e.dragging.get() || keys::is_repeating() {
+                // A drag ends with the button. And a key held down closes one thing, not all.
             } else if e.writing.borrow().is_some() {
                 e.finish_writing();
             } else if e.chosen.get().is_some() {
@@ -283,7 +283,8 @@ impl Editor {
         } else {
             self.replace(item.moved(dx * by, dy * by, size), true);
         }
-        self.organiser.announce(&self.spoken());
+        self.show_soon();
+        self.nudged.set(true);
         true
     }
 }

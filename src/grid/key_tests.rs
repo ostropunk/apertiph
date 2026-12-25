@@ -9,9 +9,9 @@ use crate::window::Window;
 const A_MOMENT: Duration = Duration::from_millis(700);
 
 /// Snaps with twenty pictures, and somebody at the keyboard.
-struct AtTheKeys {
-    window: Rc<Window>,
-    paths: Vec<PathBuf>,
+pub struct AtTheKeys {
+    pub window: Rc<Window>,
+    pub paths: Vec<PathBuf>,
 }
 
 /// A keyboard that is there all the time: it comes and goes with each press else, and with it the
@@ -41,7 +41,7 @@ fn keyboard(args: &str, flags: gio::SubprocessFlags) -> gio::Subprocess {
 }
 
 /// Runs `test` with the pictures of a new folder; without a keyboard for it, not at all.
-fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
+pub fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
     if std::env::var_os("SNAPS_TEST_KEYS").is_none() {
         eprintln!("no keyboard for tests (tests/grid.sh has one, with cage): skipped");
         return;
@@ -82,27 +82,27 @@ impl AtTheKeys {
     }
 
     /// Presses what `args` say, and waits for what comes of it.
-    async fn keys(&self, args: &str) {
+    pub async fn keys(&self, args: &str) {
         keyboard(args, gio::SubprocessFlags::NONE).wait_check_future().await.unwrap();
         glib::timeout_future(A_MOMENT).await;
     }
 
-    async fn press(&self, key: &str) {
+    pub async fn press(&self, key: &str) {
         self.keys(&format!("-k {key}")).await;
     }
 
-    async fn hold(&self, key: &str) {
+    pub async fn hold(&self, key: &str) {
         self.keys(&format!("-P {key} -s 1800 -p {key}")).await;
     }
 
-    async fn choose(&self, i: usize) {
+    pub async fn choose(&self, i: usize) {
         let place = self.view().place_in_grid(&self.paths[i]).unwrap();
         self.view().grid.grab_focus();
         self.view().grid.scroll_to(place, gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT, None);
         glib::timeout_future(A_MOMENT).await;
     }
 
-    fn question(&self) -> Option<adw::AlertDialog> {
+    pub fn question(&self) -> Option<adw::AlertDialog> {
         self.window.window.visible_dialog().and_downcast()
     }
 
@@ -111,7 +111,7 @@ impl AtTheKeys {
         find(self.window.window.upcast_ref(), &is_menu)
     }
 
-    fn focus(&self) -> Option<gtk::Widget> {
+    pub fn focus(&self) -> Option<gtk::Widget> {
         gtk::prelude::GtkWindowExt::focus(&self.window.window)
     }
 

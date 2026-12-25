@@ -166,7 +166,7 @@ fn hear_keys(widget: &impl IsA<gtk::Widget>, came_up: Option<Rc<Cell<Moment>>>) 
         }
         let focus = c.widget().and_then(|w| w.root()).and_then(|r| r.focus());
         let is_on_picture = focus.as_ref().is_some_and(|f| f.is::<Canvas>());
-        let is_typing = focus.is_some_and(|f| f.is::<gtk::Text>());
+        let is_typing = focus.is_some_and(|f| f.is::<gtk::Text>() || f.is::<gtk::TextView>());
         HELD.with_borrow_mut(|held| {
             let press = held.pressed(key.keycode(), event.time(), Instant::now(), is_on_picture);
             let is_from_before =

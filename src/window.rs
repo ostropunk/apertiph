@@ -25,7 +25,7 @@ pub struct Window {
     /// Held here: everything else only holds it weakly.
     pub library: Rc<LibraryView>,
     pub organiser: Rc<Organiser>,
-    editor: Rc<Editor>,
+    pub editor: Rc<Editor>,
 }
 
 impl Window {
@@ -126,16 +126,18 @@ impl Window {
             }
         });
 
-        // Messages leave the tabs along the bottom free.
+        // Messages leave the tabs along the bottom free, and the edit page's bars.
         let are_tabs_below = Rc::new(Cell::new(false));
-        let (t, below, n, page) =
-            (toasts.clone(), are_tabs_below.clone(), nav.downgrade(), library.page.downgrade());
+        let (t, below, n) = (toasts.clone(), are_tabs_below.clone(), nav.downgrade());
+        let (grid, edit) = (library.page.downgrade(), editor.page.downgrade());
         let make_room = Rc::new(move || {
-            let is_in_library = n.upgrade().and_then(|n| n.visible_page()) == page.upgrade();
-            if below.get() && is_in_library {
-                t.add_css_class("snaps-above-tabs");
-            } else {
-                t.remove_css_class("snaps-above-tabs");
+            let page = n.upgrade().and_then(|n| n.visible_page());
+            let bars = [
+                ("snaps-above-tabs", below.get() && page == grid.upgrade()),
+                ("snaps-above-edit-bars", page == edit.upgrade()),
+            ];
+            for (class, is_wanted) in bars {
+                if is_wanted { t.add_css_class(class) } else { t.remove_css_class(class) }
             }
         });
         let make = make_room.clone();

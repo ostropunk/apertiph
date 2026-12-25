@@ -39,8 +39,9 @@ const CSS: &str = "
   border-radius: 6px 6px 0 0; }
 .snaps-folder-body { background: color-mix(in srgb, var(--accent-bg-color) 50%, var(--card-bg-color));
   border-radius: 0 8px 8px 8px; padding: 8px; box-shadow: 0 1px 2px var(--shade-color); }
-/* A message comes up above the tabs, when these are along the bottom. */
+/* A message comes up above the tabs, when these are along the bottom, and the edit page's two bars. */
 .snaps-above-tabs > toast { margin-bottom: calc(46px + 1em); }
+.snaps-above-edit-bars > toast { margin-bottom: calc(92px + 1em); }
 .snaps-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
 ";
 

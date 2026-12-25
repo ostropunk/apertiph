@@ -10,11 +10,11 @@ pub(super) struct Widgets {
     pub canvas: Canvas,
     /// Around the canvas: where the field to write in hangs.
     pub over: gtk::Overlay,
-    tools: gtk::Box,
-    covers: gtk::Box,
-    forms: gtk::Box,
+    tools: adw::WrapBox,
+    covers: adw::WrapBox,
+    forms: adw::WrapBox,
     /// Colours and sizes.
-    looks: [gtk::Box; 2],
+    looks: [adw::WrapBox; 2],
     /// Shown while their action can be done.
     shown_with: Vec<(&'static str, gtk::Widget)>,
     done: gtk::Button,
@@ -78,11 +78,16 @@ fn word_button(label: &str, note: &str, action: &str) -> gtk::Button {
     gtk::Button::builder().label(label).tooltip_text(note).action_name(action).focus_on_click(false).build()
 }
 
-/// Buttons of which one is pressed: the choices of action `edit.{action}`.
-fn choices(name: &str, action: &str, choices: &[(&str, String, String)]) -> gtk::Box {
-    let group =
-        gtk::Box::builder().css_classes(["linked"]).accessible_role(gtk::AccessibleRole::Group).build();
-    group.update_property(&[gtk::accessible::Property::Label(name)]);
+/// Buttons of which one is pressed: the choices of action `edit.{action}`. In little room they go on
+/// in a new line.
+fn choices(name: &str, action: &str, choices: &[(&str, String, String)]) -> adw::WrapBox {
+    let group = adw::WrapBox::builder()
+        .child_spacing(3)
+        .line_spacing(3)
+        .align(0.5)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .build();
+    group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(name)]);
     for (target, label, note) in choices {
         let button = gtk::ToggleButton::builder()
             .tooltip_text(note)
@@ -116,6 +121,13 @@ fn swatch(colour: Colour) -> gtk::Image {
     let dot = gtk::Image::builder().paintable(&ui::texture(dot)).pixel_size(16).build();
     dot.set_accessible_role(gtk::AccessibleRole::Presentation);
     dot
+}
+
+/// How high a bar along the bottom is, while its buttons fit in one line.
+const BAR_HEIGHT: i32 = 46;
+
+fn bar() -> gtk::Box {
+    gtk::Box::builder().height_request(BAR_HEIGHT).css_classes(["toolbar"]).build()
 }
 
 pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets) {
@@ -192,26 +204,28 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
             (large, t!("edit.large_letter"), t!("edit.large")),
         ],
     );
-    // Always as high, so the picture stays where it is when they change.
-    let options = gtk::ActionBar::builder().height_request(47).build();
-    let row = gtk::Box::builder().spacing(12).build();
+    let row = adw::WrapBox::builder().child_spacing(12).line_spacing(6).align(0.5).hexpand(true).build();
     [&covers, &forms, &colours, &sizes].iter().for_each(|b| row.append(*b));
-    options.set_center_widget(Some(&row));
-    options.pack_end(&delete);
-    let bar = gtk::ActionBar::new();
-    bar.pack_start(&undo);
-    bar.pack_start(&redo);
-    bar.set_center_widget(Some(&tools));
+    // Always as high, so the picture stays where it is when they change.
+    let options = bar();
+    options.append(&row);
+    options.append(&delete);
+    let tool_bar = bar();
+    tool_bar.append(&undo);
+    tool_bar.append(&redo);
+    tools.set_hexpand(true);
+    tool_bar.append(&tools);
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.add_bottom_bar(&options);
-    toolbar.add_bottom_bar(&bar);
+    toolbar.add_bottom_bar(&tool_bar);
     toolbar.set_content(Some(&stack));
     // Left by Cancel, Done or Escape, which ask about unfinished edits; never by a swipe.
     let page = adw::NavigationPage::builder()
         .title(t!("edit.picture"))
-        .tag("editor")
+        // As its actions: `keys::toast_keys` finds them by it.
+        .tag("edit")
         .can_pop(false)
         .child(&toolbar)
         .build();
@@ -253,14 +267,14 @@ impl Editor {
             ("save-copy", |e| e.save_copy()),
             ("remove", |e| e.remove_all()),
         ];
-        for (name, handler) in actions {
-            let handler = *handler;
+        for &(name, handler) in actions {
             let action = ui::action(name, self, move |e| {
-                if !e.dragging.get() {
+                // A key held down goes on through the items, but does everything else once.
+                if !e.dragging.get() && (name == "next" || !keys::is_repeating()) {
                     handler(e);
                 }
             });
-            for (_, widget) in self.widgets.shown_with.iter().filter(|(n, _)| n == name) {
+            for (_, widget) in self.widgets.shown_with.iter().filter(|(n, _)| *n == name) {
                 action.bind_property("enabled", widget, "visible").sync_create().build();
             }
             self.actions.add_action(&action);

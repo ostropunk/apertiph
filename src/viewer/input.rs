@@ -67,6 +67,10 @@ impl Viewer {
                 }
             }
             if key == gdk::Key::Escape {
+                // Held since it closed something else (the edit page): once is enough.
+                if keys::is_repeating() {
+                    return glib::Propagation::Stop;
+                }
                 if v.window.is_fullscreen() {
                     v.window.unfullscreen();
                     return glib::Propagation::Stop;

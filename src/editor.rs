@@ -4,7 +4,11 @@
 
 mod build;
 mod input;
+#[cfg(test)]
+mod key_tests;
 mod tools;
+#[cfg(test)]
+mod window_tests;
 mod writing;
 
 use std::cell::{Cell, RefCell};
@@ -84,6 +88,8 @@ pub struct Editor {
     previewing: Cell<bool>,
     /// The last step was a move by the keys, which the next one goes on with.
     nudging: Cell<bool>,
+    /// Keys moved or sized something, which is said when they rest.
+    nudged: Cell<bool>,
     /// The question about unfinished edits is up.
     asking: Cell<bool>,
 }
@@ -115,6 +121,7 @@ impl Editor {
             dragging: Cell::new(false),
             previewing: Cell::new(false),
             nudging: Cell::new(false),
+            nudged: Cell::new(false),
             asking: Cell::new(false),
         });
         editor.add_actions();
@@ -262,7 +269,6 @@ impl Editor {
             if let Some((i, item)) = self.chosen_item() {
                 self.preview(Some(i), &item);
             }
-            self.show_soon();
         } else {
             self.show_now();
         }
@@ -481,6 +487,9 @@ impl Editor {
         let id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
             let Some(e) = weak.upgrade() else { return };
             e.show_timer.take();
+            if e.nudged.take() {
+                e.organiser.announce(&e.spoken());
+            }
             // Else it shows them itself in the end.
             if !e.dragging.get() && e.writing.borrow().is_none() {
                 e.show_now();
@@ -490,6 +499,7 @@ impl Editor {
     }
 
     fn stop_timer(&self) {
+        self.nudged.set(false);
         if let Some(id) = self.show_timer.take() {
             id.remove();
         }

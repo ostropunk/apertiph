@@ -11,9 +11,9 @@ does. (wtype gives them all the time 0.)
 import array, os, socket, struct, sys, time
 
 # The kernel's codes, which the keymap below gives its letters.
-KEYS = dict(Escape=1, BackSpace=14, Tab=15, Return=28, ctrl=29, shift=42, space=57, Right=106,
-            Down=108, End=107, Page_Up=104, Delete=111, Menu=127, F2=60, F5=63, F10=68,
-            a=30, d=32, r=19, z=44) | {"2": 3, "3": 4, "4": 5}
+KEYS = dict(Escape=1, BackSpace=14, Tab=15, Return=28, ctrl=29, shift=42, space=57, Left=105, Right=106,
+            Up=103, Down=108, End=107, Page_Up=104, Delete=111, Menu=127, F2=60, F5=63, F10=68,
+            a=30, b=48, c=46, d=32, e=18, h=35, r=19, t=20, y=21, z=44) | {"2": 3, "3": 4, "4": 5}
 MODIFIERS = {"shift": 1, "ctrl": 4}
 KEYMAP = b"""xkb_keymap {
 xkb_keycodes { include "evdev+aliases(qwerty)" };
