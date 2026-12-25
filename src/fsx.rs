@@ -14,6 +14,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 /// The file's name, as text ("" for none).
 pub fn name_of(path: &Path) -> String {
@@ -43,6 +44,15 @@ pub fn name_taken(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
+/// Held while one of the user's files is being changed, moved or removed: Snaps does one of these
+/// at a time. A picture renamed while it was being turned would be there twice after, turned under
+/// its old name.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+pub fn change_files() -> MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// How a move ended.
 #[derive(Debug)]
 #[must_use]
@@ -57,13 +67,14 @@ pub enum Moved {
 /// Moves `from` to `to`: renamed, or (to another disk) copied, compared and then removed. Never
 /// over a file that is there. An error means that nothing changed.
 pub fn move_file(from: &Path, to: &Path) -> io::Result<Moved> {
+    let _alone = change_files();
     match rename_new(from, to) {
         Ok(()) => return Ok(Moved::Whole),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
         Err(e) => return Err(e),
     }
     copy_new(from, to)?;
-    Ok(match remove_duplicate(from, to) {
+    Ok(match remove_proved(from, to) {
         Ok(()) => Moved::Whole,
         Err(e) => Moved::OriginalStays(e),
     })
@@ -72,6 +83,11 @@ pub fn move_file(from: &Path, to: &Path) -> io::Result<Moved> {
 /// Removes `file`, once its whole contents are proved to be on the disk in `kept`, another file.
 /// An error means that `file` is still there.
 pub fn remove_duplicate(file: &Path, kept: &Path) -> io::Result<()> {
+    let _alone = change_files();
+    remove_proved(file, kept)
+}
+
+fn remove_proved(file: &Path, kept: &Path) -> io::Result<()> {
     let before = fs::metadata(file)?;
     let copy = File::open(kept)?;
     if same_file(&before, &copy.metadata()?) {
@@ -82,8 +98,7 @@ pub fn remove_duplicate(file: &Path, kept: &Path) -> io::Result<()> {
     // What is compared is read from the disk again, not from memory.
     // SAFETY: only advice about a file that is open.
     unsafe { libc::posix_fadvise(copy.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
-    let after = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec());
-    if !same_contents(file, kept)? || after(&fs::metadata(file)?) != after(&before) {
+    if !same_contents(file, kept)? || !unchanged(&before, &fs::metadata(file)?) {
         return Err(io::Error::other(t!("files.not_the_same", name = name_of(file))));
     }
     fs::remove_file(file)
@@ -92,6 +107,12 @@ pub fn remove_duplicate(file: &Path, kept: &Path) -> io::Result<()> {
 /// Whether both are one file on the disk (under two names, or through a link).
 fn same_file(a: &Metadata, b: &Metadata) -> bool {
     (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// Whether a file is still the one it was, with the contents it had.
+fn unchanged(before: &Metadata, now: &Metadata) -> bool {
+    same_file(before, now)
+        && (before.len(), before.mtime(), before.mtime_nsec()) == (now.len(), now.mtime(), now.mtime_nsec())
 }
 
 /// Whether two files hold the same bytes, every one of them compared.
@@ -143,6 +164,16 @@ pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
 /// interruption leaves the old file whole. The new file gets `mode`, else the old file's
 /// permissions (a new one the usual), and the old file's extended attributes.
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    replace(path, bytes, mode, None)
+}
+
+/// Like [`write_atomic`], for new contents made from the old ones: only if the file is still the
+/// one that was `read`, and not moved, or changed by another program, meanwhile.
+pub fn write_changed(path: &Path, bytes: &[u8], read: &Metadata) -> io::Result<()> {
+    replace(path, bytes, None, Some(read))
+}
+
+fn replace(path: &Path, bytes: &[u8], mode: Option<u32>, read: Option<&Metadata>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut part = Part::beside(path)?;
     if let Ok(old) = File::open(path) {
@@ -158,6 +189,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<
     }
     part.file.write_all(bytes)?;
     part.file.sync_all()?;
+    if let Some(read) = read {
+        if !fs::metadata(path).is_ok_and(|now| unchanged(read, &now)) {
+            return Err(io::Error::other(t!("files.changed_meanwhile")));
+        }
+    }
     fs::rename(&part.path, path)?;
     part.placed = true;
     Ok(())
@@ -417,6 +453,23 @@ mod tests {
         }
         write_atomic(&p, b"new", None).unwrap();
         assert_eq!(attribute(&p, "user.xdg.tags").as_deref(), Some(&b"boat"[..]));
+    }
+
+    /// Contents made from a file that was moved away, or changed, in the meantime aren't written.
+    #[test]
+    fn a_file_that_changed_meanwhile_is_left_alone() {
+        let d = TempDir::new("fsx-meanwhile");
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        fs::write(&a, "old").unwrap();
+        let read = fs::metadata(&a).unwrap();
+        fs::rename(&a, &b).unwrap();
+        assert!(write_changed(&a, b"new", &read).is_err());
+        assert_eq!(names(d.path()), ["b"]);
+        fs::write(&b, "longer").unwrap();
+        assert!(write_changed(&b, b"new", &read).is_err());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "longer");
+        write_changed(&b, b"new", &fs::metadata(&b).unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&b).unwrap(), "new");
     }
 
     /// False where the file system has no extended attributes.

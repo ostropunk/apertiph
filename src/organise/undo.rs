@@ -191,7 +191,7 @@ impl Organiser {
             .unwrap_or_else(|_| Batch::stumbled());
             let mut removed = vec![];
             for p in &copies {
-                if gio::File::for_path(p).trash_future(glib::Priority::DEFAULT).await.is_ok() {
+                if files::trash(p.clone()).await.is_ok() {
                     removed.push(p.clone());
                 }
             }

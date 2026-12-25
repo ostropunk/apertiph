@@ -115,6 +115,7 @@ title_many = "Taggar för {pictures}"
 title_one = "Taggar för ”{name}”"
 
 [files]
+changed_meanwhile = "den flyttades eller ändrades under tiden"
 copied_to = "{pictures} kopierade till ”{folder}”"
 copy_here = "Kopiera hit"
 copy_title = "Kopiera {pictures} till…"

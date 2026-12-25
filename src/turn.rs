@@ -13,12 +13,8 @@ use std::fs;
 use std::io::Cursor;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Mutex;
 
 use image::{DynamicImage, ImageFormat};
-
-/// One turn at a time: two turns of the same file would both read it before either wrote it.
-static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -64,13 +60,14 @@ pub fn can_turn(path: &Path) -> bool {
 
 /// Turns the picture at `path` by `quarters` quarter turns clockwise (3: one to the left).
 pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
-    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = crate::fsx::change_files();
     let path = fs::canonicalize(path)?; // a link: turn the picture it points to, keep the link
     if crate::heif::kind(&path).is_some() || crate::raw::is_raw(&path) {
         return Err(Error::Unsupported(
             crate::decode::name_by_path(&path).map(str::to_string).unwrap_or_else(|| t!("turn.these")),
         ));
     }
+    let read = fs::metadata(&path)?;
     let data = fs::read(&path)?;
     let format = image::guess_format(&data).map_err(picture_err)?;
     // (Of a TIFF only the tag is changed: any size goes.)
@@ -89,7 +86,7 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
         f => return Err(Error::Unsupported(crate::decode::format_name(f).to_string())),
     };
     if let Some(out) = out {
-        crate::fsx::write_atomic(&path, &out, None)?;
+        crate::fsx::write_changed(&path, &out, &read)?;
     }
     Ok(how)
 }
@@ -712,6 +709,26 @@ mod tests {
 
     fn turned(img: &RgbaImage, quarters: u32) -> RgbaImage {
         Op::NONE.then_turn(quarters).apply(DynamicImage::ImageRgba8(img.clone())).into_rgba8()
+    }
+
+    /// Renamed while it is being turned: the turned picture, under its new name only.
+    #[test]
+    fn a_picture_renamed_while_it_is_turned_is_there_once() {
+        let d = TempDir::new("turn-rename");
+        let (a, b) = (d.path().join("a.png"), d.path().join("b.png"));
+        RgbaImage::from_fn(1500, 1000, |x, y| Rgba([(x * y) as u8, (x ^ y) as u8, x as u8, 255]))
+            .save(&a)
+            .unwrap();
+        let turning = std::thread::spawn({
+            let a = a.clone();
+            move || turn_file(&a, 1).map(drop)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(30)); // it has been read
+        assert!(crate::fsx::move_file(&a, &b).is_ok());
+        // (Unless it was renamed before it was read: then it isn't turned, and still there once.)
+        let turned = turning.join().unwrap().is_ok();
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+        assert_eq!(image::image_dimensions(&b).unwrap() == (1000, 1500), turned);
     }
 
     #[test]

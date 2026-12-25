@@ -116,6 +116,7 @@ title_many = "Tags of {pictures}"
 title_one = "Tags of “{name}”"
 
 [files]
+changed_meanwhile = "it was moved or changed meanwhile"
 copied_to = "{pictures} copied to “{folder}”"
 copy_here = "Copy Here"
 copy_title = "Copy {pictures} to…"

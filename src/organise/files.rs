@@ -93,9 +93,9 @@ impl Organiser {
             let mut removed = vec![];
             let mut error = None;
             for p in targets {
-                match gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await {
+                match trash(p.clone()).await {
                     Ok(()) => removed.push(p),
-                    Err(e) => error = Some(e.to_string()),
+                    Err(e) => error = Some(e),
                 }
             }
             let gone = removed.clone();
@@ -193,6 +193,17 @@ impl Organiser {
             self.changed(Change::Files { moved, removed: vec![] });
         }
     }
+}
+
+/// Puts one file in the desktop's trash, off the main thread (it may be in the middle of being
+/// turned).
+pub(super) async fn trash(file: PathBuf) -> Result<(), String> {
+    gio::spawn_blocking(move || {
+        let _alone = fsx::change_files();
+        gio::File::for_path(file).trash(gio::Cancellable::NONE).map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|_| Err(t!("error.stumbled")))
 }
 
 /// What became of files that were copied or moved, one after the other.
