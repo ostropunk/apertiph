@@ -260,25 +260,36 @@ fn give_places(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// What it takes to undo `point_to`: every value there was, of both pictures.
+/// What it takes to undo `point_to`. None: nothing, as the picture was found with everything.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PointedOut {
-    pictures: Vec<BeforePointing>,
-}
+pub struct PointedOut(Option<Pointing>);
 
 #[derive(Clone, Debug, PartialEq)]
-struct BeforePointing {
-    id: i64,
+struct Pointing {
+    /// The places in albums that the missing picture had.
+    missing: i64,
+    places: Vec<Place>,
+    /// The picture pointed to, just before and just after.
+    there: i64,
+    before: Known,
+    after: Known,
+}
+
+/// Album, position, and whom it stands in for there.
+type Place = (i64, i64, Option<i64>);
+
+/// What the library knows of a picture.
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
     rating: u8,
     favourite: bool,
     tags: Vec<i64>,
-    /// Album, position, and whom it stands in for there.
-    places: Vec<(i64, i64, Option<i64>)>,
+    places: Vec<Place>,
     edits: Option<(String, String)>,
 }
 
-impl BeforePointing {
-    fn read(conn: &Connection, id: i64) -> rusqlite::Result<BeforePointing> {
+impl Known {
+    fn read(conn: &Connection, id: i64) -> rusqlite::Result<Known> {
         let marks = "SELECT rating, favourite FROM pictures WHERE id = ?1";
         let (rating, favourite) = conn.query_row(marks, [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let tags = conn
@@ -294,36 +305,45 @@ impl BeforePointing {
             .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .next()
             .transpose()?;
-        Ok(BeforePointing { id, rating, favourite, tags, places, edits })
+        Ok(Known { rating, favourite, tags, places, edits })
     }
+}
 
-    fn put_back(&self, conn: &Connection) -> rusqlite::Result<()> {
-        let id = self.id;
+impl Pointing {
+    /// Takes back what the pointing changed, and only that: what the user did since stays.
+    fn undo(&self, conn: &Connection) -> rusqlite::Result<()> {
+        let (id, before, after) = (self.there, &self.before, &self.after);
         conn.execute(
-            "UPDATE pictures SET rating = ?2, favourite = ?3 WHERE id = ?1",
-            params![id, self.rating, self.favourite],
+            "UPDATE pictures SET rating = ?2 WHERE id = ?1 AND rating = ?3",
+            params![id, before.rating, after.rating],
         )?;
-        for table in ["picture_tags", "album_pictures", "edits"] {
-            conn.execute(&format!("DELETE FROM {table} WHERE picture = ?1"), [id])?;
+        conn.execute(
+            "UPDATE pictures SET favourite = ?2 WHERE id = ?1 AND favourite = ?3",
+            params![id, before.favourite, after.favourite],
+        )?;
+        for tag in after.tags.iter().filter(|t| !before.tags.contains(t)) {
+            conn.execute("DELETE FROM picture_tags WHERE picture = ?1 AND tag = ?2", [id, *tag])?;
         }
-        // (Tags and albums that are gone since stay gone.)
-        for tag in &self.tags {
+        for (album, position, _) in after.places.iter().filter(|p| !before.places.contains(p)) {
             conn.execute(
-                "INSERT INTO picture_tags (picture, tag) SELECT ?1, id FROM tags WHERE id = ?2",
-                [id, *tag],
+                "DELETE FROM album_pictures WHERE picture = ?1 AND album = ?2 AND position = ?3",
+                [id, *album, *position],
             )?;
         }
+        // (It gives edits only to a picture that has none.)
+        if let (None, Some((svg, fingerprint))) = (&before.edits, &after.edits) {
+            conn.execute(
+                "DELETE FROM edits WHERE picture = ?1 AND svg = ?2 AND fingerprint = ?3",
+                params![id, svg, fingerprint],
+            )?;
+        }
+        // (Albums that are gone since stay gone.)
         for (album, position, stands_in_for) in &self.places {
             conn.execute(
-                "INSERT INTO album_pictures (album, picture, position, stands_in_for)
-                 SELECT id, ?2, ?3, (SELECT id FROM pictures WHERE id = ?4) FROM albums WHERE id = ?1",
-                params![album, id, position, stands_in_for],
-            )?;
-        }
-        if let Some((svg, fingerprint)) = &self.edits {
-            conn.execute(
-                "INSERT INTO edits (picture, svg, fingerprint) VALUES (?1, ?2, ?3)",
-                params![id, svg, fingerprint],
+                "INSERT OR IGNORE INTO album_pictures (album, picture, position, stands_in_for)
+                 SELECT a.id, p.id, ?3, (SELECT id FROM pictures WHERE id = ?4)
+                 FROM albums a, pictures p WHERE a.id = ?1 AND p.id = ?2",
+                params![album, self.missing, position, stands_in_for],
             )?;
         }
         Ok(())
@@ -341,18 +361,17 @@ pub fn point_to(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<O
         tx.commit()?;
         return Ok(Some(PointedOut::default()));
     }
-    let before =
-        PointedOut { pictures: vec![BeforePointing::read(&tx, missing)?, BeforePointing::read(&tx, there)?] };
+    let (places, before) = (Known::read(&tx, missing)?.places, Known::read(&tx, there)?);
     give_places(&tx, missing, there)?;
+    let after = Known::read(&tx, there)?;
     tx.commit()?;
-    Ok(Some(before))
+    Ok(Some(PointedOut(Some(Pointing { missing, places, there, before, after }))))
 }
 
-pub fn undo_pointing(conn: &Connection, before: &PointedOut) -> rusqlite::Result<()> {
+pub fn undo_pointing(conn: &Connection, pointed: &PointedOut) -> rusqlite::Result<()> {
+    let Some(pointing) = &pointed.0 else { return Ok(()) };
     let tx = begin(conn)?;
-    for picture in &before.pictures {
-        picture.put_back(&tx)?;
-    }
+    pointing.undo(&tx)?;
     tx.commit()
 }
 

@@ -401,6 +401,31 @@ fn a_missing_picture_is_pointed_out() {
     assert_eq!((own.rating, own.tags), (2, vec!["Boat".to_string()]), "it keeps its own marks");
     undo_pointing(&s.conn, &undo).unwrap();
     assert_eq!((all(&s.conn), marks(&s.conn, &other).unwrap()), (before, marks_before));
+    // What the user did after pointing stays: with a picture that had marks of its own, and with one
+    // that got them all by it.
+    let plain = s.lib.join("a.png");
+    assert_eq!(marks(&s.conn, &plain).unwrap().unwrap().rating, 0);
+    set_favourite(&s.conn, std::slice::from_ref(&elsewhere), true).unwrap();
+    add_tag(&s.conn, std::slice::from_ref(&elsewhere), "Gone").unwrap();
+    for (to, had) in [(other, vec!["Boat", "New"]), (plain, vec!["New"])] {
+        let there = std::slice::from_ref(&to);
+        let (old, albums) = (marks(&s.conn, &to).unwrap().unwrap(), all(&s.conn));
+        let undo = point_to(&s.conn, &elsewhere, &to).unwrap().unwrap();
+        set_rating(&s.conn, there, 5).unwrap();
+        add_tag(&s.conn, there, "New").unwrap();
+        let later = s.add("Later", there);
+        undo_pointing(&s.conn, &undo).unwrap();
+        let now = marks(&s.conn, &to).unwrap().unwrap();
+        assert_eq!(
+            (now.rating, now.tags, now.favourite),
+            (5, had.into_iter().map(String::from).collect(), false)
+        );
+        assert!(now.albums.contains(&"Later".to_string()) && now.albums.len() == old.albums.len() + 1);
+        assert!(s.paths(View::Album(later)).contains(&to));
+        let places =
+            |all: &[Vec<Picture>; 2]| all.clone().map(|v| v.into_iter().map(|p| p.path).collect::<Vec<_>>());
+        assert_eq!(places(&all(&s.conn)), places(&albums));
+    }
     // Not to what isn't there.
     assert_eq!(point_to(&s.conn, &elsewhere, &s.out.join("nothing.png")).unwrap(), None);
 }
