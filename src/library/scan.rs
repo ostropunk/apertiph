@@ -73,6 +73,14 @@ impl ScanReport {
     pub fn changed(&self) -> bool {
         self.added + self.updated + self.moved + self.missing > 0
     }
+
+    fn add(&mut self, more: ScanReport) {
+        self.added += more.added;
+        self.updated += more.updated;
+        self.moved += more.moved;
+        self.missing += more.missing;
+        self.misnamed.extend(more.misnamed);
+    }
 }
 
 /// A fingerprint that finds a picture again after a move or rename: its size and a hash of its
@@ -178,6 +186,18 @@ const BATCH_TIME: Duration = Duration::from_secs(1);
 /// seen when all of it is written: a scan that is stopped goes on from there the next time.
 pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rusqlite::Result<ScanReport> {
     let mut report = ScanReport::default();
+    scan_telling(conn, full, force, &mut report)?;
+    Ok(report)
+}
+
+/// The same; `report` has what is in the library now, also after an error: the next scan finds that
+/// known already, and says nothing of it.
+pub fn scan_telling(
+    conn: &Connection,
+    full: bool,
+    force: &HashSet<PathBuf>,
+    report: &mut ScanReport,
+) -> rusqlite::Result<()> {
     let known_folders: HashMap<String, i64> = {
         let mut st = conn.prepare("SELECT path, mtime FROM folders")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
@@ -217,9 +237,10 @@ pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rus
     // What is gone first, so that a picture moved from any folder to any other is found as moved.
     let gone: Vec<&String> = known_folders.keys().filter(|f| !seen.contains(*f)).collect();
     if !gone.is_empty() || looked.iter().any(|l| !l.gone.is_empty() || !l.back.is_empty()) {
+        let mut new = ScanReport::default();
         let tx = begin(conn)?;
         for f in gone {
-            report.missing += tx.execute(
+            new.missing += tx.execute(
                 "UPDATE pictures SET missing_since = ?2 WHERE folder = ?1 AND missing_since IS NULL",
                 params![f, now()],
             )?;
@@ -227,19 +248,20 @@ pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rus
         }
         for l in &looked {
             for p in l.gone.iter().filter(|p| !Path::new(p).exists()) {
-                report.missing += tx.execute(
+                new.missing += tx.execute(
                     "UPDATE pictures SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
                     params![p, now()],
                 )?;
             }
             for p in l.back.iter().filter(|p| Path::new(p).exists()) {
-                report.added += tx.execute(
+                new.added += tx.execute(
                     "UPDATE pictures SET missing_since = NULL WHERE path = ?1 AND missing_since IS NOT NULL",
                     [p],
                 )?;
             }
         }
         tx.commit()?;
+        report.add(new);
     }
     // Then the new and changed ones, some at a time, and each folder after its last.
     let mut batch = Batch::default();
@@ -259,15 +281,15 @@ pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rus
                 }
             }
             if batch.read.len() >= BATCH_FILES || since.elapsed() > BATCH_TIME {
-                batch.write(conn, &mut report)?;
+                batch.write(conn, report)?;
                 since = Instant::now();
             }
         }
         batch.whole.push((l.path, l.mtime));
     }
-    batch.write(conn, &mut report)?;
+    batch.write(conn, report)?;
     conn.execute("DELETE FROM pictures WHERE missing_since < ?1", [now() - KEEP_MISSING_SECS])?;
-    Ok(report)
+    Ok(())
 }
 
 /// Compares a folder's pictures with what the library has there.
@@ -320,13 +342,14 @@ impl Batch {
         if self.read.is_empty() && self.whole.is_empty() {
             return Ok(());
         }
+        let mut new = ScanReport::default();
         let tx = begin(conn)?;
         for r in self.read.drain(..) {
             // Moved, or changed again, since it was read: the next scan has it.
             let as_it_was = std::fs::metadata(&r.file.path)
                 .is_ok_and(|m| m.len() == r.file.size && mtime_of(&m) == r.file.mtime);
             if as_it_was {
-                write_picture(&tx, r, report)?;
+                write_picture(&tx, r, &mut new)?;
             } else {
                 self.unsettled.insert(r.file.folder);
             }
@@ -339,7 +362,9 @@ impl Batch {
                 params![path, mtime],
             )?;
         }
-        tx.commit()
+        tx.commit()?;
+        report.add(new);
+        Ok(())
     }
 }
 

@@ -128,20 +128,19 @@ impl Scanner {
                             let (full, force) = pending.take().unwrap_or_default();
                             let _ = etx.send_blocking(Event::Busy(true));
                             let t = std::time::Instant::now();
-                            match library::scan_with(&conn, full, &force) {
-                                Ok(r) => {
+                            let mut r = library::ScanReport::default();
+                            let result = library::scan_telling(&conn, full, &force, &mut r);
+                            gtk::glib::g_debug!("snaps", "scan in {} ms: {r:?}", t.elapsed().as_millis());
+                            // Also after a scan that failed: some of it may be in the library.
+                            if r.changed() {
+                                let _ = etx.send_blocking(Event::Changed);
+                            }
+                            if !r.misnamed.is_empty() {
+                                let _ = etx.send_blocking(Event::Misnamed(r.misnamed));
+                            }
+                            match result {
+                                Ok(()) => {
                                     failed = false;
-                                    gtk::glib::g_debug!(
-                                        "snaps",
-                                        "scan in {} ms: {r:?}",
-                                        t.elapsed().as_millis()
-                                    );
-                                    if r.changed() {
-                                        let _ = etx.send_blocking(Event::Changed);
-                                    }
-                                    if !r.misnamed.is_empty() {
-                                        let _ = etx.send_blocking(Event::Misnamed(r.misnamed));
-                                    }
                                 }
                                 // What was asked for is still to be done; said once.
                                 Err(e) => {
@@ -169,6 +168,45 @@ impl Scanner {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    /// The pictures come first, then something goes wrong: the window is told of them, with the offer
+    /// to repair a name. The next scan finds nothing new.
+    #[test]
+    fn what_a_failed_scan_found_is_told() {
+        let d = TempDir::new("scanner-half");
+        let (db, root) = (d.path().join("l/library.db"), d.path().join("Pictures"));
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = |name: &str| {
+            let image = image::RgbImage::new(8, 8);
+            image.save_with_format(root.join(name), image::ImageFormat::Png).unwrap();
+        };
+        picture("a.png");
+        picture("without");
+        let conn = library::open(&db).unwrap();
+        library::add_root(&conn, &root).unwrap();
+        // The last thing a scan does.
+        conn.execute_batch(
+            "INSERT INTO pictures (path, folder, size, mtime, fingerprint, added, missing_since)
+                VALUES ('/gone/b.png', '/gone', 1, 1, 'x', 1, 1);
+             CREATE TRIGGER broken BEFORE DELETE ON pictures BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        )
+        .unwrap();
+        let (_scanner, events) = Scanner::start(db);
+        let mut told = vec![];
+        while !told.ends_with(&["error"]) {
+            told.push(match events.recv_blocking().unwrap() {
+                Event::Busy(_) => "busy",
+                Event::Changed => "changed",
+                Event::Misnamed(files) => {
+                    assert_eq!(files, [root.join("without")]);
+                    "misnamed"
+                }
+                Event::Error(_) => "error",
+            });
+        }
+        assert_eq!(told, ["busy", "changed", "misnamed", "error"]);
+        assert!(library::known(&conn, &root.join("a.png")).unwrap());
+    }
 
     /// Another program has the library locked for longer than a scan waits: what was to be
     /// scanned isn't forgotten.

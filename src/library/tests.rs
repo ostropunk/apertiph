@@ -633,3 +633,19 @@ fn changes_wait_for_the_lock() {
     assert_eq!(scan(&mut conn, true).unwrap().added, 1);
     lock.join().unwrap();
 }
+
+/// What couldn't be written isn't said to be in the library: the next scan has it.
+#[test]
+fn a_failed_scan_tells_only_what_was_kept() {
+    let (_d, conn, p) = three("lib-failed-scan");
+    picture(&p[0].with_file_name("new.png"), 41);
+    conn.execute_batch(
+        "CREATE TRIGGER broken BEFORE UPDATE ON folders BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    )
+    .unwrap();
+    let mut report = ScanReport::default();
+    assert!(scan_telling(&conn, true, &HashSet::new(), &mut report).is_err());
+    assert_eq!(report, ScanReport::default());
+    conn.execute_batch("DROP TRIGGER broken").unwrap();
+    assert_eq!(scan_with(&conn, true, &HashSet::new()).unwrap().added, 1);
+}
