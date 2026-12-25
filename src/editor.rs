@@ -627,6 +627,9 @@ impl Editor {
         let in_library = o.is_some_and(|o| o.in_library);
         let edited = history.is_some_and(|h| !h.now().is_empty());
         let removable = edited || o.is_some_and(|o| o.unusable);
+        if !edited {
+            self.widgets.leave_save();
+        }
         // Not while writing, which has its own keys.
         let on = |name: &str, on: bool| ui::enable(&self.actions, name, on && !writing);
         on("undo", history.is_some_and(History::can_undo));

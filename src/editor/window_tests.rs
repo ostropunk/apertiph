@@ -236,6 +236,89 @@ fn window_edit_page_fits_in_little_room() {
     });
 }
 
+/// The window gets narrower and wider under a tiling desktop: the focus stays on what it was on, never
+/// goes from Cancel to a button that keeps the changes.
+#[test]
+fn window_edit_focus_stays_when_the_line_changes() {
+    let folder = TempDir::new("edit-focus");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let outside = TempDir::new("edit-focus-outside");
+        let not_in_library = outside.path().join("o.png");
+        image::RgbImage::new(300, 200).save(&not_in_library).unwrap();
+        gtk::Settings::default().unwrap().set_gtk_xft_dpi(2 * 96 * 1024);
+        let (e, _) = open(app, &path, (300, 200)).await;
+        let focus = || gtk::prelude::GtkWindowExt::focus(&e.window).expect("a focus");
+        let action = || focus().downcast_ref::<gtk::Button>().and_then(|b| b.action_name());
+        let button = |action: &str| {
+            let mut found = None;
+            find_all(e.page.upcast_ref(), &mut |w| {
+                let is_it = w.downcast_ref::<gtk::Button>().and_then(|b| b.action_name());
+                if w.is_mapped() && is_it.as_deref() == Some(action) {
+                    found = Some(w.clone());
+                }
+            });
+            found.expect("the button")
+        };
+        // (Some frames, of a second each.)
+        let resize = async |width: i32| {
+            e.window.set_default_size(width, 700);
+            glib::timeout_future(Duration::from_millis(3000)).await;
+            assert_eq!(e.window.width(), width);
+        };
+        for finish in ["edit.done", "edit.save-copy"] {
+            if finish == "edit.save-copy" {
+                e.nav.pop();
+                e.open_to_the_end(&not_in_library).await;
+                e.put();
+            }
+            for name in ["edit.leave", finish] {
+                resize(1020).await;
+                assert!(button(name).grab_focus());
+                for width in [440, 1020] {
+                    let before = focus();
+                    resize(width).await;
+                    assert_eq!(action().as_deref(), Some(name), "{width}");
+                    assert!(focus().is_mapped() && focus() != before, "the one in the other line");
+                }
+            }
+            // On something else, it stays there.
+            e.widgets.canvas.grab_focus();
+            resize(440).await;
+            assert!(e.widgets.canvas.is_focus());
+        }
+
+        // While something is written, it goes on, or ends as when the focus leaves it.
+        resize(1020).await;
+        let (at, text) = (Point::new(150.0, 100.0), "ab".to_string());
+        e.write(None, Item::Text { at, text, size: 20.0, colour: Colour::BLUE, turns: 0 });
+        resize(440).await;
+        assert!(focus().is_mapped() && action().is_none(), "{:?}", focus());
+        e.finish_writing();
+        e.step(History::undo);
+
+        // Nothing to save any more: the header has room for the rest again, and the button is gone.
+        gtk::Settings::default().unwrap().set_gtk_xft_dpi(96 * 1024);
+        resize(470).await;
+        assert!(button("edit.leave").grab_focus());
+        e.step(History::undo);
+        glib::timeout_future(Duration::from_millis(3000)).await;
+        assert!(!e.actions.is_action_enabled("save-copy"));
+        assert_eq!(action().as_deref(), Some("edit.leave"));
+        e.step(History::redo);
+        glib::timeout_future(Duration::from_millis(3000)).await;
+        assert_eq!(action().as_deref(), Some("edit.leave"));
+        for width in [470, 1020] {
+            resize(width).await;
+            assert!(button("edit.save-copy").grab_focus());
+            e.step(History::undo);
+            glib::timeout_future(Duration::from_millis(3000)).await;
+            assert!(e.widgets.canvas.is_focus(), "{width}");
+            e.step(History::redo);
+        }
+    });
+}
+
 /// Every widget in `widget`, and itself.
 fn find_all(widget: &gtk::Widget, found: &mut dyn FnMut(&gtk::Widget)) {
     found(widget);

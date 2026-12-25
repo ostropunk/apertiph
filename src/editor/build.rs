@@ -22,6 +22,8 @@ pub(super) struct Widgets {
     shown_with: Vec<(&'static str, gtk::Widget)>,
     done: gtk::Button,
     save: gtk::Button,
+    /// It, and the one in the line of its own.
+    saves: [gtk::Button; 2],
     /// Has these two in a line of their own.
     narrow: adw::Breakpoint,
     menu: gtk::MenuButton,
@@ -40,6 +42,14 @@ pub(super) struct Showing {
 }
 
 impl Widgets {
+    /// Before there is nothing to save any more: the keys are the picture's again then, not those of
+    /// whatever button comes next.
+    pub fn leave_save(&self) {
+        if self.saves.iter().any(|b| b.is_focus()) {
+            self.canvas.grab_focus();
+        }
+    }
+
     /// The choices there are for what this tool makes; None: nothing is open.
     pub fn show_choices(&self, tool: Option<Tool>) {
         self.tools.set_visible(tool.is_some());
@@ -61,7 +71,8 @@ impl Widgets {
         }
         self.done.set_visible(s.open && s.in_library);
         // The one way to finish a picture the library doesn't have.
-        self.save.set_visible(s.open && !s.in_library && s.edited);
+        let is_to_save = s.open && !s.in_library && s.edited;
+        self.save.set_visible(is_to_save);
         let room = if self.save.get_visible() { ROOM_FOR_SAVE } else { ROOM_FOR_DONE };
         self.narrow.set_condition(Some(&narrower_than(room)));
         self.menu.set_menu_model(Some(&menu(s)));
@@ -84,6 +95,50 @@ fn menu(s: Showing) -> gio::Menu {
     other.append(Some(&t!("menu.shortcuts")), Some("win.shortcuts"));
     menu.append_section(None, &other);
     menu
+}
+
+/// Where Cancel, Save a Copy and Done are: in the header, or in a line of their own.
+struct Line {
+    boxes: Vec<gtk::Box>,
+    /// In the same order in both.
+    buttons: [gtk::Button; 3],
+}
+
+struct WeakLine {
+    boxes: Vec<glib::WeakRef<gtk::Box>>,
+    buttons: [glib::WeakRef<gtk::Button>; 3],
+}
+
+impl Line {
+    fn downgrade(&self) -> WeakLine {
+        WeakLine {
+            boxes: self.boxes.iter().map(|b| b.downgrade()).collect(),
+            buttons: self.buttons.each_ref().map(|b| b.downgrade()),
+        }
+    }
+}
+
+impl WeakLine {
+    fn set_visible(&self, visible: bool) {
+        self.boxes.iter().filter_map(|b| b.upgrade()).for_each(|b| b.set_visible(visible));
+    }
+
+    /// What has the focus in the window.
+    fn focus(&self) -> Option<gtk::Widget> {
+        self.boxes.first()?.upgrade()?.root()?.focus()
+    }
+
+    /// The button that had the focus has it here too. Anything else keeps it, for which it must be
+    /// given the focus again: the page is off the screen for a frame, and GTK would move the focus on.
+    fn show_instead_of(&self, other: &WeakLine) {
+        self.set_visible(true);
+        if let Some(focus) = self.focus() {
+            let is_it = |b: &glib::WeakRef<gtk::Button>| b.upgrade().is_some_and(|b| b == focus);
+            let here = other.buttons.iter().position(is_it).and_then(|i| self.buttons[i].upgrade());
+            here.map_or(focus, |b| b.upcast()).grab_focus();
+        }
+        other.set_visible(false);
+    }
 }
 
 /// A button with a word on it; `note` is its tooltip.
@@ -183,16 +238,25 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     header.pack_end(&end);
     // In little room (or with large text) these are in a line of their own.
     let own_line = gtk::Box::builder().spacing(6).visible(false).css_classes(["toolbar"]).build();
-    own_line.append(&word_button(&t!("common.cancel"), &t!("common.cancel"), "edit.leave"));
-    own_line.append(&gtk::Box::builder().hexpand(true).build());
-    for b in [&save, &done] {
+    let copy_of = |b: &gtk::Button| {
         let same = word_button(&b.label().unwrap_or_default(), "", "");
         same.set_tooltip_text(b.tooltip_text().as_deref());
         same.set_action_name(b.action_name().as_deref());
+        same
+    };
+    let own_cancel = copy_of(&cancel);
+    own_line.append(&own_cancel);
+    own_line.append(&gtk::Box::builder().hexpand(true).build());
+    let [own_save, own_done] = [&save, &done].map(|b| {
+        let same = copy_of(b);
         same.add_css_class("suggested-action");
         b.bind_property("visible", &same, "visible").sync_create().build();
         own_line.append(&same);
-    }
+        same
+    });
+    let in_header = Line { boxes: vec![start, end], buttons: [cancel, save.clone(), done.clone()] };
+    let own_save_too = own_save.clone();
+    let in_own_line = Line { boxes: vec![own_line.clone()], buttons: [own_cancel, own_save, own_done] };
     let menu = ui::menu_button(&gio::Menu::new());
     header.pack_end(&menu);
 
@@ -299,10 +363,13 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     let sized =
         adw::BreakpointBin::builder().child(&toolbar).width_request(LEAST_WIDTH).height_request(200).build();
     let narrow = adw::Breakpoint::new(narrower_than(ROOM_FOR_DONE));
-    for in_header in [&start, &end] {
-        narrow.add_setter(in_header, "visible", Some(&false.to_value()));
-    }
-    narrow.add_setter(&own_line, "visible", Some(&true.to_value()));
+    // Not by the breakpoint's setters: they would leave the focus to GTK, which gives it to any button.
+    let switch = |here: &Line, other: &Line| {
+        let (here, other) = (here.downgrade(), other.downgrade());
+        move |_: &adw::Breakpoint| here.show_instead_of(&other)
+    };
+    narrow.connect_apply(switch(&in_own_line, &in_header));
+    narrow.connect_unapply(switch(&in_header, &in_own_line));
     sized.add_breakpoint(narrow.clone());
     // Left by Cancel, Done or Escape, which ask about unfinished edits; never by a swipe.
     let page = adw::NavigationPage::builder()
@@ -331,6 +398,7 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         looks,
         shown_with,
         done,
+        saves: [save.clone(), own_save_too],
         save,
         narrow,
         menu,
