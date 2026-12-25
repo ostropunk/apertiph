@@ -6,6 +6,7 @@
 //! computer stops in the middle, there may be a file too many (a hidden `.snaps-….part`, or the
 //! original beside its copy), never one too few.
 
+use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufReader, Read, Write};
@@ -15,6 +16,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The file's name, as text ("" for none).
 pub fn name_of(path: &Path) -> String {
@@ -231,6 +233,46 @@ pub fn make_folder(dir: &Path) -> io::Result<()> {
     new.into_iter().rev().try_for_each(sync_folder_of)
 }
 
+/// How long a `.snaps-….part` file is left alone, whoever wrote it.
+const KEEP_PART_SECS: i64 = 24 * 3600;
+
+/// Removes the file if it is what a Snaps that was stopped in the middle left behind: a hidden file
+/// with a [`Part`]'s name, untouched for a day, of a Snaps that isn't running. (What it was to be a
+/// copy of is where it was: a part never had a picture's name.)
+pub fn remove_if_left_over(path: &Path) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    remove_if_left_over_at(path, now);
+}
+
+fn remove_if_left_over_at(path: &Path, now: i64) {
+    let Some(process) = process_of_part(&name_of(path)) else { return };
+    let Ok(meta) = path.symlink_metadata() else { return };
+    // (Not its date: a copy is given that of the original. And a process with that number that isn't
+    // a Snaps only puts it off.)
+    let is_old = meta.ctime() < now - KEEP_PART_SECS;
+    let is_in_use = Path::new("/proc").join(process.to_string()).exists();
+    if meta.is_file() && is_old && !is_in_use {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// The number of the process that wrote a file with this name, if it is a [`Part`]'s.
+fn process_of_part(name: &str) -> Option<u32> {
+    let numbers = name.strip_prefix(".snaps-")?.strip_suffix(".part")?;
+    let (process, count) = numbers.split_once('-')?;
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    (is_number(process) && is_number(count)).then(|| process.parse().ok())?
+}
+
+/// Removes what was left over in `dir`, the first time that Snaps writes there.
+fn tidy_once(dir: &Path) {
+    static TIDIED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    if TIDIED.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf()) {
+        let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.for_each(|entry| remove_if_left_over(&entry.path()));
+    }
+}
+
 /// A file being written, under a hidden name in the folder it is for. Removed again unless it
 /// got its real name.
 struct Part {
@@ -242,6 +284,7 @@ struct Part {
 impl Part {
     fn beside(to: &Path) -> io::Result<Part> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
+        tidy_once(to.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new(".")));
         loop {
             let n = COUNT.fetch_add(1, Ordering::Relaxed);
             let path = to.with_file_name(format!(".snaps-{}-{n}.part", std::process::id()));
@@ -454,6 +497,41 @@ mod tests {
         assert!(copy_new(d.path(), &d.path().join("x")).is_err());
         assert!(write_new(&d.path().join("no/folder"), b"x").is_err());
         assert!(names(d.path()).is_empty());
+    }
+
+    /// Only what a stopped Snaps left is removed, and only after a day.
+    #[test]
+    fn left_over_parts_are_removed() {
+        let d = TempDir::new("fsx-left-over");
+        // (No process has so high a number.)
+        let left = ".snaps-4999999-3.part";
+        let ours = format!(".snaps-{}-900000.part", std::process::id());
+        let others = [
+            ours.as_str(),
+            ".snaps-4999999-3.part.jpg",
+            ".snaps-4999999-.part",
+            ".snaps-x-3.part",
+            ".snaps-4999999.part",
+            "snaps-4999999-3.part",
+            "a.jpg",
+        ];
+        let folder = ".snaps-4999999-4.part";
+        fs::create_dir(d.path().join(folder)).unwrap();
+        for name in others.iter().chain([&left]) {
+            fs::write(d.path().join(name), "x").unwrap();
+        }
+        let now = fs::metadata(d.path().join(left)).unwrap().ctime();
+        let tidy = |now| {
+            for entry in fs::read_dir(d.path()).unwrap().flatten() {
+                remove_if_left_over_at(&entry.path(), now);
+            }
+        };
+        tidy(now + KEEP_PART_SECS - 60);
+        assert_eq!(names(d.path()).len(), others.len() + 2);
+        tidy(now + KEEP_PART_SECS + 60);
+        let mut expected: Vec<&str> = others.into_iter().chain([folder]).collect();
+        expected.sort();
+        assert_eq!(names(d.path()), expected);
     }
 
     /// A link by a relative path isn't moved to where it would lead nowhere; renamed, or moved to

@@ -198,6 +198,7 @@ pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rus
             let mut files = vec![];
             for e in entries.flatten() {
                 if e.file_name().to_string_lossy().starts_with('.') {
+                    crate::fsx::remove_if_left_over(&e.path());
                     continue;
                 }
                 let Ok(ft) = e.file_type() else { continue };

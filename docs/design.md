@@ -128,7 +128,9 @@ the library: Snaps then is just a viewer.
 - **A move never loses a picture:** to another disk it is a copy with the file's date and extended
   attributes, written to the disk, read back and compared; only then the original goes. If it can't
   go (a write-protected card), both stay and Snaps says so. Stopped in the middle, there may be a
-  file too many, never one missing or half written under a picture's name.
+  file too many, never one missing or half written under a picture's name. What was half written then
+  (a hidden `.snaps-….part`) is removed a day later, when Snaps scans the folder or writes in it.
+  A link that would lead nowhere from its new place isn't moved.
 - **Closing the window** never stops work on files: the window goes, Snaps ends when the work is
   done, and the desktop's notification says how it went.
 - **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
