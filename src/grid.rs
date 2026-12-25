@@ -422,6 +422,7 @@ impl LibraryView {
             }
         }
         self.update_remove_button();
+        self.keep_sidebar_of_use();
         if select.is_none() && !empty {
             // The tab lists nothing (no albums yet).
             let (title, text) = tab.empty_text();

@@ -102,7 +102,9 @@ impl LibraryView {
         let list = self.sidebar_list.clone();
         click.connect_released(move |_, _, x, y| {
             let row = list.pick(x, y, gtk::PickFlags::DEFAULT).and_then(|w| row_of(&w, &list));
-            if row.and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some()) {
+            if row.and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some())
+                && split.is_collapsed()
+            {
                 split.set_show_content(true);
             }
         });
@@ -116,7 +118,9 @@ impl LibraryView {
                     return;
                 }
             }
-            split.set_show_content(true);
+            if split.is_collapsed() {
+                split.set_show_content(true);
+            }
         });
         // Right opens a folder (or goes into it, open already), Left closes it (or goes up to
         // the one it's in); plus and minus open and close.

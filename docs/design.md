@@ -74,8 +74,10 @@ sidebar) choose what the sidebar lists; the chosen place's name and count sit ab
 Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
 Their names are never cut short: in a narrower window, or with larger text, the names go under the
 icons, then the tabs to the bottom of the grid. In still less room the sidebar and the grid take
-turns: the grid with a Back button, and what it shows in its header bar; a place chosen in the
-sidebar (a click, Return) shows its pictures. The viewer's information then lies over the picture,
+turns, each with the tabs, the menu and the window's buttons: the grid with a Back button, and what it
+shows in its header bar; a place chosen in the sidebar (a click, Return) shows its pictures. The one
+with the focus is the one that shows, the focus stays where it was when the layout changes, and a
+sidebar with nothing in it doesn't show alone. The viewer's information then lies over the picture,
 and its bar takes two rows. Close and Maximize are always there.
 
 - **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
@@ -119,7 +121,8 @@ the library: Snaps then is just a viewer.
     chosen or moved ("Choose a picture first"). If the picture comes back before that, so does its
     choice.
   - Undo gives both to the pictures it brings back.
-  - With only a part of the choice left, or none of it in sight (it is scrolled to), Snaps says so and does it when the key is pressed again; likewise for a key
+  - With only a part of the choice left, or none of it in sight (it is scrolled to, and shown if the
+    sidebar covers it), Snaps says so and does it when the key is pressed again; likewise for a key
     pressed just as a slideshow went on.
 - **One message at a time:** the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.

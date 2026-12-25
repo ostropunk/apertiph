@@ -114,6 +114,10 @@ pub(super) fn widgets() -> Widgets {
     let side_header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
     side_header.pack_start(&add_button);
     side_header.pack_start(&remove_button);
+    // For when the sidebar shows alone (see below).
+    let side_menu = ui::menu_button(&content_menu(&MenuState::default()));
+    side_menu.set_visible(false);
+    side_header.pack_end(&side_menu);
     side_header.pack_end(&busy);
     let side_toolbar = adw::ToolbarView::new();
     side_toolbar.add_top_bar(&side_header);
@@ -175,6 +179,9 @@ pub(super) fn widgets() -> Widgets {
     // Without room for them there, along the bottom.
     let tab_bar = adw::ViewSwitcherBar::builder().stack(&tabs).build();
     tab_hints(tab_bar.upcast_ref());
+    let side_tabs = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    tab_hints(side_tabs.upcast_ref());
+    side_toolbar.add_bottom_bar(&side_tabs);
     side_header.set_title_widget(Some(&title));
     // Without the sidebar beside it, the grid's own header bar names what is shown.
     let content_title = adw::WindowTitle::builder().visible(false).build();
@@ -249,12 +256,17 @@ pub(super) fn widgets() -> Widgets {
         .max_sidebar_width(320.0)
         .show_content(true)
         .build();
-    // In still less room the sidebar and the grid take turns: the grid with a Back button.
+    // In still less room the sidebar and the grid take turns, the grid with a Back button: each has
+    // the window's buttons, the menu and the tabs then.
     let sides =
         adw::BreakpointBin::builder().child(&split).width_request(LEAST_WIDTH).height_request(200).build();
     let one_at_a_time = narrower_than(SIDE_BY_SIDE);
     one_at_a_time.add_setter(&split, "collapsed", Some(&true.to_value()));
-    one_at_a_time.add_setter(&content_title, "visible", Some(&true.to_value()));
+    one_at_a_time.add_setter(&side_header, "show-end-title-buttons", Some(&true.to_value()));
+    for shown in [content_title.upcast_ref::<gtk::Widget>(), side_menu.upcast_ref()] {
+        one_at_a_time.add_setter(shown, "visible", Some(&true.to_value()));
+    }
+    one_at_a_time.add_setter(&side_tabs, "reveal", Some(&true.to_value()));
     sides.add_breakpoint(one_at_a_time);
     let page =
         adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&sides).build();

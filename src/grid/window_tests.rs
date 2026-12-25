@@ -281,3 +281,62 @@ fn window_grid_choice_and_focus_stay_together() {
         o.window.destroy();
     });
 }
+
+#[test]
+fn window_grid_in_little_room() {
+    let folder = TempDir::new("grid");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let o = Opened::new(app, &path, 500).await;
+        let (view, paths) = (&o.view, &o.paths);
+        assert!(view.split.is_collapsed());
+        assert_eq!(view.focused_path().as_ref(), Some(&paths[0]), "the focus at the start");
+        o.choose(2);
+        view.split.set_show_content(false);
+        glib::timeout_future(A_MOMENT).await;
+        let is_shown = |class: &'static str| {
+            let is_it = move |w: &gtk::Widget| w.is_mapped() && w.has_css_class(class);
+            find(o.window.upcast_ref(), &is_it).is_some()
+        };
+        let is_tabs = |w: &gtk::Widget| w.is_mapped() && w.is::<adw::ViewSwitcher>();
+        assert!(is_shown("close") && find(o.window.upcast_ref(), &is_tabs).is_some());
+        // An action from there shows its picture first.
+        assert_eq!(view.target_paths(), Err(t!("marks.wasnt_in_sight", name = "p02.png")));
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[2]);
+
+        // The focus stays in the sidebar when there is room for both, and that side shows when
+        // there no longer is.
+        let is_in_sidebar = || {
+            let focus = gtk::prelude::GtkWindowExt::focus(&o.window);
+            focus.is_some_and(|f| f.is_ancestor(&view.sidebar_list))
+        };
+        view.split.set_show_content(false);
+        glib::timeout_future(A_MOMENT).await;
+        assert!(is_in_sidebar());
+        for width in [1200, 500] {
+            o.window.set_default_size(width, 700);
+            // (Some frames, of a second each.)
+            glib::timeout_future(4 * A_MOMENT).await;
+            assert_eq!(view.split.is_collapsed(), width == 500);
+            assert!(is_in_sidebar(), "{width}");
+        }
+        assert!(!view.split.shows_content());
+        // Once the user is in the grid, that is the side that shows.
+        o.window.set_default_size(1200, 700);
+        glib::timeout_future(4 * A_MOMENT).await;
+        o.choose(2);
+        glib::timeout_future(A_MOMENT).await;
+        o.window.set_default_size(500, 700);
+        glib::timeout_future(4 * A_MOMENT).await;
+        assert!(view.split.shows_content());
+        o.assert_all_on(&paths[2]);
+        // A sidebar with nothing in it isn't shown alone.
+        view.split.set_show_content(false);
+        glib::timeout_future(A_MOMENT).await;
+        view.tabs.set_visible_child_name(Tab::Albums.key());
+        glib::timeout_future(A_MOMENT).await;
+        assert!(view.split.shows_content() && !view.content_page.can_pop());
+        o.window.destroy();
+    });
+}

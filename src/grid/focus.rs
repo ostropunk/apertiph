@@ -1,4 +1,4 @@
-//! The focus and the choice in the grid. What
+//! The focus and the choice in the grid, and the page's layout, which moves the focus too. What
 //! GTK does of itself (cells are used again for other pictures, a closed menu gives the focus back to
 //! its cell) is told apart here from what the user does, so that `target`, which has the rule, only
 //! hears of the latter; and what the rule says is done here.
@@ -9,6 +9,18 @@ use crate::fsx::name_of;
 
 /// A frame is made within this (µs).
 const FRAME_TAKES: i64 = 200_000;
+
+/// A new layout is waited for no longer than this.
+const MOST_FRAMES: u32 = 30;
+const TIMES_PUT_BACK: u32 = 4;
+
+/// A part of the page that can have the focus.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Side {
+    Sidebar,
+    #[default]
+    Content,
+}
 
 /// What has happened to the focus, the choice and the layout.
 #[derive(Default)]
@@ -27,6 +39,10 @@ pub(super) struct Watch {
     /// The focus was last in a menu, a dialog or a message, which give it back when they close.
     is_focus_away: Cell<bool>,
     is_focus_in_grid: Cell<bool>,
+    /// Where in the page the focus was when the layout last stood still, and whether it does.
+    side: Cell<Side>,
+    widget: glib::WeakRef<gtk::Widget>,
+    is_layout_changing: Cell<bool>,
 }
 
 fn listed(list: &[Shown]) -> Vec<Listed<'_>> {
@@ -56,6 +72,7 @@ impl LibraryView {
         self.window.connect_focus_widget_notify(move |_| {
             if let Some(v) = weak.upgrade() {
                 v.focus_changed();
+                v.note_side_soon();
             }
         });
         // What is shown in the grid's place, or a button there, changed: the focus follows, once it
@@ -71,9 +88,30 @@ impl LibraryView {
         };
         let c = changed.clone();
         self.stack.connect_visible_child_notify(move |_| c());
-        let c = changed.clone();
-        self.split.connect_collapsed_notify(move |_| c());
         self.new_album.connect_visible_notify(move |_| changed());
+        let weak = Rc::downgrade(self);
+        self.split.connect_collapsed_notify(move |_| {
+            let Some(v) = weak.upgrade() else { return };
+            v.watch.is_layout_changing.set(true);
+            // Once the sides are on screen in their new places (what isn't can't have the focus), and
+            // for some frames more: the page that comes up takes the focus itself.
+            let (weak, frames, put_back) = (Rc::downgrade(&v), Cell::new(0), Cell::new(0));
+            v.page.add_tick_callback(move |_, _| {
+                let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
+                frames.set(frames.get() + 1);
+                if !v.are_sides_mapped() && frames.get() < MOST_FRAMES {
+                    return glib::ControlFlow::Continue;
+                }
+                v.put_focus_back();
+                put_back.set(put_back.get() + 1);
+                if put_back.get() < TIMES_PUT_BACK {
+                    return glib::ControlFlow::Continue;
+                }
+                v.watch.is_layout_changing.set(false);
+                v.note_side_soon();
+                glib::ControlFlow::Break
+            });
+        });
         // Between the sidebar and the grid, when only one of them shows: the focus goes along.
         let weak = Rc::downgrade(self);
         self.split.connect_show_content_notify(move |split| {
@@ -324,6 +362,7 @@ impl LibraryView {
                 Ok(paths)
             }
             ActionFor::ScrollTo { path, count } => {
+                self.split.set_show_content(true);
                 if let Some(place) = self.place_in_grid(&path) {
                     self.grid.grab_focus();
                     self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
@@ -364,7 +403,9 @@ impl LibraryView {
             Some("grid") => self.grid.grab_focus(),
             Some("welcome") => self.welcome_button.grab_focus(),
             _ if self.new_album.get_visible() => self.new_album.grab_focus(),
-            _ if self.sidebar_sel.n_items() > 0 => self.sidebar_list.grab_focus(),
+            _ if self.sidebar_sel.n_items() > 0 && !self.split.is_collapsed() => {
+                self.sidebar_list.grab_focus()
+            }
             _ => {
                 let forward = gtk::DirectionType::TabForward;
                 self.switcher.child_focus(forward) || self.tab_bar.child_focus(forward)
@@ -410,6 +451,60 @@ impl LibraryView {
         });
         if !is_usable {
             self.focus_grid();
+        }
+    }
+
+    /// Notes which side of the page the focus is on, once the layout stands still. That side shows
+    /// if there comes to be room for one only.
+    fn note_side_soon(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let focus = gtk::prelude::GtkWindowExt::focus(&v.window).filter(|f| f.is_ancestor(&v.page));
+            let Some(focus) = focus.filter(|_| !v.watch.is_layout_changing.get()) else {
+                return glib::ControlFlow::Break;
+            };
+            let side = if focus.is_ancestor(&v.side_page) { Side::Sidebar } else { Side::Content };
+            v.watch.side.set(side);
+            v.watch.widget.set(Some(&focus));
+            if !v.split.is_collapsed() {
+                v.split.set_show_content(side == Side::Content || v.sidebar_sel.n_items() == 0);
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Whether the sidebar and the grid (or the one that shows alone) are on screen.
+    fn are_sides_mapped(&self) -> bool {
+        let (sidebar, content) = (self.sidebar_list.is_mapped(), self.stack.is_mapped());
+        if self.split.is_collapsed() { sidebar || content } else { sidebar && content }
+    }
+
+    /// The sidebar and the grid went beside each other, or the other way: the focus stays where it
+    /// was. (GTK gives it to whatever comes first, such as a rotate button.)
+    fn put_focus_back(&self) {
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        // In a dialog, a menu, a message, the viewer.
+        if !self.page.is_mapped() || focus.is_some_and(|f| is_in_menu(&f) || !f.is_ancestor(&self.page)) {
+            return;
+        }
+        let was = self.watch.widget.upgrade().filter(|w| w.is_mapped() && !w.is_ancestor(&self.grid));
+        if was.is_some_and(|w| w.grab_focus()) {
+            return;
+        }
+        if self.watch.side.get() == Side::Sidebar && self.sidebar_list.is_mapped() {
+            self.sidebar_list.grab_focus();
+        } else {
+            self.focus_grid();
+        }
+    }
+
+    /// The sidebar doesn't show alone with nothing in it.
+    pub(super) fn keep_sidebar_of_use(&self) {
+        let has_places = self.sidebar_sel.n_items() > 0;
+        self.content_page.set_can_pop(has_places);
+        if !has_places {
+            self.split.set_show_content(true);
         }
     }
 }
