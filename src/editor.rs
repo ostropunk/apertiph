@@ -25,6 +25,7 @@ use rusqlite::Connection;
 
 use crate::canvas::{Canvas, Frame};
 use crate::edits::{self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect};
+use crate::fitted::{fitted, screen_size};
 use crate::fsx::name_of;
 use crate::library::{self, SavedEdits};
 use crate::organise::Organiser;
@@ -34,7 +35,7 @@ use tools::{Style, Tool};
 /// The picture being edited.
 struct Open {
     path: PathBuf,
-    /// As its file is, and the same for the screen.
+    /// As its file is, and the same for the screen (see `texture_for`).
     original: Arc<RgbaImage>,
     plain: gdk::Texture,
     history: History,
@@ -179,7 +180,7 @@ impl Editor {
     fn read(self: &Rc<Self>, path: PathBuf, shown: u64) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let p = path.clone();
+            let (p, screen) = (path.clone(), screen_size());
             let read = gio::spawn_blocking(move || {
                 let fingerprint = library::fingerprint_now(&p);
                 let mut frames = decode::decode(&p)?.frames;
@@ -187,7 +188,7 @@ impl Editor {
                     return Err(t!("edit.animated"));
                 }
                 let image = Arc::new(frames.remove(0).image);
-                Ok((ui::texture(image.clone()), image, fingerprint))
+                Ok((texture_for(&image, screen), image, fingerprint))
             })
             .await
             .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")));
@@ -556,12 +557,12 @@ impl Editor {
         let shown = self.shown.get();
         let mut edits = Edits::new(original.dimensions());
         edits.items = covers;
-        let weak = Rc::downgrade(self);
+        let (weak, screen) = (Rc::downgrade(self), screen_size());
         glib::spawn_future_local(async move {
             let covered = gio::spawn_blocking(move || {
                 let mut picture = (*original).clone();
                 edits.cover(&mut picture);
-                ui::texture(picture)
+                texture_for(&Arc::new(picture), screen)
             })
             .await;
             let Some(e) = weak.upgrade() else { return };
@@ -583,7 +584,9 @@ impl Editor {
 
     fn show(&self, texture: &gdk::Texture) {
         let w = &self.widgets;
-        w.canvas.set_texture(Some(texture));
+        if let Some(size) = self.size() {
+            w.canvas.set_fitted(texture, size);
+        }
         if w.stack.visible_child_name().as_deref() != Some("picture") {
             w.stack.set_visible_child_name("picture");
             w.canvas.grab_focus();
@@ -788,6 +791,15 @@ impl Editor {
                 Err(error) => e.organiser.tell(&t!("bring.file_error", name = name, error = error)),
             }
         });
+    }
+}
+
+/// The picture for a screen of `screen` pixels: a large one no larger than it shows there, which takes
+/// GTK a fraction of the time to draw.
+fn texture_for(picture: &Arc<RgbaImage>, screen: (u32, u32)) -> gdk::Texture {
+    match fitted(picture.dimensions(), picture.as_raw(), screen) {
+        Some(smaller) => ui::texture(smaller),
+        None => ui::texture(picture.clone()),
     }
 }
 

@@ -3,10 +3,11 @@
 //! (`fitted`), which takes a fraction of the memory, and shows at once. The shown one's every pixel
 //! is read again when it is zoomed, or has been looked at for a moment.
 
-use image::{ImageBuffer, Rgba, RgbaImage};
+use image::RgbaImage;
 
 use super::*;
 use crate::edits::Edits;
+use crate::fitted::{Pixels, screen_size};
 use crate::library::SavedEdits;
 
 /// The picture with its quick edits, if it has any; whether it does, and what to say about them.
@@ -37,9 +38,6 @@ fn with_edits(
 const LOOKED_AT_FOR: Duration = Duration::from_millis(600);
 /// Pictures read at the same time while stepping quickly: more would only take memory.
 const READ_AT_ONCE: usize = 3;
-/// A picture is kept smaller only if that saves enough: to under this part of its width.
-const WORTH_FITTING: f64 = 0.75;
-
 /// What a worker thread has read of a picture's file.
 enum Read {
     /// Its frames; for a still picture also what its smaller one is to be made of.
@@ -443,81 +441,11 @@ fn turn_back(image: &mut RgbaImage, turns: u32) {
     }
 }
 
-/// A picture's pixels, shared by its texture and what a smaller one is made of.
-#[derive(Clone)]
-struct Pixels {
-    bytes: glib::Bytes,
-    size: (u32, u32),
-}
-
-impl From<RgbaImage> for Pixels {
-    fn from(image: RgbaImage) -> Pixels {
-        Pixels { size: image.dimensions(), bytes: glib::Bytes::from_owned(image.into_raw()) }
-    }
-}
-
-impl Pixels {
-    fn texture(&self) -> gdk::Texture {
-        let (w, h) = self.size;
-        let format = gdk::MemoryFormat::R8g8b8a8;
-        gdk::MemoryTexture::new(w as i32, h as i32, format, &self.bytes, w as usize * 4).upcast()
-    }
-
-    /// As large as a screen of `screen` pixels shows it when it is fitted, turned either way. None
-    /// if that saves too little, or for a picture that can be seen through (whose colours the
-    /// average of pixels would mix with those of clear ones).
-    fn fitted(&self, screen: (u32, u32)) -> Option<Pixels> {
-        let (w, h) = self.size;
-        let fit = |w: u32, h: u32| zoom::fit_scale(w as f64, h as f64, screen.0 as f64, screen.1 as f64);
-        let scale = fit(w, h).max(fit(h, w));
-        if scale > WORTH_FITTING || self.bytes.iter().skip(3).step_by(4).any(|&alpha| alpha != 255) {
-            return None;
-        }
-        let side = |len: u32| ((len as f64 * scale).ceil() as u32).max(1);
-        let image = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(w, h, &self.bytes[..])?;
-        Some(image::imageops::thumbnail(&image, side(w), side(h)).into())
-    }
-}
-
-/// The largest of the screens' widths and heights, in their own pixels.
-fn screen_size() -> (u32, u32) {
-    let monitors = gdk::Display::default().map(|d| d.monitors());
-    let sizes = monitors.iter().flat_map(|m| m.iter::<gdk::Monitor>()).flatten().map(|m| {
-        let (area, scale) = (m.geometry(), m.scale());
-        ((area.width() as f64 * scale).ceil() as u32, (area.height() as f64 * scale).ceil() as u32)
-    });
-    let largest = sizes.fold((0, 0), |(w, h), (mw, mh)| (w.max(mw), h.max(mh)));
-    if largest.0 == 0 || largest.1 == 0 { (3840, 2160) } else { largest }
-}
-
 #[cfg(test)]
 mod tests {
+    use image::Rgba;
+
     use super::*;
-
-    fn picture(w: u32, h: u32, alpha: u8) -> Pixels {
-        // Squares of black and white, two pixels wide.
-        RgbaImage::from_fn(w, h, |x, y| {
-            let v = if (x / 2 + y / 2) % 2 == 0 { 0 } else { 255 };
-            Rgba([v, v, v, alpha])
-        })
-        .into()
-    }
-
-    #[test]
-    fn fitted_covers_the_screen_either_way_turned() {
-        let small = picture(6000, 4000, 255).fitted((2000, 1000)).unwrap();
-        // Lying down it is 1500 × 1000 there, standing 667 × 1000.
-        assert_eq!(small.size, (1500, 1000));
-        // The average of the squares, not one pixel of each.
-        assert!(small.bytes.iter().enumerate().all(|(i, &v)| i % 4 == 3 || (120..136).contains(&v)));
-    }
-
-    #[test]
-    fn fitted_only_when_it_saves_and_is_not_seen_through() {
-        assert!(picture(1000, 800, 255).fitted((1000, 800)).is_none());
-        assert!(picture(1000, 800, 255).fitted((900, 700)).is_none());
-        assert!(picture(6000, 4000, 254).fitted((2000, 1000)).is_none());
-    }
 
     /// Read, and its file turned before that was told: it is read once more, and is never shown as
     /// it was.
@@ -531,7 +459,7 @@ mod tests {
             let turns = v.organiser.turn_log.turn(path, 1, || Ok::<_, ()>(())).1;
             v.cache.borrow_mut().clear();
             let read = |turns, is_turned_since_edits| Read::Whole {
-                frames: vec![(picture(30, 20, 255).texture(), 0)],
+                frames: vec![(Pixels::from(RgbaImage::new(30, 20)).texture(), 0)],
                 size: (30, 20),
                 format: None,
                 info: Info::default(),

@@ -9,6 +9,7 @@ mod contract;
 mod decode;
 mod editor;
 mod edits;
+mod fitted;
 mod folder;
 mod fsx;
 mod grid;

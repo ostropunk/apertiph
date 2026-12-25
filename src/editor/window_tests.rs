@@ -95,3 +95,66 @@ fn window_edit_crop_is_dragged() {
         assert_eq!((crop(), e.now().unwrap().items.len()), (Area { x: 10, y: 330, w: 40, h: 60 }, 1));
     });
 }
+
+/// The longest the window stood still since `watch`.
+struct Stillness(Rc<Cell<Duration>>);
+
+impl Stillness {
+    fn watch() -> Stillness {
+        let longest = Rc::new(Cell::new(Duration::ZERO));
+        let (weak, last) = (Rc::downgrade(&longest), Cell::new(std::time::Instant::now()));
+        glib::timeout_add_local_full(Duration::from_millis(5), glib::Priority::HIGH, move || {
+            let Some(longest) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let since = last.replace(std::time::Instant::now()).elapsed();
+            longest.set(longest.get().max(since));
+            glib::ControlFlow::Continue
+        });
+        Stillness(longest)
+    }
+
+    #[track_caller]
+    fn assert_short(&self, what: &str) {
+        let longest = self.0.take();
+        eprintln!("{what}: still for {longest:?} at most");
+        assert!(longest < Duration::from_millis(150), "{what}: {longest:?}");
+    }
+}
+
+/// A picture of 50 megapixels is read, cropped, covered and kept without the window standing still.
+#[test]
+fn window_edit_a_large_picture_keeps_the_window_alive() {
+    let folder = TempDir::new("edit-large");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let still = Stillness::watch();
+        let (e, picture) = open(app, &path, (8660, 5774)).await;
+        // (Making the picture for the test took its time.)
+        still.0.take();
+        let rest = async |ms: u64| glib::timeout_future(Duration::from_millis(ms)).await;
+        rest(3000).await;
+        still.assert_short("shown");
+        e.page.activate_action("edit.tool", Some(&"crop".to_variant())).unwrap();
+        for i in 1..40 {
+            let to = (4000.0 + 100.0 * f64::from(i), 3000.0 + 60.0 * f64::from(i));
+            e.drag((1000.0, 1000.0), to, false);
+            e.step(History::undo);
+            rest(16).await;
+        }
+        e.drag((1000.0, 1000.0), (7000.0, 5000.0), false);
+        rest(1500).await;
+        still.assert_short("cropped");
+        e.page.activate_action("edit.tool", Some(&"hide".to_variant())).unwrap();
+        e.drag((2000.0, 2000.0), (4000.0, 3000.0), false);
+        rest(4000).await;
+        still.assert_short("covered");
+        e.done();
+        rest(1000).await;
+        still.assert_short("kept");
+        let saved = library::edits(&e.conn, &picture).unwrap().unwrap();
+        let start = std::time::Instant::now();
+        let finished = gio::spawn_blocking(move || edits::finished_picture(&picture, &saved)).await;
+        eprintln!("the copy took {:?}", start.elapsed());
+        assert_eq!(finished.unwrap().unwrap().dimensions(), (6000, 4000));
+        still.assert_short("copied");
+    });
+}
