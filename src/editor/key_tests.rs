@@ -162,8 +162,9 @@ fn keys_edit_crop() {
         assert_eq!(e.now().unwrap().crop, Some(Area { x: 0, y: 5, w: 19, h: 19 }));
         k.press("Delete").await;
         assert_eq!(e.now().unwrap().crop, None);
+        // Free: the shape chosen before isn't this one's.
         k.press("Return").await;
-        assert_eq!(e.now().unwrap().crop, Some(Area { x: 5, y: 9, w: 10, h: 10 }));
+        assert_eq!(e.now().unwrap().crop, Some(Area { x: 5, y: 7, w: 10, h: 15 }));
         // Its shape stays, but the next item chosen takes the keys.
         k.press("h").await;
         k.press("Return").await;
