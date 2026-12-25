@@ -119,6 +119,7 @@ pub struct LibraryView {
     tab: Cell<Tab>,
     tabs: adw::ViewStack,
     switcher: adw::ViewSwitcher,
+    tab_bar: adw::ViewSwitcherBar,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
     /// The grid's cells, showing something or waiting for it.
@@ -166,6 +167,7 @@ impl LibraryView {
             pictures_dir,
             tabs,
             switcher,
+            tab_bar,
             side_page,
             menu_button,
             rotate,
@@ -214,6 +216,7 @@ impl LibraryView {
             tab: Cell::new(tab),
             tabs,
             switcher,
+            tab_bar,
             side_page,
             last_view: RefCell::default(),
             menu_button,
@@ -565,7 +568,10 @@ impl LibraryView {
             Some("welcome") => self.welcome_button.grab_focus(),
             _ if self.new_album.get_visible() => self.new_album.grab_focus(),
             _ if self.sidebar_sel.n_items() > 0 => self.sidebar_list.grab_focus(),
-            _ => self.switcher.child_focus(gtk::DirectionType::TabForward),
+            _ => {
+                let forward = gtk::DirectionType::TabForward;
+                self.switcher.child_focus(forward) || self.tab_bar.child_focus(forward)
+            }
         };
     }
 

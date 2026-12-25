@@ -70,6 +70,8 @@ Select All and the picture actions take only pictures.
 Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 over tabs above the
 sidebar) choose what the sidebar lists; the chosen place's name and count sit above the sidebar.
 Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
+Their names are never cut short: in a narrower window, or with larger text, the names go under the
+icons, then the tabs to the bottom of the grid.
 
 - **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.

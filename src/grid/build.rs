@@ -24,6 +24,7 @@ pub(super) struct Widgets {
     pub pictures_dir: Option<PathBuf>,
     pub tabs: adw::ViewStack,
     pub switcher: adw::ViewSwitcher,
+    pub tab_bar: adw::ViewSwitcherBar,
     pub side_page: adw::NavigationPage,
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
@@ -39,6 +40,11 @@ const CSS: &str = "
   border-radius: 0 8px 8px 8px; padding: 8px; box-shadow: 0 1px 2px var(--shade-color); }
 .snaps-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
 ";
+
+/// The room (sp) the grid's side of the window needs for the tabs in its header bar, beside the
+/// buttons that come with a choice: the names beside the icons, or under them.
+const NAMES_BESIDE_ICONS: f64 = 980.0;
+const TABS_AT_TOP: f64 = 890.0;
 
 fn load_css() {
     let Some(display) = gtk::gdk::Display::default() else { return };
@@ -156,7 +162,10 @@ pub(super) fn widgets() -> Widgets {
     let title = adw::WindowTitle::new(&t!("place.all"), "");
     // The tabs in the middle of the header bar; what is shown, with its count, above the sidebar.
     let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
-    tab_hints(&switcher);
+    tab_hints(switcher.upcast_ref());
+    // Without room for them there, along the bottom.
+    let tab_bar = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    tab_hints(tab_bar.upcast_ref());
     let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
     side_header.set_title_widget(Some(&title));
     let menu_button = ui::menu_button(&content_menu(&MenuState::default()));
@@ -190,7 +199,23 @@ pub(super) fn widgets() -> Widgets {
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));
-    let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&content_toolbar).build();
+    content_toolbar.add_bottom_bar(&tab_bar);
+    // The tabs' names are never cut short: in less room (or with larger text: sp) the names go
+    // under the icons, then the tabs to the bottom.
+    let sized =
+        adw::BreakpointBin::builder().child(&content_toolbar).width_request(300).height_request(200).build();
+    let narrower_than = |sp: f64| {
+        let length = adw::BreakpointConditionLengthType::MaxWidth;
+        adw::Breakpoint::new(adw::BreakpointCondition::new_length(length, sp, adw::LengthUnit::Sp))
+    };
+    let names_under = narrower_than(NAMES_BESIDE_ICONS);
+    names_under.add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
+    let at_bottom = narrower_than(TABS_AT_TOP);
+    at_bottom.add_setter(&switcher, "visible", Some(&false.to_value()));
+    at_bottom.add_setter(&tab_bar, "reveal", Some(&true.to_value()));
+    sized.add_breakpoint(names_under);
+    sized.add_breakpoint(at_bottom); // (the last that applies wins)
+    let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&sized).build();
 
     let split = adw::NavigationSplitView::builder()
         .sidebar(&side_page)
@@ -222,6 +247,7 @@ pub(super) fn widgets() -> Widgets {
         pictures_dir,
         tabs,
         switcher,
+        tab_bar,
         side_page,
         menu_button,
         rotate,
@@ -251,9 +277,9 @@ pub(super) fn folder_menu(folder: &Path, own: bool, below: bool) -> gio::Menu {
 }
 
 /// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
-fn tab_hints(switcher: &adw::ViewSwitcher) {
+fn tab_hints(switcher: &gtk::Widget) {
     let mut buttons = vec![];
-    let mut stack = vec![switcher.clone().upcast::<gtk::Widget>()];
+    let mut stack = vec![switcher.clone()];
     while let Some(w) = stack.pop() {
         if w.is::<gtk::ToggleButton>() {
             buttons.push(w);
