@@ -301,7 +301,7 @@ fn tab_hints(switcher: &gtk::Widget) {
 fn sidebar_row_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
-        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let label =
             gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let count = gtk::Label::builder().css_classes(["dim-label", "numeric"]).build();
@@ -312,14 +312,14 @@ fn sidebar_row_factory() -> gtk::SignalListItemFactory {
         item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, item| {
-        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let Some(row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
         let Some(place) = place_of(row.upcast_ref()) else { return };
-        let expander = item.child().and_downcast::<gtk::TreeExpander>().unwrap();
+        let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
         expander.set_list_row(Some(&row));
-        let b = expander.child().and_downcast::<gtk::Box>().unwrap();
-        let label = b.first_child().and_downcast::<gtk::Label>().unwrap();
-        let count = b.last_child().and_downcast::<gtk::Label>().unwrap();
+        let label = expander.child().and_then(|b| b.first_child()).and_downcast::<gtk::Label>();
+        let Some(label) = label else { return };
+        let Some(count) = label.next_sibling().and_downcast::<gtk::Label>() else { return };
         label.set_label(&place.label());
         count.set_label(&place.count().filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default());
         let group = matches!(place, Place::Group { .. });

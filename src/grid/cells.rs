@@ -17,7 +17,7 @@ impl LibraryView {
     pub(super) fn setup_grid_factory(self: &Rc<Self>, factory: &gtk::SignalListItemFactory) {
         let weak = Rc::downgrade(self);
         factory.connect_setup(move |_, item| {
-            let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let picture = gtk::Picture::builder()
                 .content_fit(gtk::ContentFit::Contain)
                 .width_request(180)
@@ -118,10 +118,10 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         factory.connect_bind(move |_, item| {
             let Some(v) = weak.upgrade() else { return };
-            let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let Some(obj) = item.item() else { return };
-            let b = item.child().and_downcast::<gtk::Box>().unwrap();
-            let (picture, tiles, label, marks) = parts(&b);
+            let Some(b) = item.child().and_downcast::<gtk::Box>() else { return };
+            let Some((picture, tiles, label, marks)) = parts(&b) else { return };
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
             item.set_selectable(folder_of(&obj).is_none());
             if let Some(folder) = folder_of(&obj) {
@@ -157,10 +157,10 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         factory.connect_unbind(move |_, item| {
             let Some(v) = weak.upgrade() else { return };
-            let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let (Some(obj), Some(b)) = (item.item(), item.child().and_downcast::<gtk::Box>()) else { return };
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
-            let (picture, tiles, ..) = parts(&b);
+            let Some((picture, tiles, ..)) = parts(&b) else { return };
             let shown: Vec<(PathBuf, gtk::Picture)> = match (folder_of(&obj), picture_of(&obj)) {
                 (Some(f), _) => f.previews.into_iter().zip(preview_slots(&tiles)).collect(),
                 (_, Some(p)) => vec![(p.path, picture)],
@@ -215,7 +215,8 @@ impl LibraryView {
         for item in self.cells.borrow().iter().filter_map(|c| c.upgrade()) {
             let Some(pic) = item.item().and_then(|o| picture_of(&o)) else { continue };
             let Some(b) = item.child().and_downcast::<gtk::Box>() else { continue };
-            self.show_marks(&item, &parts(&b).3, &pic);
+            let Some((_, _, _, marks)) = parts(&b) else { continue };
+            self.show_marks(&item, &marks, &pic);
         }
     }
 
@@ -384,13 +385,14 @@ impl LibraryView {
     }
 }
 
-/// A cell's widgets: the picture, the sub-folder's preview grid, the name, the marks.
-fn parts(b: &gtk::Box) -> (gtk::Picture, gtk::Box, gtk::Label, gtk::Box) {
-    let picture = b.first_child().and_downcast::<gtk::Picture>().unwrap();
-    let tiles = picture.next_sibling().and_downcast::<gtk::Box>().unwrap();
-    let label = tiles.next_sibling().and_downcast::<gtk::Label>().unwrap();
-    let marks = label.next_sibling().and_downcast::<gtk::Box>().unwrap();
-    (picture, tiles, label, marks)
+/// A cell's widgets: the picture, the sub-folder's preview grid, the name, the marks. (Counted from
+/// the first: GTK may put others, such as a menu, after them.)
+fn parts(b: &gtk::Box) -> Option<(gtk::Picture, gtk::Box, gtk::Label, gtk::Box)> {
+    let picture = b.first_child().and_downcast::<gtk::Picture>()?;
+    let tiles = picture.next_sibling().and_downcast::<gtk::Box>()?;
+    let label = tiles.next_sibling().and_downcast::<gtk::Label>()?;
+    let marks = label.next_sibling().and_downcast::<gtk::Box>()?;
+    Some((picture, tiles, label, marks))
 }
 
 /// The four pictures of a sub-folder's tile (folder › body › clamps › grid), in reading order.

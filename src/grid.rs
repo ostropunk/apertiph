@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
@@ -367,7 +367,8 @@ impl LibraryView {
         self.outdated.set(false);
         let tab = self.tab.get();
         let (places, empty) = places(&self.conn, tab);
-        let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>().unwrap();
+        let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>();
+        let Some(model) = model else { return };
         // Open what was open. A heading or top folder that could open but was closed, the user
         // closed; the others (new, or empty until now) open by themselves.
         let mut expanded = HashSet::new();
@@ -422,8 +423,9 @@ impl LibraryView {
             select = (0..model.n_items()).find(|&i| {
                 model.row(i).and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some())
             });
-            if let Some(p) = select.and_then(|i| model.row(i)).and_then(|r| place_of(r.upcast_ref())) {
-                *self.current.borrow_mut() = (p.view().unwrap(), p.label());
+            let first = select.and_then(|i| model.row(i)).and_then(|r| place_of(r.upcast_ref()));
+            if let Some((view, place)) = first.and_then(|p| Some((p.view()?, p))) {
+                *self.current.borrow_mut() = (view, place.label());
             }
         }
         self.sidebar_sel.set_selected(select.unwrap_or(gtk::INVALID_LIST_POSITION));
