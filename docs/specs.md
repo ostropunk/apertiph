@@ -102,6 +102,7 @@ What a picture would take in memory is counted from its header before any of it 
 |---|---|---|
 | a picture's pixels, 4 bytes each | 1 GiB (268 megapixels) | the biggest cameras give 151, phones 200 |
 | its decoder, pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
+| a PNG's colour profile, unpacked | 16 MiB, and 4 times the file | it is packed: 2 MB in the file can unpack to 2 GB. A larger one is left out, and the picture shown (Snaps doesn't use profiles). In JPEG, WebP, TIFF and HEIC/AVIF it isn't packed, so never larger than the file |
 | a frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
 | an animation kept whole | 256 MiB of frames | a longer one plays too: its frames are read, one ahead, while it plays |
 | pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait, first come, first served; the pictures the user waits for (the viewer's, one being rotated) go before thumbnails and exports, each of which lets fewer than 64 pass |

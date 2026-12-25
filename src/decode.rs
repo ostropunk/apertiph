@@ -67,6 +67,10 @@ const MAX_KEPT_FRAMES: u64 = 256 * MIB;
 /// What all pictures being decoded at once may take together. The others wait, first come, first
 /// served.
 const MAX_AT_ONCE: u64 = 2048 * MIB;
+/// What a PNG may take besides its pixels and what its file holds as it is. This is for the colour
+/// profile, which is packed: that of a small file could unpack to gigabytes. (Real ones are a few
+/// MiB at most, and in the other formats they aren't packed.)
+const MAX_PNG_PROFILE: u64 = 16 * MIB;
 /// What a frame takes besides its pixels, about.
 const FRAME_EXTRA: u64 = 4096;
 
@@ -173,10 +177,28 @@ fn limits(max: u64) -> Limits {
     l
 }
 
+/// The most a PNG's decoder may take: it counts all but the pixels. A profile too large for it is
+/// left out, and the picture is read all the same.
+fn png_limit(path: &Path) -> Result<u64, String> {
+    // The chunks (texts, mostly) are held up to three times, in buffers that double as they grow.
+    let chunks = std::fs::metadata(path).map_err(err)?.len().saturating_mul(4);
+    Ok(chunks.saturating_add(MAX_PNG_PROFILE).min(MAX_DECODER))
+}
+
+/// The same for an animated one: it counts a line of pixels for every frame too.
+fn animated_png_limit(path: &Path, width: u32) -> Result<u64, String> {
+    /// The bytes that even an empty frame has in the file.
+    const SMALLEST_FRAME: u64 = 54;
+    let most_frames = std::fs::metadata(path).map_err(err)?.len() / SMALLEST_FRAME;
+    let lines = most_frames.saturating_mul(width as u64 * 8);
+    Ok(png_limit(path)?.saturating_add(lines).min(3 * MAX_FRAME))
+}
+
 /// The decoder for a still picture, by the file's contents.
 fn still_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
     let mut reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
-    reader.limits(limits(MAX_DECODER));
+    let most = if reader.format() == Some(ImageFormat::Png) { png_limit(path)? } else { MAX_DECODER };
+    reader.limits(limits(most));
     reader.into_decoder().map_err(err)
 }
 
@@ -206,10 +228,13 @@ fn animation(path: &Path, format: Option<ImageFormat>) -> Result<Option<Animatio
             (d.dimensions(), d.into_frames())
         }
         Some(ImageFormat::Png) => {
-            let d = PngDecoder::with_limits(open(path)?, limits).map_err(err)?;
-            if !d.is_apng().map_err(err)? {
+            let png = |limit| PngDecoder::with_limits(open(path)?, self::limits(limit)).map_err(err);
+            let first_look = png(png_limit(path)?)?;
+            if !first_look.is_apng().map_err(err)? {
                 return Ok(None);
             }
+            let mut d = png(animated_png_limit(path, first_look.dimensions().0)?)?;
+            d.set_limits(limits).map_err(err)?;
             (d.dimensions(), d.apng().map_err(err)?.into_frames())
         }
         Some(ImageFormat::WebP) => {
@@ -609,6 +634,43 @@ pub(crate) mod tests {
             assert!(crate::thumbs::make(p, crate::thumbs::Size::Large).is_err());
         }
         assert!(matches!(crate::turn::turn_file(&jpeg, 1), Err(crate::turn::Error::Picture(_))));
+    }
+
+    /// A PNG of one pixel, or an animation of `frames` with lines of `width`, with a colour profile
+    /// of so many zeros: they pack to a thousandth.
+    fn png_with_profile(path: &Path, profile: usize, animation: Option<(u32, u32)>) {
+        let (width, frames) = animation.unwrap_or((1, 0));
+        let mut info = png::Info::with_size(width, 1);
+        info.color_type = png::ColorType::Rgba;
+        info.icc_profile = Some(vec![0; profile].into());
+        let mut encoder = png::Encoder::with_info(File::create(path).unwrap(), info).unwrap();
+        if frames > 0 {
+            encoder.set_animated(frames, 0).unwrap();
+        }
+        let mut writer = encoder.write_header().unwrap();
+        for _ in 0..frames.max(1) {
+            writer.write_image_data(&vec![200; width as usize * 4]).unwrap();
+        }
+    }
+
+    /// A colour profile that would take far more than the file does is left out; the picture is
+    /// shown, and rotated with its profile.
+    #[test]
+    fn a_huge_colour_profile_is_left_out() {
+        let d = TempDir::new("profile");
+        let p = d.path().join("a.png");
+        let profile_kept = |p: &Path| still_decoder(p).unwrap().icc_profile().unwrap().map(|data| data.len());
+        png_with_profile(&p, 4 * MIB as usize, None);
+        assert_eq!(profile_kept(&p), Some(4 * MIB as usize));
+        png_with_profile(&p, 64 * MIB as usize, None);
+        assert!(std::fs::metadata(&p).unwrap().len() < MIB);
+        assert_eq!(profile_kept(&p), None);
+        assert_eq!(decode(&p).unwrap().frames[0].image.as_raw(), &[200; 4]);
+        crate::turn::turn_file(&p, 1).unwrap();
+        assert!(std::fs::read(&p).unwrap().windows(4).any(|kind| kind == b"iCCP"));
+        // An animation of many small, wide frames is read to its end.
+        png_with_profile(&p, 64 * MIB as usize, Some((4000, 2000)));
+        assert_eq!(decode(&p).unwrap().frames.len(), 2000);
     }
 
     /// The limits leave room for what cameras make: 151 megapixels, 16 bits a colour.
