@@ -208,6 +208,14 @@ impl Viewer {
                     a.set_value(want);
                     if a.upper() - a.page_size() >= want - 0.5 {
                         *p = None;
+                        // This is in the middle of the layout, which has placed the picture by the
+                        // old position already: once more after it.
+                        let canvas = v.canvas.clone();
+                        glib::idle_add_local_once(move || {
+                            if let Some(view) = canvas.parent() {
+                                view.queue_allocate();
+                            }
+                        });
                     }
                     v.pending_scroll.set((x, y));
                 }
