@@ -57,7 +57,11 @@ fn files_to_send(pictures: Vec<WithEdits>, folder: &Path) -> Result<Vec<PathBuf>
     files
 }
 
+/// Removes the copies sent long ago. Not where a link leads: what lies there may be something else.
 fn remove_old(folder: &Path) {
+    if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink()) {
+        return;
+    }
     let is_old = |entry: &std::fs::DirEntry| {
         let made = entry.metadata().and_then(|m| m.modified()).ok();
         made.and_then(|m| m.elapsed().ok()).is_some_and(|age| age > SENT_KEPT_FOR)
@@ -125,11 +129,86 @@ impl Organiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::TempDir;
 
     #[test]
     fn uris_one_a_line() {
         let got = uris(&[PathBuf::from("/a/b c.png"), PathBuf::from("/x/#1%.jpg")]);
         assert_eq!(got, "file:///a/b%20c.png\nfile:///x/%231%25.jpg");
+    }
+
+    fn picture_with(path: &Path, edits: Result<Option<library::SavedEdits>, String>) -> WithEdits {
+        image::RgbImage::new(20, 10).save(path).unwrap();
+        WithEdits { path: path.to_path_buf(), edits }
+    }
+
+    fn cropped(path: &Path) -> WithEdits {
+        let picture = picture_with(path, Ok(None));
+        let mut edits = edits::Edits::new((20, 10));
+        edits.crop = Some(edits::Area { x: 0, y: 0, w: 5, h: 5 });
+        let fingerprint = library::fingerprint_now(path);
+        let saved = library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+        WithEdits { edits: Ok(Some(saved)), ..picture }
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(folder).unwrap().flatten().map(|e| name_of(&e.path())).collect();
+        names.sort();
+        names
+    }
+
+    /// If it isn't known what is to be hidden in one of them, nothing is sent, and the copies made
+    /// so far are removed.
+    #[test]
+    fn unreadable_edits_send_nothing() {
+        let d = TempDir::new("send-unreadable");
+        let sent = d.path().join("sent");
+        let (a, b, c) = (d.path().join("a.png"), d.path().join("b.png"), d.path().join("c.png"));
+        let pictures = || vec![cropped(&a), picture_with(&b, Ok(None))];
+        let files = files_to_send(pictures(), &sent).unwrap();
+        assert_eq!(files[1], b, "one without edits goes as its file is");
+        assert!(files[0].starts_with(&sent) && image::open(&files[0]).unwrap().width() == 5);
+        let before = names_in(&sent);
+        assert_eq!(before.len(), 1);
+
+        for edits in [
+            Err("locked".to_string()),
+            Ok(Some(library::SavedEdits { svg: "<svg".into(), fingerprint: library::fingerprint_now(&b) })),
+        ] {
+            let mut pictures = pictures();
+            pictures.push(picture_with(&c, edits));
+            assert!(files_to_send(pictures, &sent).is_err());
+            assert_eq!(names_in(&sent), before, "nothing is left of what failed");
+        }
+    }
+
+    /// Copies of the day before go when something is sent, newer ones stay: the hub may still ask.
+    #[test]
+    fn only_old_copies_are_removed() {
+        let d = TempDir::new("send-old");
+        let sent = d.path().join("sent");
+        let hour = Duration::from_secs(60 * 60);
+        let make = |folder: &Path| {
+            for (name, age) in [("old", 25 * hour), ("new", 23 * hour)] {
+                let copy = folder.join(name);
+                std::fs::create_dir_all(&copy).unwrap();
+                std::fs::write(copy.join("a.png"), "a").unwrap();
+                let made = std::fs::File::open(&copy).unwrap();
+                made.set_modified(SystemTime::now() - age).unwrap();
+            }
+        };
+        make(&sent);
+        files_to_send(vec![], &sent).unwrap();
+        assert_eq!(names_in(&sent), ["new"]);
+
+        // A link in its place: what it leads to isn't Snaps' to clean.
+        let elsewhere = d.path().join("elsewhere");
+        make(&elsewhere);
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        files_to_send(vec![], &link).unwrap();
+        assert_eq!(names_in(&elsewhere), ["new", "old"]);
     }
 
     #[test]
