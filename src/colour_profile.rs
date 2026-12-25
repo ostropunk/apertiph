@@ -75,6 +75,10 @@ fn convert_colours(profile: &ColorProfile, picture: &mut RgbaImage) -> Result<()
 }
 
 fn convert_greys(profile: &ColorProfile, picture: &mut RgbaImage) -> Result<(), CmsError> {
+    // Wrongly made: the profile isn't this picture's.
+    if picture.pixels().any(|p| p[0] != p[1] || p[1] != p[2]) {
+        return Ok(());
+    }
     let options = TransformOptions::default();
     let srgb = ColorProfile::new_srgb();
     let transform = profile.create_transform_8bit(Layout::Gray, &srgb, Layout::Rgb, options)?;
@@ -167,6 +171,13 @@ pub(crate) mod tests {
         // A fifth of the light is 124 in sRGB.
         let light = converted(ColourProfile::Icc(grey), [51, 51, 51, 200]);
         assert!(is_near(light, [124, 124, 124, 200], 2), "{light:?}");
+        // On a picture with colours, none of it is changed.
+        let grey = ColorProfile::new_gray_with_gamma(1.0).encode().unwrap();
+        let mut colourful = RgbaImage::from_pixel(3, 2, Rgba([51, 51, 51, 255]));
+        colourful.put_pixel(2, 1, Rgba([200, 30, 90, 255]));
+        let before = colourful.clone();
+        ColourProfile::Icc(grey).convert_to_srgb(&mut colourful);
+        assert_eq!(colourful, before);
     }
 
     #[test]
