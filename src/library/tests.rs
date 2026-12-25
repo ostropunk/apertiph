@@ -704,20 +704,47 @@ fn an_unreadable_picture_is_tried_again() {
     assert!(!scan(&mut conn, false).unwrap().changed());
 }
 
+/// A picture saved anew between being read and being written to the library: the next scan has it as
+/// it is, though the folder's date says that nothing changed.
+#[test]
+fn a_picture_that_changes_during_a_scan_is_read_again() {
+    let (d, mut conn, p) = three("lib-changing");
+    let db = d.path().join("lib/library.db");
+    let new = p[0].with_file_name("new.png");
+    picture(&new, 90);
+    // The scan reads the picture, then waits for the library.
+    let lock = lock_for(&db, 900);
+    let scanning = {
+        let db = db.clone();
+        std::thread::spawn(move || scan_with(&open(&db).unwrap(), true, &HashSet::new()).unwrap())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    RgbaImage::from_pixel(40, 40, Rgba([1, 2, 3, 255])).save(&new).unwrap();
+    lock.join().unwrap();
+    assert_eq!(scanning.join().unwrap(), ScanReport::default());
+    assert_eq!(scan(&mut conn, false).unwrap().added, 1);
+    let known: String = conn
+        .query_row("SELECT fingerprint FROM pictures WHERE path = ?1", [new.to_string_lossy()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(known, fingerprint(&new, std::fs::metadata(&new).unwrap().len()).unwrap());
+}
+
 /// Unplugged for longer than anything is kept: with the disk back, the pictures show again with
 /// all that only the library knows. The same for a folder taken out of the library and added again.
 #[test]
 fn an_unplugged_disk_costs_nothing() {
     let (d, mut conn, root) = setup("lib-unplugged");
-    let p = [root.join("top.png"), root.join("2024/below.png"), root.join("2024/tagged.png")];
+    // Each has only one kind of mark: any one is enough to be kept.
+    let p = ["rated.png", "2024/favourite.png", "2024/tagged.png", "2024/album.png"].map(|n| root.join(n));
     for (i, x) in p.iter().enumerate() {
         picture(x, i as u8);
     }
     scan(&mut conn, false).unwrap();
     let album = create_album(&conn, "Trip").unwrap().unwrap();
-    set_rating(&conn, &p[..2], 4).unwrap();
-    add_to_album(&conn, album, &p[..2]).unwrap();
-    add_tag(&conn, &p[2..], "Cat").unwrap();
+    set_rating(&conn, &p[..1], 4).unwrap();
+    set_favourite(&conn, &p[1..2], true).unwrap();
+    add_tag(&conn, &p[2..3], "Cat").unwrap();
+    add_to_album(&conn, album, &p[3..]).unwrap();
     let before: Vec<_> = p.iter().map(|x| marks(&conn, x).unwrap()).collect();
     let months_go_by = |conn: &mut Connection| {
         scan(conn, true).unwrap(); // (all of it happens within a second here)
@@ -728,9 +755,9 @@ fn an_unplugged_disk_costs_nothing() {
     };
     let all_back = |conn: &mut Connection| {
         scan(conn, true).unwrap();
-        assert_eq!(names(conn, None), ["below.png", "tagged.png", "top.png"]);
+        assert_eq!(names(conn, None), ["album.png", "favourite.png", "rated.png", "tagged.png"]);
         assert_eq!(p.iter().map(|x| marks(conn, x).unwrap()).collect::<Vec<_>>(), before);
-        assert_eq!(folder_tree(conn).unwrap()[0].total(), 3);
+        assert_eq!(folder_tree(conn).unwrap()[0].total(), 4);
     };
     let away = d.path().join("away");
     // The folder is gone with its disk; then it is there, but empty (where a disk is mounted).

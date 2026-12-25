@@ -327,6 +327,51 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
 
+    /// A picture goes to the trash with its sidecar, when nothing else changes files, and both come
+    /// back. (In a process of its own, with a home and so a trash of its own.)
+    #[test]
+    fn a_sidecar_goes_to_the_trash_and_back_with_its_picture() {
+        let d = TempDir::new("trash-home");
+        if std::env::var_os("SNAPS_TEST_TRASH").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "organise::undo::tests::a_sidecar_goes_to_the_trash_and_back_with_its_picture",
+                ])
+                .env("SNAPS_TEST_TRASH", "1")
+                .env("HOME", d.path())
+                .env("XDG_DATA_HOME", d.path().join("data"))
+                .env("GIO_USE_VFS", "local")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        assert_eq!(glib::user_data_dir(), home, "never the user's own trash");
+        std::fs::create_dir_all(&home).unwrap();
+        let folder = home.parent().unwrap().join("Pictures");
+        std::fs::create_dir(&folder).unwrap();
+        let picture = folder.join("a.cr2");
+        let files = [picture.clone(), crate::xmp::sidecar(&picture)];
+        for file in &files {
+            std::fs::write(file, "x").unwrap();
+        }
+        let changing = fsx::change_files();
+        let given = picture.clone();
+        let trashing =
+            std::thread::spawn(move || glib::MainContext::new().block_on(super::files::trash(given)));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(picture.exists(), "trashed in the middle of another change");
+        drop(changing);
+        assert_eq!(trashing.join().unwrap().unwrap(), files);
+        assert!(files.iter().all(|file| !file.exists()));
+        for file in &files {
+            restore_from(&trash_dirs(file), file).unwrap();
+        }
+        assert!(files.iter().all(|file| file.exists()));
+    }
+
     #[test]
     fn unescapes_trash_paths() {
         assert_eq!(unescape("/home/me/My%20Pictures/%C3%A5.jpg"), "/home/me/My Pictures/å.jpg");

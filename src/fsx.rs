@@ -431,9 +431,13 @@ mod tests {
         fs::write(&a, &bytes).unwrap();
         let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_436_000_000);
         File::options().write(true).open(&a).unwrap().set_modified(date).unwrap();
+        // (Before it is write-protected, or it can't be set.)
+        let tagged =
+            set_attribute(&a, "user.xdg.tags", b"boat") && set_attribute(other.path(), "user.x", b"1");
+        if !tagged {
+            eprintln!("no extended attributes here: not checked");
+        }
         fs::set_permissions(&a, fs::Permissions::from_mode(0o440)).unwrap();
-        let tagged = set_attribute(&a, "user.xdg.tags", b"boat")
-            && set_attribute(&other.path().join("."), "user.x", b"1");
         assert!(matches!(move_file(&a, &b), Ok(Moved::Whole)));
         assert!(!a.exists());
         assert!(fs::read(&b).unwrap() == bytes);
@@ -444,6 +448,22 @@ mod tests {
             assert_eq!(attribute(&b, "user.xdg.tags").as_deref(), Some(&b"boat"[..]));
         }
         assert_eq!(names(other.path()), ["a.jpg"], "no part left");
+    }
+
+    /// One change of the user's files at a time: a move waits until a picture is turned.
+    #[test]
+    fn a_move_waits_its_turn() {
+        let d = TempDir::new("fsx-turn");
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        fs::write(&a, "a").unwrap();
+        let turning = change_files();
+        let (from, to) = (a.clone(), b.clone());
+        let moving = std::thread::spawn(move || move_file(&from, &to));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(a.exists() && !b.exists(), "moved in the middle of another change");
+        drop(turning);
+        assert!(matches!(moving.join().unwrap(), Ok(Moved::Whole)));
+        assert!(b.exists());
     }
 
     /// The original can't be removed (a write-protected card): the copy is there, and told of.
@@ -489,10 +509,36 @@ mod tests {
         assert!(!a.exists());
     }
 
-    /// A copy that fails halfway leaves nothing with the picture's name.
+    /// A copy that fails halfway (the disk is full) leaves nothing with the picture's name. (In a
+    /// process of its own: what the limit is on is all its files.)
     #[test]
     fn a_failed_copy_leaves_nothing() {
         let d = TempDir::new("fsx-fail");
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        if let Some(limit) = std::env::var_os("SNAPS_TEST_LIMIT") {
+            fs::write(&a, vec![7; 900_000]).unwrap();
+            let bytes: libc::rlim_t = limit.to_str().unwrap().parse().unwrap();
+            let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+            // SAFETY: two plain calls; writing too much is then an error, not a signal.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let has_room = bytes >= 900_000;
+            assert_eq!(copy_new(&a, &b).is_ok(), has_room);
+            assert_eq!(names(d.path()).len(), if has_room { 2 } else { 1 }, "{:?}", names(d.path()));
+            assert_eq!(write_new(&d.path().join("c"), &[7; 900_000]).is_ok(), has_room);
+            assert_eq!(names(d.path()).len(), if has_room { 3 } else { 1 }, "{:?}", names(d.path()));
+            return;
+        }
+        for limit in [900_000, 899_999, 450_000, 1] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "fsx::tests::a_failed_copy_leaves_nothing"])
+                .env("SNAPS_TEST_LIMIT", limit.to_string())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{limit}: {}", String::from_utf8_lossy(&out.stdout));
+        }
         // Reading a folder fails, once it is open.
         assert!(copy_new(d.path(), &d.path().join("x")).is_err());
         assert!(write_new(&d.path().join("no/folder"), b"x").is_err());

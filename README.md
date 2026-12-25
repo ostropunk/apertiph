@@ -204,8 +204,9 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   pictures into albums, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
   `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
-- `tests/closing.sh`: closing the window while there is work to finish, in a window on GTK's
-  broadway backend: nothing shows on the desktop.
+- `tests/closing.sh`: closing the window while there is work to finish, and undo while there is, in
+  a window on GTK's broadway backend: nothing shows on the desktop. `cargo test` leaves this out, so
+  run both before each commit, as the CI does.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
