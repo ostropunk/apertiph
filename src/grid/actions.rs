@@ -190,7 +190,7 @@ impl LibraryView {
         });
     }
 
-    fn set_sort(&self, sort: library::Sort) {
+    pub(super) fn set_sort(&self, sort: library::Sort) {
         if sort != self.sort.get() {
             self.sort.set(sort);
             crate::settings::set_sort(sort);

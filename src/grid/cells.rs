@@ -254,7 +254,7 @@ impl LibraryView {
     }
 
     /// The picture menu over a cell, at (x, y) in `cell`.
-    fn menu_on(&self, item: &gtk::ListItem, cell: &gtk::Box, x: f64, y: f64) {
+    pub(super) fn menu_on(&self, item: &gtk::ListItem, cell: &gtk::Box, x: f64, y: f64) {
         let pos = item.position();
         if pos == gtk::INVALID_LIST_POSITION {
             return;

@@ -9,6 +9,8 @@ mod list_change;
 mod places;
 mod target;
 mod thumb_loader;
+#[cfg(test)]
+mod window_tests;
 
 pub use places::date_text;
 use places::{FolderTile, Place, Shown, Tab, folder_of, picture_of, pictures_text, place_of, places};
