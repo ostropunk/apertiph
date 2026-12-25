@@ -47,7 +47,7 @@ Three layers. The lower ones never use the higher ones.
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `writer` (the window's changes, on a thread of their own), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
 | `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
@@ -121,6 +121,11 @@ SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to d
 | `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
+
+Many can read it while one writes (WAL). Writing waits its turn, and never for long: a scan reads the
+files first and has the library locked only while it writes what it found, some hundred pictures at a
+time. The window's own connection only reads (`query_only`); its changes go through `library::Writer`,
+one after the other, so the window never waits for the lock. A scan that fails is done again.
 
 ## Paths
 

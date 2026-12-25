@@ -216,19 +216,20 @@ impl Organiser {
             &start,
             move |name| {
                 let Some(o) = weak.upgrade() else { return };
-                let id = match library::create_album(&o.conn, &name) {
-                    Ok(Some(id)) => id,
-                    Ok(None) => return o.tell(&t!("albums.name_taken_short")),
-                    Err(e) => return o.tell(&t!("albums.couldnt_make", error = e)),
+                let (album, paths) = (name.clone(), paths.clone());
+                let change = move |c: &Connection| {
+                    let Some(id) = library::create_album(c, &album)? else { return Ok(None) };
+                    Ok(Some((id, library::add_to_album_listed(c, id, &paths)?)))
                 };
-                match library::add_to_album_listed(&o.conn, id, &paths) {
-                    Ok(added) => {
+                o.write(change, move |o, r| match r {
+                    Ok(None) => o.tell(&t!("albums.name_taken_short")),
+                    Ok(Some((id, added))) => {
                         let text = t!("albums.from_folder_done", name = name, pictures = count(added.len()));
                         o.tell_done(&text, undo::Step::IntoAlbum { album: id, paths: added, made: true });
                         o.changed(Change::Marks);
                     }
                     Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
-                }
+                });
             },
         );
     }

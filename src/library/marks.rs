@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
-use super::{now, text};
+use super::{begin, now, text};
 
 /// The library's record of a picture, if it holds one.
 fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
@@ -29,7 +29,7 @@ fn each_picture(
     sql: &str,
     args: &[&dyn ToSql],
 ) -> rusqlite::Result<(usize, usize)> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = begin(conn)?;
     let ids = ids(&tx, paths)?;
     let mut changed = 0;
     {
@@ -219,7 +219,7 @@ pub fn add_to_album_listed(
     album: i64,
     paths: &[PathBuf],
 ) -> rusqlite::Result<Vec<PathBuf>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = begin(conn)?;
     let mut added = vec![];
     {
         let mut st = tx.prepare_cached(APPEND_TO_ALBUM)?;
@@ -255,7 +255,7 @@ pub fn album_places(
 
 /// Puts pictures back into an album where they were.
 pub fn put_back_in_album(conn: &Connection, album: i64, places: &[(PathBuf, i64)]) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = begin(conn)?;
     {
         let mut st = tx.prepare_cached(
             "INSERT OR IGNORE INTO album_pictures (album, picture, position) VALUES (?1, ?2, ?3)",
@@ -347,8 +347,9 @@ pub(super) fn give_up_path(conn: &Connection, path: &str) -> rusqlite::Result<()
 /// that had the new name before keeps its own.
 pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
     let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let tx = conn.unchecked_transaction()?;
-    if from != to {
+    let tx = begin(conn)?;
+    // (If a scan came first, the record has moved already.)
+    if from != to && id_of(&tx, from)?.is_some() {
         give_up_path(&tx, &to.to_string_lossy())?;
     }
     tx.execute(

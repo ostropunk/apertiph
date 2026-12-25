@@ -146,7 +146,9 @@ type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
 type Refill = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 pub struct Organiser {
+    /// Only for reading; what changes the library goes through `write`.
     conn: Rc<Connection>,
+    writer: library::Writer,
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
@@ -168,11 +170,13 @@ fn count(n: usize) -> String {
 impl Organiser {
     pub fn new(
         conn: Rc<Connection>,
+        writer: library::Writer,
         window: &adw::ApplicationWindow,
         toasts: &adw::ToastOverlay,
     ) -> Rc<Self> {
         Rc::new(Organiser {
             conn,
+            writer,
             window: window.clone(),
             toasts: toasts.clone(),
             listeners: RefCell::default(),
@@ -232,17 +236,30 @@ impl Organiser {
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
-    /// Says how a change of marks went; `step` (None: nothing really changed) goes on the Undo list.
+    /// Changes the library, off the main thread, then does what comes `after` it here. Changes are
+    /// made in the order they were asked for.
+    pub fn write<T: Send + 'static>(
+        self: &Rc<Self>,
+        change: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+        after: impl FnOnce(&Rc<Self>, rusqlite::Result<T>) + 'static,
+    ) {
+        self.run_to_end(|o| async move {
+            let done = o.writer.run(change).await;
+            after(&o, done);
+        });
+    }
+
+    /// Says how a change of marks went: how many pictures it was for, and the step that goes on the
+    /// Undo list (None: nothing really changed).
     fn report(
         self: &Rc<Self>,
-        what: rusqlite::Result<usize>,
+        what: rusqlite::Result<(usize, Option<undo::Step>)>,
         paths: &[PathBuf],
-        step: Option<undo::Step>,
         done: impl FnOnce(usize) -> String,
     ) {
         match what {
-            Ok(0) => self.tell(&t!("marks.not_in_library")),
-            Ok(n) => {
+            Ok((0, _)) => self.tell(&t!("marks.not_in_library")),
+            Ok((n, step)) => {
                 self.finish(&done(n), step);
                 self.changed(Change::Marks);
                 self.write_sidecars(paths);
@@ -302,18 +319,21 @@ impl Organiser {
             add(
                 &format!("rate-{n}"),
                 Box::new(move |o, t| {
-                    let before: Vec<(PathBuf, u8)> = t
-                        .iter()
-                        .filter_map(|p| {
-                            library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.rating))
+                    let paths = t.clone();
+                    let change = move |c: &Connection| {
+                        let mut before = vec![];
+                        for p in &paths {
+                            before.extend(library::marks(c, p)?.map(|m| (p.clone(), m.rating)));
+                        }
+                        before.retain(|(_, r)| *r != n);
+                        let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
+                        Ok((library::set_rating(c, &paths, n)?, step))
+                    };
+                    o.write(change, move |o, r| {
+                        o.report(r, &t, |k| match n {
+                            0 => t!("marks.rating_removed", pictures = count(k)),
+                            _ => tn!("marks.rated", n, pictures = count(k)),
                         })
-                        .filter(|(_, r)| *r != n)
-                        .collect();
-                    let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
-                    let r = library::set_rating(&o.conn, &t, n);
-                    o.report(r, &t, step, |k| match n {
-                        0 => t!("marks.rating_removed", pictures = count(k)),
-                        _ => tn!("marks.rated", n, pictures = count(k)),
                     });
                 }),
             );
@@ -321,23 +341,27 @@ impl Organiser {
         add(
             "favourite",
             Box::new(|o, t| {
-                // All favourites already: un-favourite them; else make them all favourites.
-                let was: Vec<(PathBuf, bool)> = t
-                    .iter()
-                    .filter_map(|p| {
-                        library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.favourite))
-                    })
-                    .collect();
-                let all = was.len() == t.len() && was.iter().all(|(_, f)| *f);
-                let before: Vec<(PathBuf, bool)> = was.into_iter().filter(|(_, f)| *f == all).collect();
-                let step = (!before.is_empty()).then_some(undo::Step::Favourite(before));
-                let r = library::set_favourite(&o.conn, &t, !all);
-                o.report(r, &t, step, |k| {
-                    if all {
-                        t!("marks.no_longer_favourites", pictures = count(k))
-                    } else {
-                        t!("marks.favourites", pictures = count(k))
+                let paths = t.clone();
+                let change = move |c: &Connection| {
+                    // All favourites already: un-favourite them; else make them all favourites.
+                    let mut was = vec![];
+                    for p in &paths {
+                        was.extend(library::marks(c, p)?.map(|m| (p.clone(), m.favourite)));
                     }
+                    let all = was.len() == paths.len() && was.iter().all(|(_, f)| *f);
+                    was.retain(|(_, f)| *f == all);
+                    let step = (!was.is_empty()).then_some(undo::Step::Favourite(was));
+                    Ok((all, (library::set_favourite(c, &paths, !all)?, step)))
+                };
+                o.write(change, move |o, r| {
+                    let all = r.as_ref().is_ok_and(|(all, _)| *all);
+                    o.report(r.map(|(_, done)| done), &t, |k| {
+                        if all {
+                            t!("marks.no_longer_favourites", pictures = count(k))
+                        } else {
+                            t!("marks.favourites", pictures = count(k))
+                        }
+                    })
                 });
             }),
         );
@@ -348,10 +372,15 @@ impl Organiser {
             "remove-from-album",
             Box::new(move |o, t| {
                 let Some(id) = alb() else { return };
-                let places = library::album_places(&o.conn, id, &t).unwrap_or_default();
-                let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
-                let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = count(k)));
+                let paths = t.clone();
+                let change = move |c: &Connection| {
+                    let places = library::album_places(c, id, &paths)?;
+                    let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
+                    Ok((library::remove_from_album(c, id, &paths)?, step))
+                };
+                o.write(change, move |o, r| {
+                    o.report(r, &t, |k| t!("marks.taken_out_of_album", pictures = count(k)))
+                });
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(t)));

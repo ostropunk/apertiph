@@ -114,48 +114,58 @@ impl Organiser {
 
     fn take_back(self: &Rc<Self>, d: Done) {
         let undone = t!("undo.undone", text = d.text);
-        let conn = &self.conn;
-        let marks = |o: &Rc<Self>, r: rusqlite::Result<()>, paths: &[PathBuf]| match r {
-            Ok(()) => {
-                o.tell(&undone);
-                o.changed(Change::Marks);
-                o.write_sidecars(paths);
-            }
-            Err(e) => o.tell(&t!("undo.couldnt", error = e)),
+        // Marks as they were: written by `change`, for `paths`.
+        type Write = Box<dyn FnOnce(&Connection) -> rusqlite::Result<()> + Send>;
+        let marks = |change: Write, paths: Vec<PathBuf>| {
+            let undone = undone.clone();
+            self.write(change, move |o, r| match r {
+                Ok(()) => {
+                    o.tell(&undone);
+                    o.changed(Change::Marks);
+                    o.write_sidecars(&paths);
+                }
+                Err(e) => o.tell(&t!("undo.couldnt", error = e)),
+            })
         };
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
             Step::Rating(before) => {
-                let r = by_value(&before)
-                    .iter()
-                    .try_for_each(|(n, paths)| library::set_rating(conn, paths, *n).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                let paths = before.iter().map(|(p, _)| p.clone()).collect();
+                let put_back = move |c: &Connection| {
+                    by_value(&before)
+                        .iter()
+                        .try_for_each(|(n, paths)| library::set_rating(c, paths, *n).map(drop))
+                };
+                marks(Box::new(put_back), paths);
             }
             Step::Favourite(before) => {
-                let r = by_value(&before)
-                    .iter()
-                    .try_for_each(|(on, paths)| library::set_favourite(conn, paths, *on).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                let paths = before.iter().map(|(p, _)| p.clone()).collect();
+                let put_back = move |c: &Connection| {
+                    by_value(&before)
+                        .iter()
+                        .try_for_each(|(on, paths)| library::set_favourite(c, paths, *on).map(drop))
+                };
+                marks(Box::new(put_back), paths);
             }
             Step::Tagged { name, paths } => {
-                let r = library::remove_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                let tagged = paths.clone();
+                marks(Box::new(move |c| library::remove_tag(c, &tagged, &name).map(drop)), paths);
             }
             Step::Untagged { name, paths } => {
-                let r = library::add_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                let untagged = paths.clone();
+                marks(Box::new(move |c| library::add_tag(c, &untagged, &name).map(drop)), paths);
             }
             Step::IntoAlbum { album, paths, made } => {
-                let r = library::remove_from_album(conn, album, &paths).and_then(|_| {
+                let take_out = move |c: &Connection| {
+                    library::remove_from_album(c, album, &paths)?;
                     // An album made for these pictures goes with them.
-                    let empty = library::albums(conn)?.iter().any(|a| a.id == album && a.count == 0);
-                    if made && empty { library::delete_album(conn, album) } else { Ok(()) }
-                });
-                marks(self, r, &[]);
+                    let empty = library::albums(c)?.iter().any(|a| a.id == album && a.count == 0);
+                    if made && empty { library::delete_album(c, album) } else { Ok(()) }
+                };
+                marks(Box::new(take_out), vec![]);
             }
             Step::OutOfAlbum { album, places } => {
-                let r = library::put_back_in_album(conn, album, &places);
-                marks(self, r, &[]);
+                marks(Box::new(move |c| library::put_back_in_album(c, album, &places)), vec![]);
             }
             Step::Placed { moved, copies } => self.unplace(moved, copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
@@ -185,12 +195,16 @@ impl Organiser {
                     removed.push(p.clone());
                 }
             }
-            for (from, to) in &back.moved {
-                let _ = library::moved(&o.conn, from, to);
-                // Moved out of the library before: its record waits as missing.
-                let _ = library::came_back(&o.conn, std::slice::from_ref(to));
-            }
-            let _ = library::mark_missing(&o.conn, &removed);
+            let (moved, gone) = (back.moved.clone(), removed.clone());
+            let follow = move |c: &Connection| {
+                for (from, to) in &moved {
+                    library::moved(c, from, to)?;
+                    // Moved out of the library before: its record waits as missing.
+                    library::came_back(c, std::slice::from_ref(to))?;
+                }
+                library::mark_missing(c, &gone)
+            };
+            o.keep_up(follow).await;
             let undone = if copies.is_empty() { undone } else { t!("undo.copies_in_trash", text = undone) };
             match back.errors.first() {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
@@ -211,7 +225,7 @@ impl Organiser {
             .unwrap_or_default();
             let back: Vec<PathBuf> =
                 paths.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
-            let _ = library::came_back(&o.conn, &back);
+            o.keep_up(move |c| library::came_back(c, &back)).await;
             match results.into_iter().find_map(|r| r.err()) {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
@@ -228,10 +242,6 @@ fn by_value<V: Ord + Copy>(before: &[(PathBuf, V)]) -> std::collections::BTreeMa
         out.entry(*v).or_default().push(p.clone());
     }
     out
-}
-
-fn paths_of<V>(before: Vec<(PathBuf, V)>) -> Vec<PathBuf> {
-    before.into_iter().map(|(p, _)| p).collect()
 }
 
 /// The trash folders a file may have gone to: the home trash, and the trash at the top of

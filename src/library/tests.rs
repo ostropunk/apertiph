@@ -5,6 +5,7 @@ use super::*;
 use crate::testutil::TempDir;
 use image::{ImageFormat, Rgba, RgbaImage};
 use rusqlite::{OptionalExtension, params};
+use std::collections::HashSet;
 
 fn picture(path: &Path, seed: u8) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -618,4 +619,147 @@ fn an_unplugged_disk_costs_nothing() {
     months_go_by(&mut conn);
     add_root(&conn, &root).unwrap();
     all_back(&mut conn);
+}
+
+/// Locks the library from another connection for a while.
+fn lock_for(db: &Path, ms: u64) -> std::thread::JoinHandle<()> {
+    let (locked, wait) = std::sync::mpsc::channel();
+    let other = open(db).unwrap();
+    let t = std::thread::spawn(move || {
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    wait.recv().unwrap();
+    t
+}
+
+/// While something else writes (a scan, an import): every change waits its turn and none fails,
+/// and the window can open the library and read from it at once.
+#[test]
+fn changes_wait_for_the_lock_and_reading_never_does() {
+    let (d, mut conn, p) = three("lib-lock");
+    let db = d.path().join("lib/library.db");
+    let album = create_album(&conn, "Trip").unwrap().unwrap();
+    type Change<'a> = &'a dyn Fn(&Connection) -> rusqlite::Result<()>;
+    let changes: [(&str, Change); 6] = [
+        ("rating", &|c| set_rating(c, &p, 3).map(drop)),
+        ("tag", &|c| add_tag(c, &p, "Cat").map(drop)),
+        ("album", &|c| add_to_album(c, album, &p).map(drop)),
+        ("back in the album", &|c| put_back_in_album(c, album, &[(p[0].clone(), 1)])),
+        ("moved", &|c| moved(c, &p[0], &p[0])),
+        ("folder", &|c| remove_root(c, Path::new("/nowhere"))),
+    ];
+    for (name, change) in changes {
+        let lock = lock_for(&db, 150);
+        change(&conn).unwrap_or_else(|e| panic!("{name}: {e}"));
+        lock.join().unwrap();
+    }
+    picture(&p[0].with_file_name("new.png"), 40);
+    let lock = lock_for(&db, 150);
+    assert_eq!(scan(&mut conn, true).unwrap().added, 1);
+    lock.join().unwrap();
+
+    let lock = lock_for(&db, 1500);
+    let start = std::time::Instant::now();
+    let window = open_to_read(&db).unwrap();
+    assert_eq!(pictures_in(&window, &View::All, Sort::default()).unwrap().len(), 4);
+    assert!(set_rating(&window, &p, 1).is_err(), "the window's connection only reads");
+    assert!(start.elapsed().as_millis() < 1000, "{} ms", start.elapsed().as_millis());
+    lock.join().unwrap();
+}
+
+#[test]
+fn the_writer_makes_changes_in_order() {
+    let (d, conn, p) = three("lib-writer");
+    let writer = Writer::start(d.path().join("lib/library.db"));
+    gtk::glib::MainContext::new().block_on(async {
+        for n in [1, 5, 2] {
+            let p = p.clone();
+            assert_eq!(writer.run(move |c| set_rating(c, &p, n)).await.unwrap(), 3);
+        }
+    });
+    assert_eq!(marks(&conn, &p[0]).unwrap().unwrap().rating, 2);
+    // A library that can't be opened: the change fails, and the next one tries again.
+    let db = d.path().join("other");
+    std::fs::create_dir(&db).unwrap();
+    let writer = Writer::start(db.clone());
+    let make = |name| writer.run(move |c| create_album(c, name));
+    gtk::glib::MainContext::new().block_on(async {
+        assert!(make("A").await.is_err());
+        std::fs::remove_dir(&db).unwrap();
+        assert_eq!(make("B").await.unwrap(), Some(1));
+    });
+}
+
+/// Snaps renames a picture while a scan is going on, and the scan sees the new name first.
+#[test]
+fn a_scan_that_sees_a_rename_first_keeps_the_marks() {
+    let (_d, mut conn, p) = three("lib-rename-race");
+    set_rating(&conn, &p[..1], 4).unwrap();
+    let to = p[0].with_file_name("z.png");
+    std::fs::rename(&p[0], &to).unwrap();
+    scan(&mut conn, true).unwrap();
+    moved(&conn, &p[0], &to).unwrap();
+    assert_eq!(marks(&conn, &to).unwrap().unwrap().rating, 4);
+    assert!(known(&conn, &to).unwrap());
+}
+
+/// Today's library (made by the version before these tables were last touched) opens as it is, and
+/// a scan of its folders changes nothing in it.
+#[test]
+fn a_library_of_version_6_opens_unchanged() {
+    let d = TempDir::new("lib-version-6");
+    let db = d.path().join("library.db");
+    let dir = d.path().to_string_lossy();
+    Connection::open(&db)
+        .unwrap()
+        .execute_batch(&include_str!("../../tests/library-version-6.sql").replace("@DIR@", &dir))
+        .unwrap();
+    let root = d.path().join("Pictures");
+    for (name, seed) in [("a.png", 1), ("2024/b.png", 2), ("c.png", 4)] {
+        picture(&root.join(name), seed);
+    }
+    // Everything in it, as text.
+    let all = |c: &Connection| -> Vec<String> {
+        let tables =
+            ["albums", "album_pictures", "folders", "pictures", "picture_tags", "places", "roots", "tags"];
+        let rows = tables.iter().flat_map(|t| {
+            let mut st = c
+                .prepare(&format!("SELECT * FROM {t} ORDER BY 1, 2"))
+                .or_else(|_| c.prepare(&format!("SELECT * FROM {t}")))
+                .unwrap();
+            let n = st.column_count();
+            let row = |r: &rusqlite::Row| {
+                (0..n)
+                    .map(|i| r.get::<_, rusqlite::types::Value>(i).map(|v| format!("{v:?}")))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            st.query_map([], row)
+                .unwrap()
+                .map(|r| format!("{t}: {}", r.unwrap().join(", ")))
+                .collect::<Vec<_>>()
+        });
+        rows.collect()
+    };
+    // The dates the library knows them by.
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_160_433);
+    for name in ["a.png", "2024/b.png", "c.png", "2024", "."] {
+        std::fs::File::open(root.join(name)).unwrap().set_modified(then).unwrap();
+    }
+    let before = all(&Connection::open(&db).unwrap());
+    assert!(before.len() > 15);
+    let conn = open(&db).unwrap();
+    assert_eq!(all(&conn), before);
+    for full in [false, true] {
+        assert_eq!(scan_with(&conn, full, &HashSet::new()).unwrap(), ScanReport::default());
+    }
+    assert_eq!(all(&conn), before);
+    // And its marks are where they were.
+    let m = marks(&conn, &root.join("a.png")).unwrap().unwrap();
+    assert_eq!((m.rating, m.tags, m.albums), (4, vec!["Summer".to_string()], vec!["Trip".to_string()]));
+    picture(&root.join("2024/back.png"), 3); // the one that was gone
+    scan_with(&conn, true, &HashSet::new()).unwrap();
+    assert_eq!(marks(&conn, &root.join("2024/back.png")).unwrap().unwrap().rating, 4);
 }

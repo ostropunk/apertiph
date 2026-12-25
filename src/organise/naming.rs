@@ -432,13 +432,14 @@ impl Organiser {
         if plan.is_empty() {
             return;
         }
-        let batch = self.rename_files(plan);
-        let text = match (batch.errors.first(), batch.moved.as_slice()) {
-            (Some(e), []) => t!("files.couldnt_rename", error = e),
-            (None, [(_, to)]) => t!("files.renamed", name = name_of(to)),
-            _ => batch.text(|n| tn!("names.renamed_many", n)),
-        };
-        self.files_placed(&text, batch);
+        self.rename_files(plan, |o, batch| {
+            let text = match (batch.errors.first(), batch.moved.as_slice()) {
+                (Some(e), []) => t!("files.couldnt_rename", error = e),
+                (None, [(_, to)]) => t!("files.renamed", name = name_of(to)),
+                _ => batch.text(|n| tn!("names.renamed_many", n)),
+            };
+            o.files_placed(&text, batch);
+        });
     }
 
     fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
@@ -466,7 +467,7 @@ impl Organiser {
         self.tell(&t!("names.importing", pictures = count(plan.len())));
         self.run_to_end(|o| async move {
             let album_name = album.clone();
-            let (batch, album_id) = gio::spawn_blocking(move || {
+            let (batch, in_library) = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
                 for (from, to) in plan {
                     match to.parent().map_or(Ok(()), fsx::make_folder) {
@@ -476,24 +477,20 @@ impl Organiser {
                 }
                 // Into the library now (not when the scanner gets to them), and the album.
                 let arrived: Vec<PathBuf> = batch.arrived().cloned().collect();
-                let album_id = library::open(&library::default_path()).ok().and_then(|mut conn| {
-                    let force = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
-                    let _ = library::scan_with(&mut conn, false, &force);
-                    let name = album?;
-                    let id = match library::album_named(&conn, &name).ok()? {
-                        Some(a) => a.id,
-                        None => library::create_album(&conn, &name).ok()??,
-                    };
-                    library::add_to_album_listed(&conn, id, &arrived).ok()?;
-                    Some(id)
-                });
-                (batch, album_id)
+                let in_library = library::open(&library::default_path())
+                    .and_then(|conn| add_imported(&conn, &arrived, album.as_deref()));
+                (batch, in_library)
             })
             .await
-            .unwrap_or_else(|_| (Batch::stumbled(), None));
+            .unwrap_or_else(|_| (Batch::stumbled(), Ok(false)));
             let mut text = batch.text(|n| t!("names.imported", pictures = count(n)));
-            if let (Some(name), Some(_)) = (&album_name, album_id) {
-                text = t!("names.imported_album", text = text, album = name);
+            match (&album_name, in_library) {
+                (Some(name), Ok(true)) => text = t!("names.imported_album", text = text, album = name),
+                (_, Ok(_)) => {}
+                // The pictures are there, and the scanner finds them; the album wasn't filled.
+                (_, Err(e)) => {
+                    text = t!("sentence.then", text = text, more = t!("bring.library_error", error = e));
+                }
             }
             let Batch { moved, copies, .. } = batch;
             let any = !moved.is_empty() || !copies.is_empty();
@@ -501,6 +498,21 @@ impl Organiser {
             o.changed(Change::Marks);
         });
     }
+}
+
+/// Pictures just imported: into the library, and at the end of the album with this name (made if
+/// needed). True if there is an album they are in.
+fn add_imported(conn: &Connection, arrived: &[PathBuf], album: Option<&str>) -> rusqlite::Result<bool> {
+    let folders = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    library::scan_with(conn, false, &folders)?;
+    let Some(name) = album.filter(|_| !arrived.is_empty()) else { return Ok(false) };
+    let id = match library::album_named(conn, name)? {
+        Some(a) => Some(a.id),
+        None => library::create_album(conn, name)?,
+    };
+    let Some(id) = id else { return Ok(false) };
+    library::add_to_album_listed(conn, id, arrived)?;
+    Ok(true)
 }
 
 /// One picture out: the file as it is, or (`size` > 0) at most `size` on its longest side, as

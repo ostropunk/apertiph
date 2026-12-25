@@ -32,6 +32,9 @@ pub struct Scanner {
 /// one scan.
 const SETTLE: Duration = Duration::from_millis(800);
 
+/// Wait this long after a scan that failed (another program has the library locked).
+const TRY_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+
 /// How often to look whether a library folder that isn't there has come back.
 const LOOK_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
@@ -48,7 +51,7 @@ impl Scanner {
         std::thread::Builder::new()
             .name("snaps-scanner".into())
             .spawn(move || {
-                let mut conn = match library::open(&db) {
+                let conn = match library::open(&db) {
                     Ok(c) => c,
                     Err(e) => {
                         let _ = etx.send_blocking(Event::Error(e.to_string()));
@@ -97,9 +100,10 @@ impl Scanner {
                 };
                 let mut away = rewatch(&conn, &HashSet::new());
                 let mut pending: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
+                let mut failed = false;
                 loop {
                     let cmd = if pending.is_some() {
-                        match rx.recv_timeout(SETTLE) {
+                        match rx.recv_timeout(if failed { TRY_AGAIN } else { SETTLE }) {
                             Ok(c) => Some(c),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -149,8 +153,9 @@ impl Scanner {
                             away = rewatch(&conn, &away);
                             let _ = etx.send_blocking(Event::Busy(true));
                             let t = std::time::Instant::now();
-                            match library::scan_with(&mut conn, full, &force) {
+                            match library::scan_with(&conn, full, &force) {
                                 Ok(r) => {
+                                    failed = false;
                                     gtk::glib::g_debug!(
                                         "snaps",
                                         "scan in {} ms: {r:?}",
@@ -163,8 +168,12 @@ impl Scanner {
                                         let _ = etx.send_blocking(Event::Misnamed(r.misnamed));
                                     }
                                 }
+                                // What was asked for is still to be done; said once.
                                 Err(e) => {
-                                    let _ = etx.send_blocking(Event::Error(e.to_string()));
+                                    pending = Some((full, force));
+                                    if !std::mem::replace(&mut failed, true) {
+                                        let _ = etx.send_blocking(Event::Error(e.to_string()));
+                                    }
                                 }
                             }
                             let _ = etx.send_blocking(Event::Busy(false));
@@ -221,5 +230,30 @@ mod tests {
         std::thread::sleep(SETTLE * 2);
         picture(&empty.join("c.png"), 3);
         shows(&empty.join("c.png"));
+    }
+
+    /// Another program has the library locked for longer than a scan waits: what was to be
+    /// scanned isn't forgotten.
+    #[test]
+    fn a_scan_that_failed_is_done_later() {
+        let d = TempDir::new("scanner-locked");
+        let (db, root) = (d.path().join("l/library.db"), d.path().join("Pictures"));
+        std::fs::create_dir_all(&root).unwrap();
+        image::RgbImage::new(8, 8).save(root.join("a.png")).unwrap();
+        let conn = library::open(&db).unwrap();
+        library::add_root(&conn, &root).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (_scanner, events) = Scanner::start(db);
+        let wait_for = |wanted: fn(&Event) -> bool| {
+            let start = std::time::Instant::now();
+            while !events.try_recv().is_ok_and(|e| wanted(&e)) {
+                assert!(start.elapsed() < Duration::from_secs(20), "it didn't come");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for(|e| matches!(e, Event::Error(_)));
+        conn.execute_batch("COMMIT").unwrap();
+        wait_for(|e| matches!(e, Event::Changed));
+        assert!(library::known(&conn, &root.join("a.png")).unwrap());
     }
 }

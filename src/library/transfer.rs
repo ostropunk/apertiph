@@ -188,7 +188,7 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
     if file.snaps_export > VERSION {
         return Err(Error::Newer(file.snaps_export));
     }
-    let tx = conn.transaction()?;
+    let tx = super::begin(conn)?;
     let mut done = Imported::default();
     // The library's picture for each path in the file.
     let mut ids: HashMap<String, i64> = HashMap::new();

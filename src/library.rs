@@ -6,6 +6,7 @@
 //! - [`schema`]: the tables, and bringing an older file up to date
 //! - [`scan`]: the library's folders, and finding what is in them
 //! - [`views`]: what the grid and the sidebar show
+//! - [`writer`]: the window's writes, off its thread
 //! - [`marks`]: what only the library knows: ratings, favourites, tags, albums
 //! - [`bring`]: putting pictures into an album by name, from inside or outside the library
 //!
@@ -20,15 +21,17 @@ mod schema;
 mod tests;
 pub mod transfer;
 mod views;
+mod writer;
 
 pub use marks::*;
 pub use scan::*;
 pub use views::*;
+pub use writer::Writer;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// How long a picture that disappeared is remembered, if it has no rating, tag or album and is no
 /// favourite. One that has is remembered until it comes back.
@@ -69,6 +72,19 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "busy_timeout", 5000)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     schema::bring_up_to_date(&conn)?;
+    Ok(conn)
+}
+
+/// Starts a change of several steps. It waits its turn if another connection is writing: a
+/// transaction that only asks for the lock at its first write, after reading, fails at once then.
+pub fn begin(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+}
+
+/// The library for the window: only for reading, which never waits (see [`Writer`]).
+pub fn open_to_read(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = open(path)?;
+    conn.pragma_update(None, "query_only", "ON")?;
     Ok(conn)
 }
 

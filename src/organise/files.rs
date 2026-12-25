@@ -46,14 +46,18 @@ impl Organiser {
             })
             .await
             .unwrap_or_else(|_| Batch::stumbled());
-            for (from, to) in &batch.moved {
-                if roots.iter().any(|r| to.starts_with(r)) {
-                    let _ = library::moved(&o.conn, from, to);
-                } else {
-                    // Out of the library: its marks are kept a while, in case it comes back.
-                    let _ = library::mark_missing(&o.conn, std::slice::from_ref(from));
-                }
-            }
+            let moved = batch.moved.clone();
+            let follow = move |c: &Connection| {
+                moved.iter().try_for_each(|(from, to)| {
+                    if roots.iter().any(|r| to.starts_with(r)) {
+                        library::moved(c, from, to)
+                    } else {
+                        // Out of the library: its marks are kept, in case it comes back.
+                        library::mark_missing(c, std::slice::from_ref(from))
+                    }
+                })
+            };
+            o.keep_up(follow).await;
             let folder = name_of(&dest);
             let text = batch.text(|done| {
                 if moving {
@@ -94,7 +98,8 @@ impl Organiser {
                     Err(e) => error = Some(e.to_string()),
                 }
             }
-            let _ = library::mark_missing(&o.conn, &removed);
+            let gone = removed.clone();
+            o.keep_up(move |c| library::mark_missing(c, &gone)).await;
             let text = match &error {
                 Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
                 None => t!("files.trashed", pictures = count(removed.len())),
@@ -127,24 +132,46 @@ impl Organiser {
     pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let plan: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().filter_map(|p| crate::folder::repaired_name(&p).map(|to| (p, to))).collect();
-        let batch = self.rename_files(plan);
-        let text = match (batch.errors.first(), batch.done()) {
-            (Some(e), 0) => t!("files.couldnt_repair", error = e),
-            _ => batch.text(|n| tn!("files.repaired", n)),
-        };
-        self.files_placed(&text, batch);
+        self.rename_files(plan, |o, batch| {
+            let text = match (batch.errors.first(), batch.done()) {
+                (Some(e), 0) => t!("files.couldnt_repair", error = e),
+                _ => batch.text(|n| tn!("files.repaired", n)),
+            };
+            o.files_placed(&text, batch);
+        });
     }
 
-    /// Renames files where they are, the library's records with them.
-    pub(super) fn rename_files(&self, plan: Vec<(PathBuf, PathBuf)>) -> Batch {
-        let mut batch = Batch::default();
-        for (from, to) in plan {
-            batch.place(from, to, true);
+    /// Renames files where they are, the library's records with them, then does what comes `after`.
+    pub(super) fn rename_files(
+        self: &Rc<Self>,
+        plan: Vec<(PathBuf, PathBuf)>,
+        after: impl FnOnce(&Rc<Self>, Batch) + 'static,
+    ) {
+        self.run_to_end(|o| async move {
+            let batch = gio::spawn_blocking(move || {
+                let mut batch = Batch::default();
+                for (from, to) in plan {
+                    batch.place(from, to, true);
+                }
+                batch
+            })
+            .await
+            .unwrap_or_else(|_| Batch::stumbled());
+            let moved = batch.moved.clone();
+            o.keep_up(move |c| moved.iter().try_for_each(|(from, to)| library::moved(c, from, to))).await;
+            after(&o, batch);
+        });
+    }
+
+    /// Brings the library's records up to what was done with the files. If that fails, the next
+    /// scan does it (it knows a file by its fingerprint): told, as marks may take a while to show.
+    pub(super) async fn keep_up(
+        self: &Rc<Self>,
+        change: impl FnOnce(&Connection) -> rusqlite::Result<()> + Send + 'static,
+    ) {
+        if let Err(e) = self.writer.run(change).await {
+            self.tell(&t!("marks.couldnt_save", error = e));
         }
-        for (from, to) in &batch.moved {
-            let _ = library::moved(&self.conn, from, to);
-        }
-        batch
     }
 
     /// Says how a change went: with Undo when something was done (`step`), else only the words.

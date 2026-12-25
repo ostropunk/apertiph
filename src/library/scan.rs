@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{KEEP_MISSING_SECS, REWRITE_SECS, marks, mtime_of, now, text};
+use super::{KEEP_MISSING_SECS, REWRITE_SECS, begin, marks, mtime_of, now, text};
 use crate::folder;
 
 pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
@@ -58,6 +59,8 @@ pub fn is_away(root: &Path) -> bool {
 /// about them survives a while), unless another folder in the library still holds them.
 pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     let Some(p) = text(path) else { return Ok(()) };
+    let tx = begin(conn)?;
+    let conn = &tx;
     conn.execute("DELETE FROM roots WHERE path = ?1", [p])?;
     let others = roots(conn)?;
     let still_held = |f: &Path| others.iter().any(|r| f.starts_with(r));
@@ -69,7 +72,8 @@ pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
             forget_folder(conn, &f)?;
         }
     }
-    Ok(())
+    drop(st);
+    tx.commit()
 }
 
 fn forget_folder(conn: &Connection, folder: &str) -> rusqlite::Result<()> {
@@ -125,12 +129,33 @@ pub fn taken(path: &Path) -> Option<i64> {
     crate::info::shot(path).taken
 }
 
-struct NewFile {
-    path: String,
+/// A picture's file that is new to the library, or not as it knows it.
+struct Found {
+    path: PathBuf,
     folder: String,
     size: u64,
     mtime: i64,
     arrived: i64,
+}
+
+/// What its contents say: read without the library's lock, as it can take a while.
+struct Contents {
+    file: Found,
+    fingerprint: String,
+    taken: Option<i64>,
+    misnamed: bool,
+}
+
+/// A folder that was looked into.
+struct Looked {
+    path: String,
+    mtime: i64,
+    /// Pictures the library has here that aren't.
+    gone: Vec<String>,
+    /// Back where they were, the same file.
+    back: Vec<String>,
+    /// New or changed.
+    found: Vec<Found>,
 }
 
 /// Brings the library up to date with the folders. Only folders whose own date changed are
@@ -140,24 +165,26 @@ pub fn scan(conn: &mut Connection, full: bool) -> rusqlite::Result<ScanReport> {
     scan_with(conn, full, &HashSet::new())
 }
 
+/// Files read before they are written to the library together, and the longest they wait.
+const BATCH_FILES: usize = 200;
+const BATCH_TIME: Duration = Duration::from_secs(1);
+
 /// Like [`scan`], also looking into the folders in `force` (where a file may have changed
 /// without the folder's date changing).
-pub fn scan_with(
-    conn: &mut Connection,
-    full: bool,
-    force: &HashSet<PathBuf>,
-) -> rusqlite::Result<ScanReport> {
+///
+/// The library is locked only while something is written, a moment at a time; what was seen before
+/// is looked at again then, as Snaps itself may have moved a file meanwhile. A folder counts as
+/// seen when all of it is written: a scan that is stopped goes on from there the next time.
+pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rusqlite::Result<ScanReport> {
     let mut report = ScanReport::default();
-    let roots = roots(conn)?;
     let known_folders: HashMap<String, i64> = {
         let mut st = conn.prepare("SELECT path, mtime FROM folders")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
     };
-    let tx = conn.transaction()?;
     let mut seen: HashSet<String> = HashSet::new();
-    let mut new_files = vec![];
-    for root in &roots {
-        let mut stack = vec![root.clone()];
+    let mut looked = vec![];
+    for root in roots(conn)? {
+        let mut stack = vec![root];
         while let Some(dir) = stack.pop() {
             let Some(dir_s) = text(&dir).map(str::to_string) else { continue };
             // One that can't be read now (its disk unplugged) is gone for now, like its pictures.
@@ -170,8 +197,7 @@ pub fn scan_with(
             let changed = full || force.contains(&dir) || known_folders.get(&dir_s) != Some(&mtime);
             let mut files = vec![];
             for e in entries.flatten() {
-                let name = e.file_name();
-                if name.to_string_lossy().starts_with('.') {
+                if e.file_name().to_string_lossy().starts_with('.') {
                     continue;
                 }
                 let Ok(ft) = e.file_type() else { continue };
@@ -182,144 +208,204 @@ pub fn scan_with(
                     files.push(p);
                 }
             }
-            if !changed {
-                continue;
+            if changed {
+                looked.push(look(conn, dir_s, mtime, files)?);
             }
-            scan_folder(&tx, &dir_s, &files, &mut new_files, &mut report)?;
-            tx.execute(
-                "INSERT INTO folders (path, mtime) VALUES (?1, ?2)
-                 ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime",
-                params![dir_s, mtime],
-            )?;
         }
     }
-    // Folders that are gone.
-    for f in known_folders.keys() {
-        if !seen.contains(f) {
-            let n = tx.execute(
+    // What is gone first, so that a picture moved from any folder to any other is found as moved.
+    let gone: Vec<&String> = known_folders.keys().filter(|f| !seen.contains(*f)).collect();
+    if !gone.is_empty() || looked.iter().any(|l| !l.gone.is_empty() || !l.back.is_empty()) {
+        let tx = begin(conn)?;
+        for f in gone {
+            report.missing += tx.execute(
                 "UPDATE pictures SET missing_since = ?2 WHERE folder = ?1 AND missing_since IS NULL",
                 params![f, now()],
             )?;
-            report.missing += n;
             tx.execute("DELETE FROM folders WHERE path = ?1", [f])?;
         }
-    }
-    // New files last, so a picture moved from a folder scanned later is found as moved.
-    for nf in new_files {
-        let Ok(fp) = fingerprint(Path::new(&nf.path), nf.size) else { continue };
-        let taken = taken(Path::new(&nf.path));
-        let moved: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL LIMIT 1",
-                [&fp],
-                |r| r.get(0),
-            )
-            .optional()?;
-        match moved {
-            Some(id) => {
-                tx.execute(
-                    "UPDATE pictures SET path = ?2, folder = ?3, size = ?4, mtime = ?5, taken = ?6,
-                     missing_since = NULL WHERE id = ?1",
-                    params![id, nf.path, nf.folder, nf.size as i64, nf.mtime, taken],
+        for l in &looked {
+            for p in l.gone.iter().filter(|p| !Path::new(p).exists()) {
+                report.missing += tx.execute(
+                    "UPDATE pictures SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
+                    params![p, now()],
                 )?;
-                report.moved += 1;
             }
-            None => {
-                tx.execute(
-                    "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint, added)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![nf.path, nf.folder, nf.size as i64, nf.mtime, taken, fp, nf.arrived],
+            for p in l.back.iter().filter(|p| Path::new(p).exists()) {
+                report.added += tx.execute(
+                    "UPDATE pictures SET missing_since = NULL WHERE path = ?1 AND missing_since IS NOT NULL",
+                    [p],
                 )?;
-                report.added += 1;
-                if crate::folder::repaired_name(Path::new(&nf.path)).is_some() {
-                    report.misnamed.push(PathBuf::from(&nf.path));
-                }
             }
         }
+        tx.commit()?;
     }
-    // Gone for long, and nothing only the library knows would go with it. (Whether a picture was
-    // deleted, or its disk is in a drawer, can't be told: a marked one is kept for as long as it
-    // takes.)
-    tx.execute(
-        "DELETE FROM pictures WHERE missing_since < ?1 AND rating = 0 AND NOT favourite
-         AND NOT EXISTS (SELECT 1 FROM picture_tags WHERE picture = id)
-         AND NOT EXISTS (SELECT 1 FROM album_pictures WHERE picture = id)",
-        [now() - KEEP_MISSING_SECS],
-    )?;
-    tx.commit()?;
+    // Then the new and changed ones, some at a time, and each folder after its last.
+    let mut batch = Batch::default();
+    let mut since = Instant::now();
+    for l in looked {
+        for file in l.found {
+            debug_assert!(conn.is_autocommit(), "no lock on the library while a file is read");
+            // (One that can't be read is left for the next time its folder changes.)
+            if let Ok(fingerprint) = fingerprint(&file.path, file.size) {
+                let taken = taken(&file.path);
+                let misnamed = folder::repaired_name(&file.path).is_some();
+                batch.read.push(Contents { file, fingerprint, taken, misnamed });
+            }
+            if batch.read.len() >= BATCH_FILES || since.elapsed() > BATCH_TIME {
+                batch.write(conn, &mut report)?;
+                since = Instant::now();
+            }
+        }
+        batch.whole.push((l.path, l.mtime));
+    }
+    batch.write(conn, &mut report)?;
+    forget_long_gone(conn)?;
     Ok(report)
 }
 
-fn scan_folder(
-    tx: &rusqlite::Transaction,
-    dir: &str,
-    files: &[PathBuf],
-    new_files: &mut Vec<NewFile>,
-    report: &mut ScanReport,
-) -> rusqlite::Result<()> {
-    struct Known {
-        size: i64,
-        mtime: i64,
-        fingerprint: String,
-        missing_since: Option<i64>,
-    }
-    let known: HashMap<String, Known> = {
-        let mut st = tx.prepare(
-            "SELECT path, size, mtime, fingerprint, missing_since FROM pictures WHERE folder = ?1",
-        )?;
-        st.query_map([dir], |r| {
-            let k =
-                Known { size: r.get(1)?, mtime: r.get(2)?, fingerprint: r.get(3)?, missing_since: r.get(4)? };
-            Ok((r.get(0)?, k))
-        })?
-        .collect::<Result<_, _>>()?
-    };
-    let mut here = HashSet::new();
+/// Compares a folder's pictures with what the library has there.
+fn look(conn: &Connection, path: String, mtime: i64, files: Vec<PathBuf>) -> rusqlite::Result<Looked> {
+    /// Its size, date, and whether it is missing.
+    type Known = (i64, i64, bool);
+    let mut st = conn.prepare_cached(
+        "SELECT path, size, mtime, missing_since IS NOT NULL FROM pictures WHERE folder = ?1",
+    )?;
+    let mut known: HashMap<String, Known> = st
+        .query_map([&path], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
+        .collect::<Result<_, _>>()?;
+    let mut l = Looked { path, mtime, gone: vec![], back: vec![], found: vec![] };
     for p in files {
-        let Some(ps) = text(p) else { continue };
-        let Ok(meta) = std::fs::metadata(p) else { continue };
+        let Some(ps) = text(&p) else { continue };
+        let Ok(meta) = std::fs::metadata(&p) else { continue };
         let (size, mtime) = (meta.len(), mtime_of(&meta));
-        here.insert(ps.to_string());
-        let new_file = || NewFile {
-            path: ps.to_string(),
-            folder: dir.to_string(),
-            size,
-            mtime,
-            arrived: super::arrived_of(&meta),
-        };
-        match known.get(ps) {
-            Some(k) if k.size == size as i64 && k.mtime == mtime => {
-                if k.missing_since.is_some() {
-                    // Back where it was: the same record, shown again.
-                    tx.execute("UPDATE pictures SET missing_since = NULL WHERE path = ?1", [ps])?;
-                    report.added += 1;
+        match known.remove(ps) {
+            Some((s, m, missing)) if s == size as i64 && m == mtime => {
+                if missing {
+                    l.back.push(ps.to_string());
                 }
             }
-            Some(k) => {
-                let fp = fingerprint(p, size).unwrap_or_default();
-                let long_gone = k.missing_since.is_some_and(|t| t < now() - REWRITE_SECS);
-                if long_gone && fp != k.fingerprint {
-                    // Another picture with the name of one that is gone: not its marks.
-                    marks::give_up_path(tx, ps)?;
-                    new_files.push(new_file());
-                    continue;
-                }
-                // Changed in place: same picture, new content.
-                tx.execute(
-                    "UPDATE pictures SET size = ?2, mtime = ?3, taken = ?4, fingerprint = ?5, missing_since = NULL
-                     WHERE path = ?1",
-                    params![ps, size as i64, mtime, taken(p), fp],
-                )?;
-                report.updated += 1;
-            }
-            None => new_files.push(new_file()),
+            _ => l.found.push(Found {
+                folder: l.path.clone(),
+                size,
+                mtime,
+                arrived: super::arrived_of(&meta),
+                path: p,
+            }),
         }
     }
-    for (path, k) in &known {
-        if k.missing_since.is_none() && !here.contains(path) {
-            tx.execute("UPDATE pictures SET missing_since = ?2 WHERE path = ?1", params![path, now()])?;
-            report.missing += 1;
+    l.gone = known.into_iter().filter(|(_, (_, _, missing))| !missing).map(|(p, _)| p).collect();
+    Ok(l)
+}
+
+/// What is to be written to the library at once.
+#[derive(Default)]
+struct Batch {
+    read: Vec<Contents>,
+    /// Folders with all their pictures written, and their dates.
+    whole: Vec<(String, i64)>,
+    /// Folders where a file changed since it was looked at: not seen yet, whatever their date.
+    unsettled: HashSet<String>,
+}
+
+impl Batch {
+    fn write(&mut self, conn: &Connection, report: &mut ScanReport) -> rusqlite::Result<()> {
+        if self.read.is_empty() && self.whole.is_empty() {
+            return Ok(());
         }
+        let tx = begin(conn)?;
+        for r in self.read.drain(..) {
+            // Moved, or changed again, since it was read: the next scan has it.
+            let as_it_was = std::fs::metadata(&r.file.path)
+                .is_ok_and(|m| m.len() == r.file.size && mtime_of(&m) == r.file.mtime);
+            if as_it_was {
+                write_picture(&tx, r, report)?;
+            } else {
+                self.unsettled.insert(r.file.folder);
+            }
+        }
+        for (path, mtime) in self.whole.drain(..) {
+            let mtime = if self.unsettled.contains(&path) { 0 } else { mtime };
+            tx.execute(
+                "INSERT INTO folders (path, mtime) VALUES (?1, ?2)
+                 ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime",
+                params![path, mtime],
+            )?;
+        }
+        tx.commit()
+    }
+}
+
+fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusqlite::Result<()> {
+    let Contents { file, fingerprint, taken, misnamed } = r;
+    let Some(path) = text(&file.path) else { return Ok(()) };
+    let here: Option<(i64, String, Option<i64>)> = tx
+        .prepare_cached("SELECT id, fingerprint, missing_since FROM pictures WHERE path = ?1")?
+        .query_row([path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let mut same = None;
+    if let Some((id, known, missing_since)) = here {
+        let long_gone = missing_since.is_some_and(|t| t < now() - REWRITE_SECS);
+        if long_gone && known != fingerprint {
+            // Another picture with the name of one that is gone: not its marks.
+            marks::give_up_path(tx, path)?;
+        } else {
+            // Changed in place: the same picture, new contents.
+            same = Some(id);
+            report.updated += 1;
+        }
+    }
+    if same.is_none() {
+        same = tx
+            .prepare_cached(
+                "SELECT id FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL LIMIT 1",
+            )?
+            .query_row([&fingerprint], |r| r.get(0))
+            .optional()?;
+        report.moved += same.is_some() as usize;
+    }
+    let (size, mtime) = (file.size as i64, file.mtime);
+    match same {
+        Some(id) => {
+            tx.prepare_cached(
+                "UPDATE pictures SET path = ?2, folder = ?3, size = ?4, mtime = ?5, taken = ?6,
+                 fingerprint = ?7, missing_since = NULL WHERE id = ?1",
+            )?
+            .execute(params![id, path, file.folder, size, mtime, taken, fingerprint])?;
+        }
+        None => {
+            tx.prepare_cached(
+                "INSERT INTO pictures (path, folder, size, mtime, taken, fingerprint, added)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(params![
+                path,
+                file.folder,
+                size,
+                mtime,
+                taken,
+                fingerprint,
+                file.arrived
+            ])?;
+            report.added += 1;
+            if misnamed {
+                report.misnamed.push(file.path);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Forgets the pictures gone for long, if nothing only the library knows would go with them.
+/// (Whether one was deleted, or its disk is in a drawer, can't be told: a marked one is kept for as
+/// long as it takes.)
+fn forget_long_gone(conn: &Connection) -> rusqlite::Result<()> {
+    const THEM: &str = "FROM pictures WHERE missing_since < ?1 AND rating = 0 AND NOT favourite
+         AND NOT EXISTS (SELECT 1 FROM picture_tags WHERE picture = id)
+         AND NOT EXISTS (SELECT 1 FROM album_pictures WHERE picture = id)";
+    let before = now() - KEEP_MISSING_SECS;
+    if conn.prepare(&format!("SELECT 1 {THEM} LIMIT 1"))?.exists([before])? {
+        conn.execute(&format!("DELETE {THEM}"), [before])?;
     }
     Ok(())
 }
