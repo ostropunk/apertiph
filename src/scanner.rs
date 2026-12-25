@@ -3,14 +3,18 @@
 use std::collections::HashSet;
 use std::path::{Component, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{RecursiveMode, Watcher};
 
 use crate::library;
 
 pub enum Command {
-    Scan { full: bool, force: Vec<PathBuf> },
+    /// Something changed in these folders.
+    Scan {
+        full: bool,
+        force: Vec<PathBuf>,
+    },
     AddRoot(PathBuf),
     RemoveRoot(PathBuf),
 }
@@ -32,8 +36,44 @@ pub struct Scanner {
 /// one scan.
 const SETTLE: Duration = Duration::from_millis(800);
 
-/// Wait this long after a scan that failed (another program has the library locked).
-const TRY_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// Wait this long after a scan that failed (another program has the library locked), and twice as long
+/// after each more, but never longer than the second: it may fail for ever (a full disk).
+const TRY_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 5000 });
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// The scans that failed since one worked.
+#[derive(Default)]
+struct Failures {
+    count: u32,
+    /// When to try again.
+    next: Option<Instant>,
+}
+
+impl Failures {
+    fn wait(&self) -> Duration {
+        let doubled = 2u32.saturating_pow(self.count.saturating_sub(1));
+        TRY_AGAIN.saturating_mul(doubled).min(LONGEST_WAIT)
+    }
+
+    /// Another one failed. Whether it is the first.
+    fn add(&mut self) -> bool {
+        self.count += 1;
+        self.next = Some(Instant::now() + self.wait());
+        self.count == 1
+    }
+
+    /// Something changed in the folders: no reason to think that it works now, but the user may wait
+    /// for the new pictures. As soon as after the first failure, however many changes there are.
+    fn folders_changed(&mut self) {
+        if let Some(next) = &mut self.next {
+            *next = (*next).min(Instant::now() + TRY_AGAIN);
+        }
+    }
+
+    fn time_left(&self) -> Option<Duration> {
+        self.next.map(|next| next.saturating_duration_since(Instant::now()))
+    }
+}
 
 fn hidden(p: &std::path::Path) -> bool {
     p.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
@@ -89,10 +129,10 @@ impl Scanner {
                 };
                 rewatch(&conn);
                 let mut pending: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
-                let mut failed = false;
+                let mut failures = Failures::default();
                 loop {
                     let cmd = if pending.is_some() {
-                        match rx.recv_timeout(if failed { TRY_AGAIN } else { SETTLE }) {
+                        match rx.recv_timeout(failures.time_left().unwrap_or(SETTLE)) {
                             Ok(c) => Some(c),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -108,6 +148,7 @@ impl Scanner {
                             let p = pending.get_or_insert_with(|| (false, HashSet::new()));
                             p.0 |= full;
                             p.1.extend(force);
+                            failures.folders_changed();
                         }
                         Some(Command::AddRoot(path)) => {
                             if let Err(e) = library::add_root(&conn, &path) {
@@ -116,6 +157,7 @@ impl Scanner {
                             rewatch(&conn);
                             let _ = etx.send_blocking(Event::Changed);
                             pending.get_or_insert_with(|| (false, HashSet::new()));
+                            failures = Failures::default();
                         }
                         Some(Command::RemoveRoot(path)) => {
                             if let Err(e) = library::remove_root(&conn, &path) {
@@ -123,6 +165,7 @@ impl Scanner {
                             }
                             rewatch(&conn);
                             let _ = etx.send_blocking(Event::Changed);
+                            failures = Failures::default();
                         }
                         None => {
                             let (full, force) = pending.take().unwrap_or_default();
@@ -140,12 +183,12 @@ impl Scanner {
                             }
                             match result {
                                 Ok(()) => {
-                                    failed = false;
+                                    failures = Failures::default();
                                 }
                                 // What was asked for is still to be done; said once.
                                 Err(e) => {
                                     pending = Some((full, force));
-                                    if !std::mem::replace(&mut failed, true) {
+                                    if failures.add() {
                                         let _ = etx.send_blocking(Event::Error(e.to_string()));
                                     }
                                 }
@@ -206,6 +249,58 @@ mod tests {
         }
         assert_eq!(told, ["busy", "changed", "misnamed", "error"]);
         assert!(library::known(&conn, &root.join("a.png")).unwrap());
+    }
+
+    #[test]
+    fn the_wait_after_failures_grows_to_some_minutes() {
+        let wait = |count| Failures { count, next: None }.wait();
+        assert_eq!([1, 2, 3].map(wait), [TRY_AGAIN, TRY_AGAIN * 2, TRY_AGAIN * 4]);
+        assert_eq!([12, 40, u32::MAX].map(wait), [LONGEST_WAIT; 3]);
+        // A change in the folders shortens a long one, and many changes don't put it off.
+        let mut failures = Failures { count: 11, next: None };
+        failures.add();
+        assert!(failures.time_left().unwrap() > TRY_AGAIN * 2);
+        failures.folders_changed();
+        let next = failures.next.unwrap();
+        assert!(failures.time_left().unwrap() <= TRY_AGAIN);
+        std::thread::sleep(Duration::from_millis(20));
+        failures.folders_changed();
+        assert_eq!(failures.next, Some(next));
+        assert_eq!(failures.wait(), LONGEST_WAIT, "it goes on growing from there");
+    }
+
+    /// A library that can't be written is tried less and less often, till the user changes something.
+    #[test]
+    fn a_scan_that_goes_on_failing_is_tried_less_often() {
+        let d = TempDir::new("scanner-broken");
+        let (db, root) = (d.path().join("l/library.db"), d.path().join("Pictures"));
+        std::fs::create_dir_all(&root).unwrap();
+        let conn = library::open(&db).unwrap();
+        library::add_root(&conn, &root).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON folders BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        )
+        .unwrap();
+        let (scanner, events) = Scanner::start(db);
+        let mut errors = 0;
+        let mut next_scan = || loop {
+            match events.recv_blocking().unwrap() {
+                Event::Busy(true) => return Instant::now(),
+                Event::Error(_) => errors += 1,
+                _ => {}
+            }
+        };
+        let starts: Vec<Instant> = (0..4).map(|_| next_scan()).collect();
+        let waits: Vec<Duration> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+        for (wait, times) in waits.iter().zip([1, 2, 4]) {
+            assert!(*wait >= TRY_AGAIN * times, "{waits:?}");
+        }
+        // The next wait would be 8 times as long.
+        scanner.send(Command::AddRoot(root));
+        let (asked, start) = (Instant::now(), next_scan());
+        assert!(start - asked < SETTLE + TRY_AGAIN * 2, "{:?}", start - asked);
+        assert!(next_scan() - start < TRY_AGAIN * 4, "from the beginning again");
+        assert_eq!(errors, 2, "said once, and once after that");
     }
 
     /// Another program has the library locked for longer than a scan waits: what was to be
