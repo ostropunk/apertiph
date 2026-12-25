@@ -261,7 +261,7 @@ impl LibraryView {
         }
         if let Some(f) = self.pictures.item(pos).and_then(|o| folder_of(&o)) {
             self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-            crate::organise::popup_menu(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
+            self.menu_over(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
             return;
         }
         if !self.grid_sel.is_selected(pos) {
@@ -271,12 +271,15 @@ impl LibraryView {
         self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.grid.grab_focus();
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
-        crate::organise::popup_menu(
-            cell,
-            &crate::organise::picture_menu(self.in_album(), true, misnamed),
-            x,
-            y,
-        );
+        self.menu_over(cell, &crate::organise::picture_menu(self.in_album(), true, misnamed), x, y);
+    }
+
+    /// A menu at a point of something in the grid. It belongs to the grid, not to the cell: cells
+    /// are filled anew, or go, when the list changes, also while the menu is open.
+    fn menu_over(&self, widget: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f64) {
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let Some(at) = widget.as_ref().compute_point(&self.grid, &point) else { return };
+        crate::organise::popup_menu(&self.grid, menu, at.x() as f64, at.y() as f64);
     }
 
     /// The grid's picture (or folder) with the focus.
@@ -303,12 +306,7 @@ impl LibraryView {
                 .map(|_| f.clone())
         });
         if let Some(f) = tile {
-            crate::organise::popup_menu(
-                &focus,
-                &build::folder_menu(&f.path, f.own, f.below),
-                w / 2.0,
-                h / 2.0,
-            );
+            self.menu_over(&focus, &build::folder_menu(&f.path, f.own, f.below), w / 2.0, h / 2.0);
             return true;
         }
         // None chosen: the one with the focus is, as on a right click.
@@ -318,7 +316,7 @@ impl LibraryView {
         }
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
         let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);
-        crate::organise::popup_menu(&focus, &menu, w / 2.0, h / 2.0);
+        self.menu_over(&focus, &menu, w / 2.0, h / 2.0);
         true
     }
 
@@ -357,7 +355,7 @@ fn parts(b: &gtk::Box) -> (gtk::Picture, gtk::Box, gtk::Label, gtk::Box) {
     let picture = b.first_child().and_downcast::<gtk::Picture>().unwrap();
     let tiles = picture.next_sibling().and_downcast::<gtk::Box>().unwrap();
     let label = tiles.next_sibling().and_downcast::<gtk::Label>().unwrap();
-    let marks = b.last_child().and_downcast::<gtk::Box>().unwrap();
+    let marks = label.next_sibling().and_downcast::<gtk::Box>().unwrap();
     (picture, tiles, label, marks)
 }
 
