@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fsx::Moved;
+use crate::xmp;
 use undo::Step;
 
 impl Organiser {
@@ -91,10 +92,14 @@ impl Organiser {
     fn trash(self: &Rc<Self>, targets: Vec<PathBuf>) {
         self.run_to_end(|o| async move {
             let mut removed = vec![];
+            let mut in_trash = vec![];
             let mut error = None;
             for p in targets {
                 match trash(p.clone()).await {
-                    Ok(()) => removed.push(p),
+                    Ok(files) => {
+                        in_trash.extend(files);
+                        removed.push(p);
+                    }
                     Err(e) => error = Some(e),
                 }
             }
@@ -104,7 +109,7 @@ impl Organiser {
                 Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
                 None => t!("files.trashed", pictures = count(removed.len())),
             };
-            o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
+            o.finish(&text, (!removed.is_empty()).then_some(Step::Trashed(in_trash)));
             o.changed(Change::Files { moved: vec![], removed });
         });
     }
@@ -195,12 +200,19 @@ impl Organiser {
     }
 }
 
-/// Puts one file in the desktop's trash, off the main thread (it may be in the middle of being
-/// turned).
-pub(super) async fn trash(file: PathBuf) -> Result<(), String> {
+/// Puts a picture in the desktop's trash, its sidecar with it, off the main thread (it may be in
+/// the middle of being turned). Gives the files that went there.
+pub(super) async fn trash(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
     gio::spawn_blocking(move || {
         let _alone = fsx::change_files();
-        gio::File::for_path(file).trash(gio::Cancellable::NONE).map_err(|e| e.to_string())
+        let trash = |p: &Path| gio::File::for_path(p).trash(gio::Cancellable::NONE);
+        trash(&picture).map_err(|e| e.to_string())?;
+        let sidecar = xmp::sidecar(&picture);
+        let mut gone = vec![picture];
+        if sidecar.is_file() && trash(&sidecar).is_ok() {
+            gone.push(sidecar);
+        }
+        Ok(gone)
     })
     .await
     .unwrap_or_else(|_| Err(t!("error.stumbled")))
@@ -228,13 +240,13 @@ impl Batch {
     /// Copies or moves one file.
     pub fn place(&mut self, from: PathBuf, to: PathBuf, moving: bool) {
         if !moving {
-            match fsx::copy_new(&from, &to) {
+            match xmp::copy_picture(&from, &to) {
                 Ok(()) => self.copies.push(to),
                 Err(e) => self.errors.push(e.to_string()),
             }
             return;
         }
-        match fsx::move_file(&from, &to) {
+        match xmp::move_picture(&from, &to) {
             Ok(Moved::Whole) => self.moved.push((from, to)),
             Ok(Moved::OriginalStays(e)) => {
                 self.originals_stay.push(e.to_string());

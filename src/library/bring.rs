@@ -114,11 +114,11 @@ fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<(PathBuf, Optio
     let stays = match (moving, there) {
         (false, true) => None,
         (false, false) => {
-            fsx::copy_new(from, &to).map_err(fail)?;
+            crate::xmp::copy_picture(from, &to).map_err(fail)?;
             None
         }
         (true, true) => fsx::remove_duplicate(from, &to).err(),
-        (true, false) => match fsx::move_file(from, &to).map_err(fail)? {
+        (true, false) => match crate::xmp::move_picture(from, &to).map_err(fail)? {
             Moved::Whole => None,
             Moved::OriginalStays(e) => Some(e),
         },
@@ -350,8 +350,10 @@ mod tests {
     #[test]
     fn move_takes_it_out_of_where_it_was() {
         let (_d, mut conn, lib, out) = setup("bring-move");
+        std::fs::write(out.join("shot.png.xmp"), "edits").unwrap();
         run(&mut conn, &plan("Shots", &[out.join("shot.png")], Some(How::Move), Some(&lib))).unwrap();
         assert!(!out.join("shot.png").exists() && lib.join("shot.png").exists());
+        assert!(!out.join("shot.png.xmp").exists() && lib.join("shot.png.xmp").exists());
         assert_eq!(names(&conn, "Shots"), ["shot.png"]);
     }
 

@@ -46,7 +46,7 @@ pub(super) enum Step {
         moved: Vec<(PathBuf, PathBuf)>,
         copies: Vec<PathBuf>,
     },
-    /// The pictures put in the trash.
+    /// The files put in the trash: pictures and their sidecars.
     Trashed(Vec<PathBuf>),
 }
 

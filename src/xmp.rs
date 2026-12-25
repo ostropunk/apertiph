@@ -4,15 +4,71 @@
 //! history, for one): only the rating and the tags (`xmp:Rating`, `dc:subject`) are replaced.
 //! No GTK here.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::fsx::{self, Moved};
+
 pub fn sidecar(picture: &Path) -> PathBuf {
     let mut name = picture.as_os_str().to_owned();
     name.push(".xmp");
     PathBuf::from(name)
+}
+
+/// Moves a picture (see [`fsx::move_file`]), its sidecar with it. An error means that nothing
+/// changed; so does another sidecar that has the new name.
+pub fn move_picture(from: &Path, to: &Path) -> io::Result<Moved> {
+    // The sidecar is copied first and its original goes last: stopped in the middle, or with a
+    // picture that can't go, there is one too many.
+    let copied = copy_sidecar(from, to)?;
+    let moved = fsx::move_file(from, to);
+    match &moved {
+        Ok(Moved::Whole) if copied != Copied::None => {
+            let _ = fsx::remove_duplicate(&sidecar(from), &sidecar(to));
+        }
+        Err(_) if copied == Copied::Now => {
+            let _ = fsx::remove_duplicate(&sidecar(to), &sidecar(from));
+        }
+        _ => {}
+    }
+    moved
+}
+
+/// Copies a picture (see [`fsx::copy_new`]), its sidecar with it.
+pub fn copy_picture(from: &Path, to: &Path) -> io::Result<()> {
+    let copied = copy_sidecar(from, to)?;
+    let done = fsx::copy_new(from, to);
+    if done.is_err() && copied == Copied::Now {
+        let _ = fsx::remove_duplicate(&sidecar(to), &sidecar(from));
+    }
+    done
+}
+
+#[derive(PartialEq)]
+enum Copied {
+    /// The picture has no sidecar.
+    None,
+    Now,
+    /// The very same one was there.
+    Before,
+}
+
+fn copy_sidecar(from: &Path, to: &Path) -> io::Result<Copied> {
+    let (from, to) = (sidecar(from), sidecar(to));
+    if !from.is_file() {
+        return Ok(Copied::None);
+    }
+    match fsx::copy_new(&from, &to) {
+        Ok(()) => Ok(Copied::Now),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match fsx::same_contents(&from, &to) {
+            Ok(true) => Ok(Copied::Before),
+            _ => Err(e),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// What a new sidecar starts as.
@@ -283,5 +339,35 @@ mod tests {
         assert_eq!(read(&out), (Some(5), vec!["a".to_string()]));
         assert!(out.contains("<xmp:Label>Red</xmp:Label>") && out.contains(r#"tiff:Make="Canon""#), "{out}");
         assert!(!out.contains("<xmp:Rating>"), "{out}");
+    }
+
+    /// A picture's sidecar goes where it goes, under its name, and back; never over another one.
+    #[test]
+    fn a_sidecar_goes_with_its_picture() {
+        let d = crate::testutil::TempDir::new("sidecar");
+        let p = |n: &str| d.path().join(n);
+        let there = || {
+            let mut v: Vec<String> =
+                std::fs::read_dir(d.path()).unwrap().flatten().map(|e| fsx::name_of(&e.path())).collect();
+            v.sort();
+            v
+        };
+        std::fs::write(p("a.cr2"), "picture").unwrap();
+        std::fs::write(p("a.cr2.xmp"), "history").unwrap();
+        assert!(matches!(move_picture(&p("a.cr2"), &p("b.cr2")), Ok(Moved::Whole)));
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp"]);
+        assert_eq!(std::fs::read_to_string(p("b.cr2.xmp")).unwrap(), "history");
+        copy_picture(&p("b.cr2"), &p("c.cr2")).unwrap();
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2", "c.cr2.xmp"]);
+        // The picture's name is taken: its sidecar stays too.
+        std::fs::remove_file(p("c.cr2.xmp")).unwrap();
+        assert!(move_picture(&p("b.cr2"), &p("c.cr2")).is_err());
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2"]);
+        // The sidecar's name is taken by another.
+        std::fs::write(p("d.cr2.xmp"), "of another").unwrap();
+        assert!(move_picture(&p("b.cr2"), &p("d.cr2")).is_err());
+        assert!(copy_picture(&p("b.cr2"), &p("d.cr2")).is_err());
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2", "d.cr2.xmp"]);
+        assert_eq!(std::fs::read_to_string(p("d.cr2.xmp")).unwrap(), "of another");
     }
 }
