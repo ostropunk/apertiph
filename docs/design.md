@@ -269,6 +269,9 @@ the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one libr
   only.) A file that was first copied into the library and then removed (a move to another disk) is found
   as well: the copy takes its places, and gives them back if the file comes back after all. The same file
   reached through another mount is one picture (its device and inode tell).
+  - A copy that the user puts into the album meanwhile stays there beside the file that is back.
+  - A rating, a tag or quick edits given to the copy meanwhile stay the copy's. The file that is back has
+    its own, as they were: Snaps can't tell which of the two the user means.
 - **A file that isn't there** (deleted by another program, its disk away) stays in its albums as
   "Missing", for as long as it takes; only the album shows it. **Find File…** points it out again: the
   file chosen takes its places in all albums, and its marks if it has none itself. It can also be taken

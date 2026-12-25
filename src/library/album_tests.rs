@@ -713,6 +713,52 @@ fn a_copy_gives_the_place_back() {
     }
 }
 
+/// The user does something with the copy while it stands in: taken out and put back by Undo, it still
+/// gives the place back; put into the album by the user, it stays beside the other.
+#[test]
+fn a_copy_that_stands_in_can_be_taken_out_or_kept() {
+    let s = setup("album-stand-in-user");
+    let (own, copy) = (s.out.join("shot.png"), s.lib.join("copy.png"));
+    let copies = std::slice::from_ref(&copy);
+    let id = s.add("Trip", &[own.clone(), s.out.join("other.png")]);
+    std::fs::copy(&own, &copy).unwrap();
+    s.scan();
+    let (before, away) = (s.shown(View::Album(id)), s.d.path().join("away.png"));
+    let is_away = |yes: bool| {
+        let (from, to) = if yes { (&own, &away) } else { (&away, &own) };
+        std::fs::rename(from, to).unwrap();
+        s.scan();
+    };
+    // Undone while the original is away, and after it is back.
+    for is_back_first in [false, true] {
+        is_away(true);
+        assert!(s.paths(View::Album(id)).contains(&copy));
+        let places = album_places(&s.conn, id, copies).unwrap();
+        remove_from_album(&s.conn, id, copies).unwrap();
+        if is_back_first {
+            is_away(false);
+        }
+        put_back_in_album(&s.conn, id, &places).unwrap();
+        if is_back_first {
+            s.scan();
+        } else {
+            is_away(false);
+        }
+        assert_eq!(s.shown(View::Album(id)), before, "back first: {is_back_first}");
+    }
+    is_away(true);
+    assert_eq!(s.add("Trip", copies), id);
+    let shown = s.paths(View::Album(id));
+    assert!(shown.len() == 2 && shown.contains(&copy), "{shown:?}");
+    assert_eq!(albums(&s.conn).unwrap()[0].count, 2);
+    for _ in 0..2 {
+        is_away(false);
+        let shown = s.paths(View::Album(id));
+        assert!(shown.len() == 3 && shown.contains(&copy) && shown.contains(&own), "{shown:?}");
+        is_away(true);
+    }
+}
+
 /// Another file has its name now, and it comes back beside that under a new one: a scan finds it. Where
 /// none looks, the user does.
 #[test]

@@ -956,7 +956,13 @@ fn changes_wait_for_the_lock_and_reading_never_does() {
         ("rating", &|c| set_rating(c, &p, 3).map(drop)),
         ("tag", &|c| add_tag(c, &p, "Cat").map(drop)),
         ("album", &|c| add_to_album(c, album, &p).map(drop)),
-        ("back in the album", &|c| put_back_in_album(c, album, &[(p[0].clone(), 1)])),
+        ("back in the album", &|c| {
+            put_back_in_album(
+                c,
+                album,
+                &[AlbumPlace { path: p[0].clone(), position: 1, stands_in_for: None }],
+            )
+        }),
         ("moved", &|c| moved(c, &p[0], &p[0])),
         ("missing", &|c| mark_missing(c, &p).and_then(|()| came_back(c, &p))),
         ("folder", &|c| remove_root(c, Path::new("/nowhere"))),

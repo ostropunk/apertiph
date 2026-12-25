@@ -40,7 +40,7 @@ pub(super) enum Step {
     /// The pictures taken out, with their places in it.
     OutOfAlbum {
         album: i64,
-        places: Vec<(PathBuf, i64)>,
+        places: Vec<library::AlbumPlace>,
     },
     /// A missing picture's places in albums went to the file the user pointed out.
     PointedTo(library::PointedOut),
@@ -256,7 +256,7 @@ impl Organiser {
                 self.write(take_out, move |o, r| done(o, r, vec![]));
             }
             Step::OutOfAlbum { album, places } => {
-                let paths = paths_of(&places);
+                let paths = places.iter().map(|p| p.path.clone()).collect();
                 let put_back = move |c: &Connection| library::put_back_in_album(c, album, &places);
                 self.write(put_back, move |o, r| done(o, r, paths));
             }
@@ -554,7 +554,8 @@ mod tests {
             library::set_rating(&conn, std::slice::from_ref(&path), 4).unwrap();
             o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
             // Its album is gone.
-            o.tell_done("out", Step::OutOfAlbum { album: 77, places: vec![(path.clone(), 1)] });
+            let place = library::AlbumPlace { path: path.clone(), position: 1, stands_in_for: None };
+            o.tell_done("out", Step::OutOfAlbum { album: 77, places: vec![place] });
             // The library can't keep edits any more.
             o.tell_done("edited", Step::Edited { path: path.clone(), before: None });
             conn.execute_batch(

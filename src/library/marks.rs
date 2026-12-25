@@ -302,40 +302,65 @@ pub fn append_to_album(tx: &Connection, album: i64, paths: &[PathBuf]) -> rusqli
         let Some(id) = id_of(tx, p)? else { continue };
         if st.execute(params![album, id])? > 0 {
             added.push(p.clone());
+        } else {
+            keep_beside_original(tx, album, id)?;
         }
     }
     Ok(added)
 }
 
+/// The user puts a picture into an album where it only stands in for a missing one: it is to stay when that
+/// is back. Each has a place of its own from now on, and the missing one's doesn't show.
+fn keep_beside_original(tx: &Connection, album: i64, copy: i64) -> rusqlite::Result<()> {
+    for sql in [
+        "INSERT OR IGNORE INTO album_pictures (album, picture, position)
+         SELECT album, stands_in_for, position FROM album_pictures
+         WHERE album = ?1 AND picture = ?2 AND stands_in_for IS NOT NULL",
+        "UPDATE album_pictures SET stands_in_for = NULL
+         WHERE album = ?1 AND picture = ?2 AND stands_in_for IS NOT NULL",
+    ] {
+        tx.prepare_cached(sql)?.execute([album, copy])?;
+    }
+    Ok(())
+}
+
+/// A picture's place in an album.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AlbumPlace {
+    pub path: PathBuf,
+    pub position: i64,
+    /// The missing picture (its id) whose place it is, until that is back.
+    pub stands_in_for: Option<i64>,
+}
+
 /// Where these pictures are in an album (for putting them back after taking them out).
-pub fn album_places(
-    conn: &Connection,
-    album: i64,
-    paths: &[PathBuf],
-) -> rusqlite::Result<Vec<(PathBuf, i64)>> {
+pub fn album_places(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<AlbumPlace>> {
     let mut st = conn.prepare_cached(
-        "SELECT ap.position FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+        "SELECT ap.position, ap.stands_in_for FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
          WHERE ap.album = ?1 AND p.path = ?2",
     )?;
     let mut out = vec![];
-    for p in paths {
-        if let Some(pos) = st.query_row(params![album, p.to_string_lossy()], |r| r.get(0)).optional()? {
-            out.push((p.clone(), pos));
-        }
+    for path in paths {
+        let place = |r: &rusqlite::Row| {
+            Ok(AlbumPlace { path: path.clone(), position: r.get(0)?, stands_in_for: r.get(1)? })
+        };
+        out.extend(st.query_row(params![album, path.to_string_lossy()], place).optional()?);
     }
     Ok(out)
 }
 
 /// Puts pictures back into an album where they were.
-pub fn put_back_in_album(conn: &Connection, album: i64, places: &[(PathBuf, i64)]) -> rusqlite::Result<()> {
+pub fn put_back_in_album(conn: &Connection, album: i64, places: &[AlbumPlace]) -> rusqlite::Result<()> {
     let tx = begin(conn)?;
     {
+        // (A missing picture that was forgotten since is not coming back.)
         let mut st = tx.prepare_cached(
-            "INSERT OR IGNORE INTO album_pictures (album, picture, position) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO album_pictures (album, picture, position, stands_in_for)
+             VALUES (?1, ?2, ?3, (SELECT id FROM pictures WHERE id = ?4))",
         )?;
-        for (p, pos) in places {
-            if let Some(id) = id_of(&tx, p)? {
-                st.execute(params![album, id, pos])?;
+        for place in places {
+            if let Some(id) = id_of(&tx, &place.path)? {
+                st.execute(params![album, id, place.position, place.stands_in_for])?;
             }
         }
     }

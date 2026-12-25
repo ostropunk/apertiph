@@ -95,7 +95,7 @@ One row for each picture in an album: an album only points to pictures.
 | `album` | INTEGER | the album, `albums.id`. Never empty |
 | `picture` | INTEGER | the picture, `pictures.id`. Never empty |
 | `position` | INTEGER | its place: the lowest number was put in first. There can be gaps. An export lists an album in this order; the window sorts by what is chosen there. Never empty |
-| `stands_in_for` | INTEGER | the picture, `pictures.id`, that has gone missing and whose place this copy of it has until it is back. Empty for all others |
+| `stands_in_for` | INTEGER | the picture, `pictures.id`, that has gone missing and whose place this copy of it has until it is back. What the copy is given meanwhile (a rating, a tag) stays the copy's. Empty for all others, also for a copy that the user put into the album |
 
 ### `edits`
 
