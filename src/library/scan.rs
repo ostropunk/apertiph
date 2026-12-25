@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{KEEP_MISSING_SECS, mtime_of, now, text};
+use super::{KEEP_MISSING_SECS, REWRITE_SECS, marks, mtime_of, now, text};
 use crate::folder;
 
 pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
@@ -242,11 +242,22 @@ fn scan_folder(
     new_files: &mut Vec<NewFile>,
     report: &mut ScanReport,
 ) -> rusqlite::Result<()> {
-    let known: HashMap<String, (i64, i64, bool)> = {
-        let mut st = tx
-            .prepare("SELECT path, size, mtime, missing_since IS NOT NULL FROM pictures WHERE folder = ?1")?;
-        st.query_map([dir], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
-            .collect::<Result<_, _>>()?
+    struct Known {
+        size: i64,
+        mtime: i64,
+        fingerprint: String,
+        missing_since: Option<i64>,
+    }
+    let known: HashMap<String, Known> = {
+        let mut st = tx.prepare(
+            "SELECT path, size, mtime, fingerprint, missing_since FROM pictures WHERE folder = ?1",
+        )?;
+        st.query_map([dir], |r| {
+            let k =
+                Known { size: r.get(1)?, mtime: r.get(2)?, fingerprint: r.get(3)?, missing_since: r.get(4)? };
+            Ok((r.get(0)?, k))
+        })?
+        .collect::<Result<_, _>>()?
     };
     let mut here = HashSet::new();
     for p in files {
@@ -254,17 +265,31 @@ fn scan_folder(
         let Ok(meta) = std::fs::metadata(p) else { continue };
         let (size, mtime) = (meta.len(), mtime_of(&meta));
         here.insert(ps.to_string());
+        let new_file = || NewFile {
+            path: ps.to_string(),
+            folder: dir.to_string(),
+            size,
+            mtime,
+            arrived: super::arrived_of(&meta),
+        };
         match known.get(ps) {
-            Some(&(s, m, missing)) if s == size as i64 && m == mtime => {
-                if missing {
+            Some(k) if k.size == size as i64 && k.mtime == mtime => {
+                if k.missing_since.is_some() {
                     // Back where it was: the same record, shown again.
                     tx.execute("UPDATE pictures SET missing_since = NULL WHERE path = ?1", [ps])?;
                     report.added += 1;
                 }
             }
-            Some(_) => {
-                // Changed in place: same picture, new content.
+            Some(k) => {
                 let fp = fingerprint(p, size).unwrap_or_default();
+                let long_gone = k.missing_since.is_some_and(|t| t < now() - REWRITE_SECS);
+                if long_gone && fp != k.fingerprint {
+                    // Another picture with the name of one that is gone: not its marks.
+                    marks::give_up_path(tx, ps)?;
+                    new_files.push(new_file());
+                    continue;
+                }
+                // Changed in place: same picture, new content.
                 tx.execute(
                     "UPDATE pictures SET size = ?2, mtime = ?3, taken = ?4, fingerprint = ?5, missing_since = NULL
                      WHERE path = ?1",
@@ -272,17 +297,11 @@ fn scan_folder(
                 )?;
                 report.updated += 1;
             }
-            None => new_files.push(NewFile {
-                path: ps.to_string(),
-                folder: dir.to_string(),
-                size,
-                mtime,
-                arrived: super::arrived_of(&meta),
-            }),
+            None => new_files.push(new_file()),
         }
     }
-    for (path, &(_, _, missing)) in &known {
-        if !missing && !here.contains(path) {
+    for (path, k) in &known {
+        if k.missing_since.is_none() && !here.contains(path) {
             tx.execute("UPDATE pictures SET missing_since = ?2 WHERE path = ?1", params![path, now()])?;
             report.missing += 1;
         }

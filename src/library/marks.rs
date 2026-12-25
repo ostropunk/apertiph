@@ -331,14 +331,31 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
     }))
 }
 
-/// Snaps moved or renamed a picture: the record follows it (with its marks).
+/// A picture that is gone keeps its record and marks, but not its path: another one has that now.
+/// If it comes back, a scan finds it by its fingerprint. (What it gets instead starts with no
+/// `/`, so it is no file's path.)
+pub(super) fn give_up_path(conn: &Connection, path: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE pictures SET path = 'missing:' || id || ':' || path, folder = '',
+         missing_since = COALESCE(missing_since, ?2) WHERE path = ?1",
+        params![path, now()],
+    )?;
+    Ok(())
+}
+
+/// Snaps moved or renamed a picture: the record follows it (with its marks). A trashed picture
+/// that had the new name before keeps its own.
 pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
     let folder = to.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    if from != to {
+        give_up_path(&tx, &to.to_string_lossy())?;
+    }
+    tx.execute(
         "UPDATE pictures SET path = ?2, folder = ?3 WHERE path = ?1",
         params![from.to_string_lossy(), to.to_string_lossy(), folder],
     )?;
-    Ok(())
+    tx.commit()
 }
 
 /// Snaps put pictures in the trash: missing from now (their marks kept a while, in case they

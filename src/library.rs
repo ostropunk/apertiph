@@ -33,6 +33,10 @@ use rusqlite::Connection;
 /// How long a picture that disappeared is remembered, in case it comes back from a move.
 pub const KEEP_MISSING_SECS: i64 = 30 * 24 * 3600;
 
+/// A file gone for less than this, and there again with other contents, is the same picture: some
+/// programs save by deleting the old file first. After it, it is another with the same name.
+pub const REWRITE_SECS: i64 = 60;
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }

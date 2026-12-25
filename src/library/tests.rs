@@ -526,3 +526,48 @@ fn library_in_memory_works() {
     assert!(roots(&conn).unwrap().is_empty());
     assert_eq!(create_album(&conn, "Trip").unwrap(), Some(1));
 }
+
+/// Trash b, then rename a to b: a keeps its marks, and b its own, should it come back.
+#[test]
+fn a_new_name_brings_no_marks_of_the_picture_that_had_it() {
+    let (_d, mut conn, p) = three("lib-name-taken");
+    set_rating(&conn, &p[..1], 2).unwrap();
+    set_rating(&conn, &p[1..2], 5).unwrap();
+    add_tag(&conn, &p[1..2], "Cat").unwrap();
+    let trashed = std::fs::read(&p[1]).unwrap();
+    std::fs::remove_file(&p[1]).unwrap();
+    mark_missing(&conn, &p[1..2]).unwrap();
+    std::fs::rename(&p[0], &p[1]).unwrap();
+    moved(&conn, &p[0], &p[1]).unwrap();
+    scan(&mut conn, true).unwrap();
+    let m = marks(&conn, &p[1]).unwrap().unwrap();
+    assert_eq!((m.rating, m.tags.len()), (2, 0));
+    // The trashed one, back under another name.
+    let back = p[1].with_file_name("back.png");
+    std::fs::write(&back, trashed).unwrap();
+    scan(&mut conn, true).unwrap();
+    let m = marks(&conn, &back).unwrap().unwrap();
+    assert_eq!((m.rating, m.tags), (5, vec!["Cat".to_string()]));
+}
+
+/// A download with the name of a picture trashed before has no marks; one that a program saved
+/// by deleting it first keeps them.
+#[test]
+fn only_the_same_picture_gets_its_marks_back() {
+    let (_d, mut conn, p) = three("lib-same-name");
+    set_rating(&conn, &p, 5).unwrap();
+    std::fs::remove_file(&p[0]).unwrap();
+    std::fs::remove_file(&p[1]).unwrap();
+    scan(&mut conn, true).unwrap();
+    conn.execute(
+        "UPDATE pictures SET missing_since = missing_since - 3600 WHERE path = ?1",
+        [p[0].to_string_lossy()],
+    )
+    .unwrap();
+    for x in &p[..2] {
+        RgbaImage::from_pixel(30, 30, Rgba([9, 9, 9, 255])).save(x).unwrap();
+    }
+    scan(&mut conn, true).unwrap();
+    let rating = |x: &Path| marks(&conn, x).unwrap().unwrap().rating;
+    assert_eq!((rating(&p[0]), rating(&p[1]), rating(&p[2])), (0, 5, 5));
+}
