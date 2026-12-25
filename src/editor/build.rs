@@ -233,17 +233,25 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
             (large, t!("edit.large_letter"), t!("edit.large")),
         ],
     );
-    let row = adw::WrapBox::builder().child_spacing(12).line_spacing(6).align(0.5).hexpand(true).build();
+    let row = adw::WrapBox::builder()
+        .child_spacing(12)
+        .line_spacing(6)
+        .align(0.5)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
     [&covers, &forms, &crop_shapes, &colours, &sizes].iter().for_each(|b| row.append(*b));
     row.append(&crop_size);
     // Always as high, so the picture stays where it is when they change.
     let options = bar();
     options.append(&row);
+    delete.set_valign(gtk::Align::Center);
     options.append(&delete);
     let tool_bar = bar();
     tool_bar.append(&undo);
     tool_bar.append(&redo);
     tools.set_hexpand(true);
+    tools.set_valign(gtk::Align::Center);
     tool_bar.append(&tools);
 
     let toolbar = adw::ToolbarView::new();

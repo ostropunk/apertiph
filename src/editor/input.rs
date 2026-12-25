@@ -185,8 +185,8 @@ impl Editor {
         drag.connect_drag_begin(move |g, x, y| {
             let Some(e) = weak.upgrade() else { return };
             e.widgets.canvas.grab_focus();
-            let device = g.current_event_device();
-            let is_touch = device.is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
+            let event = g.current_event().map(|event| event.event_type());
+            let is_touch = matches!(event, Some(gdk::EventType::TouchBegin | gdk::EventType::TouchUpdate));
             let drag = e.drag_from(x, y, is_touch);
             e.dragging.set(drag.is_some());
             *c.borrow_mut() = drag;
