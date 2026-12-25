@@ -1,7 +1,17 @@
 //! The file actions, only when asked: rename, copy or move to a folder, move to the trash.
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
 use undo::Step;
+
+/// As long as the window may stand still without anybody taking it for stuck.
+const A_BLINK: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// For the tests: a disk this slow (ms).
+#[cfg(test)]
+pub static TRASH_TAKES: AtomicU64 = AtomicU64::new(0);
 
 impl Organiser {
     pub(super) fn copy_or_move(self: &Rc<Self>, targets: Vec<PathBuf>, moving: bool) {
@@ -83,19 +93,14 @@ impl Organiser {
         };
         let body = tn!("files.trash_body", targets.len());
         let (weak, window) = (Rc::downgrade(self), self.window.clone());
-        glib::spawn_future_local(async move {
+        // Before the next key is read, both when it asks and when it is answered: a quick hand's Return
+        // is for the question, and its Right goes on from the next picture, not from this one.
+        glib::MainContext::default().spawn_local_with_priority(glib::Priority::HIGH, async move {
             if !ui::confirm(&window, &heading, &body, &t!("menu.trash"), ui::Return::Confirms).await {
                 return;
             }
+            let (removed, error) = in_a_blink_or_later(move || trash(targets)).await.unwrap_or_default();
             let Some(o) = weak.upgrade() else { return };
-            let mut removed = vec![];
-            let mut error = None;
-            for p in targets {
-                match gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await {
-                    Ok(()) => removed.push(p),
-                    Err(e) => error = Some(e.to_string()),
-                }
-            }
             let _ = library::mark_missing(&o.conn, &removed);
             let text = match &error {
                 Some(e) => t!("files.trashed_error", pictures = which(&removed, removed.len()), error = e),
@@ -178,6 +183,33 @@ impl Organiser {
         self.tell_done(text, Step::Moved(moved.clone()));
         self.changed(Change::Files { moved, removed: vec![] });
     }
+}
+
+/// Puts files in the trash: those that went, and the last error.
+fn trash(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Option<String>) {
+    let mut removed = vec![];
+    let mut error = None;
+    #[cfg(test)]
+    std::thread::sleep(std::time::Duration::from_millis(TRASH_TAKES.load(Ordering::Relaxed)));
+    for p in paths {
+        match gio::File::for_path(&p).trash(gio::Cancellable::NONE) {
+            Ok(()) => removed.push(p),
+            Err(e) => error = Some(e.to_string()),
+        }
+    }
+    (removed, error)
+}
+
+/// Does `work` off the main thread. What is done in a blink is waited for, and nothing else happens
+/// meanwhile; the rest is told later. None: it panicked.
+async fn in_a_blink_or_later<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let working = gio::spawn_blocking(move || drop(tell.send(work())));
+    if let Ok(done) = told.recv_timeout(A_BLINK) {
+        return Some(done);
+    }
+    working.await.ok()?;
+    told.try_recv().ok()
 }
 
 /// What a batch of file actions says: `all` when every one went, else the first error, with how

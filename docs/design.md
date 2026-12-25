@@ -115,7 +115,8 @@ the library: Snaps then is just a viewer.
     focus.
   - After the user's own Delete, the next picture has the focus and is chosen (the one before, after
     the last), as if it had been clicked. Not after one that failed, in whole or in part, or was
-    cancelled.
+    cancelled. Keys pressed right after the answer wait for that, unless the trash takes more than
+    0.3 s.
   - When the picture goes otherwise (rated out of the filter, taken out of the album, gone from the
     disk), the next one gets the focus but isn't chosen: an action does nothing until the user has
     chosen or moved ("Choose a picture first"). If the picture comes back before that, so does its

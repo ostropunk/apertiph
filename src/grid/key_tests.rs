@@ -489,3 +489,29 @@ fn keys_count_once_in_what_is_open_in_another() {
         assert_ne!(row.selected(), before);
     });
 }
+
+/// A quick hand: after the answer, each key is for what is chosen then, or for nothing.
+#[test]
+fn keys_right_after_an_answer_go_on_from_the_next_picture() {
+    at_the_keys(async |k| {
+        // From one key every 10 ms, and from a disk that takes its time to one that takes too long.
+        for (ms, disk) in [(10, 0), (30, 0), (30, 60), (50, 60), (90, 0), (90, 120), (30, 600)] {
+            crate::organise::TRASH_TAKES.store(disk, std::sync::atomic::Ordering::Relaxed);
+            k.choose(2).await;
+            let tap = |key: &str| format!("-k {key} -s {ms} ");
+            let keys: String = ["Delete", "Return", "Right", "Delete", "Return"].map(tap).concat();
+            k.keys(&keys).await;
+            glib::timeout_future(A_MOMENT).await;
+            // (The keys may be too quick for the second question, or there before its button.)
+            let gone = k.gone();
+            assert!(disk > 300 || gone == [2, 4] || gone == [2] && ms < 50, "{ms}, {disk}: {gone:?}");
+            if k.question().is_some() {
+                k.press("Escape").await;
+            }
+            for _ in gone {
+                k.keys("-P ctrl -k z -p ctrl").await;
+            }
+            assert!(k.gone().is_empty());
+        }
+    });
+}

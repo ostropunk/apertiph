@@ -3,6 +3,8 @@
 
 mod albums;
 mod files;
+#[cfg(test)]
+pub use files::TRASH_TAKES;
 mod naming;
 mod send;
 mod tags;
