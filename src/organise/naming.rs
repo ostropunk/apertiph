@@ -519,7 +519,7 @@ fn add_imported(conn: &Connection, arrived: &[PathBuf], album: Option<&str>) -> 
 /// JPEG, without its metadata.
 fn export_one(from: &Path, to: &Path, size: u32) -> Result<(), String> {
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        fsx::make_folder(dir).map_err(|e| e.to_string())?;
     }
     if size == 0 {
         return fsx::copy_new(from, to).map_err(|e| e.to_string());
@@ -528,11 +528,11 @@ fn export_one(from: &Path, to: &Path, size: u32) -> Result<(), String> {
     if img.width().max(img.height()) > size {
         img = img.resize(size, size, image::imageops::FilterType::Lanczos3);
     }
-    let file = std::fs::File::create_new(to).map_err(|e| e.to_string())?;
-    let mut out = std::io::BufWriter::new(file);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+    let mut jpeg = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
         .encode_image(&img.to_rgb8())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    fsx::write_new(to, &jpeg).map_err(|e| e.to_string())
 }
 
 impl Naming {
@@ -704,6 +704,41 @@ mod tests {
         assert_eq!(parse_date(" 2024-05-01 14:03 "), Some(d(2024, 5, 1, 14, 3)));
         assert_eq!(parse_date("2024-13-01"), None);
         assert_eq!(parse_date("yesterday"), None);
+    }
+
+    /// No room for all of it on the disk, a little or a lot short: an error, and no broken file.
+    /// (In a process of its own: what the limit is on is all its files.)
+    #[test]
+    fn an_export_without_room_fails_whole() {
+        let d = crate::testutil::TempDir::new("export-room");
+        let (from, to) = (d.path().join("a.png"), d.path().join("out/a.jpg"));
+        let pixel = |x: u32, y: u32| image::Rgb([(x * y) as u8, (x ^ y) as u8, (x + y) as u8]);
+        let picture = image::RgbImage::from_fn(300, 200, pixel);
+        if let Some(limit) = std::env::var_os("SNAPS_TEST_LIMIT") {
+            let bytes: libc::rlim_t = limit.to_str().unwrap().parse().unwrap();
+            let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+            picture.save(&from).unwrap();
+            // SAFETY: two plain calls; writing too much is then an error, not a signal.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let done = export_one(&from, &to, 1280);
+            let left = std::fs::read_dir(to.parent().unwrap()).unwrap().count();
+            assert_eq!((done.is_ok(), left), if bytes > 1_000_000 { (true, 1) } else { (false, 0) });
+            return;
+        }
+        picture.save(&from).unwrap();
+        export_one(&from, &to, 1280).unwrap();
+        let whole = std::fs::metadata(&to).unwrap().len();
+        for limit in [10_000_000, whole - 1000, whole / 2] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "organise::naming::tests::an_export_without_room_fails_whole"])
+                .env("SNAPS_TEST_LIMIT", limit.to_string())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{limit}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]

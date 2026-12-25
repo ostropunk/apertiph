@@ -160,6 +160,14 @@ pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     part.becomes_new(to)
 }
 
+/// Writes a new file, onto the disk. Never over a file that is there; it has its name only once
+/// it is whole.
+pub fn write_new(to: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut part = Part::beside(to)?;
+    part.file.write_all(bytes)?;
+    part.becomes_new(to)
+}
+
 /// Replaces `path` with `bytes` in one step: a new file next to it, renamed over it, so an
 /// interruption leaves the old file whole. The new file gets `mode`, else the old file's
 /// permissions (a new one the usual), and the old file's extended attributes.
@@ -427,6 +435,7 @@ mod tests {
         let d = TempDir::new("fsx-fail");
         // Reading a folder fails, once it is open.
         assert!(copy_new(d.path(), &d.path().join("x")).is_err());
+        assert!(write_new(&d.path().join("no/folder"), b"x").is_err());
         assert!(names(d.path()).is_empty());
     }
 
@@ -439,6 +448,7 @@ mod tests {
         std::os::unix::fs::symlink("nowhere", &link).unwrap();
         assert_eq!(move_file(&a, &link).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(copy_new(&a, &link).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(write_new(&link, b"x").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert!(a.exists());
         assert_eq!(names(d.path()), ["a", "link"]);
     }
