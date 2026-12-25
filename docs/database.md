@@ -215,9 +215,9 @@ ones, a tag each; long paths and quick edits take more).
 | before going back to another | all for 30 days; then as those before an upgrade |
 | a damaged library, as it was | the last 3 |
 
-- That is 20 at the most, or about 140 MB with 20,000 pictures, and those from the last 30 days of going
-  back. There is no limit to their number, as each may hold work that is nowhere else: ten a day for a month
-  would be 2 GB more.
+- That is 24 at the most, or about 170 MB with 20,000 pictures, and with them those from the last 30 days of
+  going back. There is no limit to the number of these, as each may hold work that is nowhere else: ten a day
+  for a month would be 2 GB more.
 - Going back makes none if there is a backup of any kind that holds the same as the present library. That
   one is then kept for 30 days from that day, whatever its kind; its file's date tells the day.
 - The newest good one never goes, however old it is.
