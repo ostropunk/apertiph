@@ -67,6 +67,20 @@ impl LibraryView {
                 v.tab_chosen(tab);
             }
         });
+        // What is shown in the grid's place, or a button there, changed: the focus follows, once it
+        // is on screen (a widget that isn't can't take it).
+        let weak = Rc::downgrade(self);
+        let changed = move || {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(v) = weak.upgrade() {
+                    v.keep_focus();
+                }
+            });
+        };
+        let c = changed.clone();
+        self.stack.connect_visible_child_notify(move |_| c());
+        self.new_album.connect_visible_notify(move |_| changed());
         // As many columns as fit, and no more: GTK keeps about 32 rows of `max-columns` cells
         // alive, and with room for 30 columns a folder's every picture got a cell at once.
         if let Some(adj) = self.grid.hadjustment() {

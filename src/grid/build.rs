@@ -19,9 +19,11 @@ pub(super) struct Widgets {
     pub busy: adw::Spinner,
     pub remove_button: gtk::Button,
     pub empty_folder: adw::StatusPage,
+    pub new_album: gtk::Button,
     pub welcome_button: gtk::Button,
     pub pictures_dir: Option<PathBuf>,
     pub tabs: adw::ViewStack,
+    pub switcher: adw::ViewSwitcher,
     pub side_page: adw::NavigationPage,
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
@@ -136,6 +138,15 @@ pub(super) fn widgets() -> Widgets {
         .title(t!("empty.here"))
         .description(t!("empty.folder_note"))
         .build();
+    // On the Albums tab without albums.
+    let new_album = gtk::Button::builder()
+        .label(t!("menu.new_album"))
+        .action_name("library.new-album")
+        .halign(gtk::Align::Center)
+        .css_classes(["pill"])
+        .visible(false)
+        .build();
+    empty_folder.set_child(Some(&new_album));
 
     let stack = gtk::Stack::new();
     stack.add_named(&welcome, Some("welcome"));
@@ -206,9 +217,11 @@ pub(super) fn widgets() -> Widgets {
         busy,
         remove_button,
         empty_folder,
+        new_album,
         welcome_button,
         pictures_dir,
         tabs,
+        switcher,
         side_page,
         menu_button,
         rotate,

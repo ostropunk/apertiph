@@ -97,6 +97,8 @@ pub struct LibraryView {
     remove_button: gtk::Button,
     remove_action: gio::SimpleAction,
     empty_folder: adw::StatusPage,
+    /// On the empty page, while there are no albums.
+    new_album: gtk::Button,
     welcome_button: gtk::Button,
     grid_focused: Cell<bool>,
     /// What the grid shows, and its name.
@@ -116,6 +118,7 @@ pub struct LibraryView {
     /// each tab showed last.
     tab: Cell<Tab>,
     tabs: adw::ViewStack,
+    switcher: adw::ViewSwitcher,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
     /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
@@ -154,9 +157,11 @@ impl LibraryView {
             busy,
             remove_button,
             empty_folder,
+            new_album,
             welcome_button,
             pictures_dir,
             tabs,
+            switcher,
             side_page,
             menu_button,
             rotate,
@@ -185,6 +190,7 @@ impl LibraryView {
             remove_button,
             remove_action: gio::SimpleAction::new("remove-folder", None),
             empty_folder,
+            new_album,
             welcome_button,
             grid_focused: Cell::new(false),
             current: RefCell::new((View::All, t!("place.all"))),
@@ -203,6 +209,7 @@ impl LibraryView {
             show_timer: RefCell::default(),
             tab: Cell::new(tab),
             tabs,
+            switcher,
             side_page,
             last_view: RefCell::default(),
             menu_button,
@@ -372,6 +379,7 @@ impl LibraryView {
             self.pictures.remove_all();
             self.empty_folder.set_title(&title);
             self.empty_folder.set_description(Some(&text));
+            self.new_album.set_visible(tab == Tab::Albums);
             self.stack.set_visible_child_name("empty");
             self.title.set_title(&tab.title());
             self.title.set_subtitle("");
@@ -503,6 +511,7 @@ impl LibraryView {
             };
             self.empty_folder.set_title(&title);
             self.empty_folder.set_description(Some(&text));
+            self.new_album.set_visible(false);
             self.stack.set_visible_child_name("empty");
         } else {
             self.stack.set_visible_child_name("grid");
@@ -536,26 +545,43 @@ impl LibraryView {
             .count() as u32
     }
 
-    /// After the window is shown: the focus to where the user starts, the welcome page's button
-    /// or the grid.
+    /// After the window is shown: the focus to where the user starts.
     pub fn take_focus(&self) {
-        match self.stack.visible_child_name().as_deref() {
-            Some("welcome") => {
-                self.welcome_button.grab_focus();
-            }
-            Some("grid") => {
-                self.grid_focused.set(true);
-                self.grid.grab_focus();
-            }
-            _ => {}
-        }
+        self.grid_focused.set(true);
+        self.focus_grid();
     }
 
+    /// The focus to the grid; without pictures, to what can be used instead: the page's own
+    /// button, the sidebar, or the tabs.
     pub fn focus_grid(&self) {
-        if self.stack.visible_child_name().as_deref() == Some("grid") {
-            self.grid.grab_focus();
-        } else {
-            self.sidebar_list.grab_focus();
+        match self.stack.visible_child_name().as_deref() {
+            Some("grid") => self.grid.grab_focus(),
+            Some("welcome") => self.welcome_button.grab_focus(),
+            _ if self.new_album.get_visible() => self.new_album.grab_focus(),
+            _ if self.sidebar_sel.n_items() > 0 => self.sidebar_list.grab_focus(),
+            _ => self.switcher.child_focus(gtk::DirectionType::TabForward),
+        };
+    }
+
+    /// The grid gave way to the page in its place, or came back: where the focus was may be hidden
+    /// now, or hold nothing any more. With the focus nowhere no key works, not even those for the
+    /// tabs: it goes to `focus_grid`'s place.
+    pub(super) fn keep_focus(&self) {
+        if !self.page.is_mapped() {
+            return;
+        }
+        let usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| {
+            let in_sidebar = f == self.sidebar_list || f.is_ancestor(&self.sidebar_list);
+            let nothing_there = in_sidebar && self.sidebar_sel.n_items() == 0
+                // (An empty page's scrolled window takes the focus, without a name.)
+                || !self.grid.is_mapped() && f.is_ancestor(&self.stack);
+            // (When the grid hides, GTK may have moved it on to a toast.)
+            let in_toast =
+                f.ancestor(adw::ToastOverlay::static_type()).is_some() && !f.is_ancestor(&self.page);
+            f.is_mapped() && !nothing_there && !in_toast
+        });
+        if !usable {
+            self.focus_grid();
         }
     }
 }

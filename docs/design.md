@@ -78,6 +78,9 @@ Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in se
   A folder is an album: it holds what is in it, nothing more.
 - **Dates:** year → month, by the date taken (else the file's date).
 
+A tab with nothing to list says so in the grid's place; the Albums tab has a New Album… button
+there. The focus goes to it (else to the sidebar or the tabs): it is never nowhere.
+
 Opening a single file or folder from outside (file manager, command line) works without adding it to
 the library: Snaps then is just a viewer.
 
