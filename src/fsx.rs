@@ -68,6 +68,9 @@ pub enum Moved {
 /// over a file that is there. An error means that nothing changed.
 pub fn move_file(from: &Path, to: &Path) -> io::Result<Moved> {
     let _alone = change_files();
+    if would_lead_elsewhere(from, to) {
+        return Err(io::Error::other(t!("files.relative_link", name = name_of(from))));
+    }
     match rename_new(from, to) {
         Ok(()) => return Ok(Moved::Whole),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
@@ -136,6 +139,15 @@ pub fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
             return Ok(true);
         }
     }
+}
+
+/// Whether `from` is a link that leads to a file by the way from its own folder ("../a.jpg"), and
+/// would lead to another, or nowhere, as `to`.
+fn would_lead_elsewhere(from: &Path, to: &Path) -> bool {
+    let Ok(target) = fs::read_link(from) else { return false };
+    let Ok(leads_to) = from.canonicalize() else { return false };
+    let folder = to.parent().unwrap_or(Path::new(""));
+    folder.join(target).canonicalize().map_or(true, |then| then != leads_to)
 }
 
 /// Copies `from` to `to`, with its date, permissions and extended attributes, and onto the disk.
@@ -442,6 +454,32 @@ mod tests {
         assert!(copy_new(d.path(), &d.path().join("x")).is_err());
         assert!(write_new(&d.path().join("no/folder"), b"x").is_err());
         assert!(names(d.path()).is_empty());
+    }
+
+    /// A link by a relative path isn't moved to where it would lead nowhere; renamed, or moved to
+    /// where it leads to the same file, it is. One by a full path goes anywhere.
+    #[test]
+    fn a_moved_link_leads_to_the_same_file() {
+        use std::os::unix::fs::symlink;
+        let d = TempDir::new("fsx-links");
+        let p = |name: &str| d.path().join(name);
+        for folder in ["here", "beside", "beside/below"] {
+            fs::create_dir(p(folder)).unwrap();
+        }
+        fs::write(p("a.jpg"), "a").unwrap();
+        symlink("../a.jpg", p("here/link.jpg")).unwrap();
+        symlink(p("a.jpg"), p("here/full.jpg")).unwrap();
+        let e = move_file(&p("here/link.jpg"), &p("beside/below/link.jpg")).unwrap_err();
+        assert!(e.to_string().contains("link.jpg"), "{e}");
+        assert_eq!((names(&p("here")).len(), names(&p("beside/below")).len()), (2, 0));
+        for (from, to) in [
+            ("here/link.jpg", "here/renamed.jpg"),
+            ("here/renamed.jpg", "beside/link.jpg"),
+            ("here/full.jpg", "beside/below/full.jpg"),
+        ] {
+            assert!(matches!(move_file(&p(from), &p(to)), Ok(Moved::Whole)), "{from}");
+            assert!(p(to).is_symlink() && fs::read(p(to)).unwrap() == b"a", "{to}");
+        }
     }
 
     /// A link that leads nowhere is something of the user's too.

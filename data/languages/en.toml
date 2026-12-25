@@ -129,6 +129,7 @@ moved_to = "{pictures} moved to “{folder}”"
 not_the_same = "“{name}” and its copy aren't the same"
 originals_stay = { one = "{text}; {count} original is still there: {error}", other = "{text}; {count} originals are still there: {error}" }
 partly_done = "{done} of {of} done; {error}"
+relative_link = "“{name}” is a link that would lead nowhere from there: it stays where it is"
 rename = "Rename"
 rename_title = "Rename “{name}”"
 renamed = "Renamed to “{name}”"
