@@ -34,6 +34,19 @@ impl Edits {
     }
 }
 
+impl Rect {
+    /// For one outside the picture: what is nearest to it there. (No crop at all would show what was
+    /// cropped away.)
+    pub(super) fn nearest_pixels(self, (w, h): (u32, u32)) -> Area {
+        let nearest = |start: f64, length: f64, end: u32| {
+            let first = start.clamp(0.0, f64::from(end - 1)) as u32;
+            (first, ((start + length).clamp(0.0, f64::from(end)) as u32).max(first + 1) - first)
+        };
+        let ((x, w), (y, h)) = (nearest(self.x, self.w, w), nearest(self.y, self.h, h));
+        Area { x, y, w, h }
+    }
+}
+
 impl Area {
     fn is_upright(self) -> bool {
         self.h > self.w

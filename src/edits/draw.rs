@@ -20,10 +20,11 @@ impl Edits {
         if picture.dimensions() != self.size {
             return Err(Error::OtherSize);
         }
-        self.cover(&mut picture);
-        if let Some(Area { x, y, w, h }) = self.crop {
-            picture = imageops::crop_imm(&picture, x, y, w, h).to_image();
+        // First: nothing of what is outside gets in, not even by the blur of what is hidden.
+        if let Some(area) = self.crop {
+            picture = part_of(&picture, area);
         }
+        self.cover_part(&mut picture, self.shown());
         if let Some(svg) = self.overlay() {
             lay_over(&svg, self.bounds_known(), &mut picture).map_err(|e| Error::NotDrawn(e.to_string()))?;
         }
@@ -32,12 +33,21 @@ impl Edits {
 
     /// Puts the covers on what is hidden, in the whole picture's own pixels.
     pub fn cover(&self, picture: &mut RgbaImage) {
-        let size = picture.dimensions();
+        let (w, h) = picture.dimensions();
+        self.cover_part(picture, Area { x: 0, y: 0, w, h });
+    }
+
+    /// The same in the pixels of this part of it.
+    fn cover_part(&self, picture: &mut RgbaImage, part: Area) {
+        let (left, top) = (f64::from(part.x), f64::from(part.y));
         let covers: Vec<(Area, Cover)> = self
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Hide { area, cover } => Some((area.pixels(size)?, *cover)),
+                Item::Hide { area, cover } => {
+                    let here = Rect { x: area.x - left, y: area.y - top, ..*area };
+                    Some((here.pixels((part.w, part.h))?, *cover))
+                }
                 _ => None,
             })
             .collect();
@@ -102,6 +112,17 @@ fn ink_of(drawing: &Handle, (w, h): (u32, u32)) -> Result<Rect, glib::Error> {
     let whole = Rectangle::new(0.0, 0.0, f64::from(w), f64::from(h));
     let (ink, _) = drawing.geometry_for_layer(None, &whole)?;
     Ok(Rect { x: ink.x(), y: ink.y(), w: ink.width(), h: ink.height() })
+}
+
+/// Copied row by row: pixel by pixel takes many times as long.
+fn part_of(picture: &RgbaImage, Area { x, y, w, h }: Area) -> RgbaImage {
+    let row = picture.width() as usize * 4;
+    let (start, length) = (x as usize * 4, w as usize * 4);
+    let mut pixels = Vec::with_capacity(length * h as usize);
+    for line in picture.chunks_exact(row).skip(y as usize).take(h as usize) {
+        pixels.extend_from_slice(&line[start..start + length]);
+    }
+    RgbaImage::from_raw(w, h, pixels).expect("as many pixels as it has")
 }
 
 fn fill(picture: &mut RgbaImage, a: Area, Colour([r, g, b]): Colour) {

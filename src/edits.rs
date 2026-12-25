@@ -228,7 +228,10 @@ impl Edits {
             }
             item.map(|p| map.point(p));
         }
-        self.crop = self.crop.and_then(|c| map.rect(c.into()).pixels(self.size));
+        if let Some(crop) = self.crop {
+            let turned = map.rect(crop.into());
+            self.set_crop(turned.pixels(self.size).unwrap_or_else(|| turned.nearest_pixels(self.size)));
+        }
     }
 }
 

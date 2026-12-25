@@ -284,6 +284,50 @@ fn a_trimmed_turn_moves_the_edits() {
     assert_eq!(e.size, (48, 100));
 }
 
+/// A crop to what a trimmed turn lost doesn't become all of the picture.
+#[test]
+fn a_crop_that_was_trimmed_away_shows_nothing_more() {
+    // Turned right, the bottom 5 of 50 pixels are the left ones, which are lost.
+    let mut e = Edits::new((100, 50));
+    e.crop = Some(Area { x: 10, y: 46, w: 30, h: 4 });
+    e.turn(1, (5, 0));
+    assert_eq!((e.size, e.crop), ((45, 100), Some(Area { x: 0, y: 10, w: 1, h: 30 })));
+}
+
+/// What is cropped away or hidden leaves nothing in the finished picture: it comes out the same,
+/// bit for bit, whatever was there.
+#[test]
+fn nothing_of_what_is_taken_away_is_left() {
+    let size = (200, 150);
+    let crop = Area { x: 40, y: 30, w: 100, h: 80 };
+    let mut e = Edits::new(size);
+    e.crop = Some(crop);
+    e.items = vec![
+        // Over the crop's edge, where the blur takes in what is around it; and one all outside.
+        Item::Hide { area: r(20.0, 20.0, 60.0, 40.0), cover: Cover::Blur(12.0) },
+        Item::Hide { area: r(100.0, 60.0, 60.0, 30.0), cover: Cover::Solid(Colour::BLACK) },
+        Item::Hide { area: r(150.0, 120.0, 30.0, 20.0), cover: Cover::Blur(8.0) },
+        Item::Shape { outline: Outline::Line(p(0.0, 0.0), p(200.0, 150.0)), pen: PEN },
+    ];
+    let one = picture(size.0, size.1);
+    let mut other = one.clone();
+    for (x, y, pixel) in other.enumerate_pixels_mut() {
+        let is_kept = (40..140).contains(&x) && (30..110).contains(&y);
+        let is_covered = (100..160).contains(&x) && (60..90).contains(&y);
+        if !is_kept || is_covered {
+            *pixel = Rgba([255 - pixel[0], 255 - pixel[1], x as u8, 255]);
+        }
+    }
+    let d = crate::testutil::TempDir::new("edits-left");
+    for name in ["a.png", "a.jpg", "a.webp"] {
+        let saved = |img: &RgbaImage| {
+            save(&e.draw(img.clone()).unwrap(), &d.path().join(name)).unwrap();
+            std::fs::read(d.path().join(name)).unwrap()
+        };
+        assert!(saved(&one) == saved(&other), "{name}");
+    }
+}
+
 #[test]
 fn steps_back_and_forward() {
     let (a, b) = (Edits::new((4, 3)), one((4, 3), Item::Other("<g/>".into())));
