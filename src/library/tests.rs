@@ -634,6 +634,24 @@ fn changes_wait_for_the_lock() {
     lock.join().unwrap();
 }
 
+/// Snaps moves a picture that a scan has just looked at and is waiting to write: it isn't there twice.
+#[test]
+fn a_picture_moved_while_a_scan_waits_is_there_once() {
+    let (d, conn, p) = three("lib-moved-meanwhile");
+    let db = d.path().join("lib/library.db");
+    RgbaImage::from_pixel(30, 30, Rgba([7, 8, 9, 255])).save(&p[0]).unwrap(); // changed
+    let (other, to) = (open(&db).unwrap(), p[0].with_file_name("moved.png"));
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let scanning = std::thread::spawn(move || scan_with(&conn, true, &HashSet::new()).unwrap());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::rename(&p[0], &to).unwrap();
+    other.execute("UPDATE pictures SET path = ?2 WHERE path = ?1", params![text(&p[0]), text(&to)]).unwrap();
+    other.execute_batch("COMMIT").unwrap();
+    assert!(!scanning.join().unwrap().changed());
+    let paths: i64 = other.query_row("SELECT COUNT(*) FROM pictures", [], |r| r.get(0)).unwrap();
+    assert_eq!(paths, 3);
+}
+
 /// What couldn't be written isn't said to be in the library: the next scan has it.
 #[test]
 fn a_failed_scan_tells_only_what_was_kept() {

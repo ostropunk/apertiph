@@ -182,7 +182,7 @@ const BATCH_TIME: Duration = Duration::from_secs(1);
 /// without the folder's date changing).
 ///
 /// The library is locked only while something is written, a moment at a time; what was seen before
-/// is looked at again then, as Snaps itself may have moved a file meanwhile. A folder counts as
+/// is looked at again just before (see `lock_after`), as Snaps itself may have moved a file meanwhile. A folder counts as
 /// seen when all of it is written: a scan that is stopped goes on from there the next time.
 pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rusqlite::Result<ScanReport> {
     let mut report = ScanReport::default();
@@ -238,7 +238,12 @@ pub fn scan_telling(
     let gone: Vec<&String> = known_folders.keys().filter(|f| !seen.contains(*f)).collect();
     if !gone.is_empty() || looked.iter().any(|l| !l.gone.is_empty() || !l.back.is_empty()) {
         let mut new = ScanReport::default();
-        let tx = begin(conn)?;
+        let (tx, (still_gone, still_back)) = lock_after(conn, || {
+            let paths = |of: fn(&Looked) -> &Vec<String>, there: bool| -> Vec<&String> {
+                looked.iter().flat_map(of).filter(|p| Path::new(p).exists() == there).collect()
+            };
+            (paths(|l| &l.gone, false), paths(|l| &l.back, true))
+        })?;
         for f in gone {
             new.missing += tx.execute(
                 "UPDATE pictures SET missing_since = ?2 WHERE folder = ?1 AND missing_since IS NULL",
@@ -246,19 +251,17 @@ pub fn scan_telling(
             )?;
             tx.execute("DELETE FROM folders WHERE path = ?1", [f])?;
         }
-        for l in &looked {
-            for p in l.gone.iter().filter(|p| !Path::new(p).exists()) {
-                new.missing += tx.execute(
-                    "UPDATE pictures SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
-                    params![p, now()],
-                )?;
-            }
-            for p in l.back.iter().filter(|p| Path::new(p).exists()) {
-                new.added += tx.execute(
-                    "UPDATE pictures SET missing_since = NULL WHERE path = ?1 AND missing_since IS NOT NULL",
-                    [p],
-                )?;
-            }
+        for p in still_gone {
+            new.missing += tx.execute(
+                "UPDATE pictures SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
+                params![p, now()],
+            )?;
+        }
+        for p in still_back {
+            new.added += tx.execute(
+                "UPDATE pictures SET missing_since = NULL WHERE path = ?1 AND missing_since IS NOT NULL",
+                [p],
+            )?;
         }
         tx.commit()?;
         report.add(new);
@@ -290,6 +293,33 @@ pub fn scan_telling(
     batch.write(conn, report)?;
     conn.execute("DELETE FROM pictures WHERE missing_since < ?1", [now() - KEEP_MISSING_SECS])?;
     Ok(())
+}
+
+/// Looks at the disk with `look`, then locks the library to write what that saw. Not the other way
+/// round: a slow disk (a network folder) would keep everything else from writing. If something else
+/// wrote in between, or the lock was long in coming, it is looked at again: Snaps may have moved a
+/// file, or another program saved one.
+fn lock_after<T>(
+    conn: &Connection,
+    mut look: impl FnMut() -> T,
+) -> rusqlite::Result<(rusqlite::Transaction<'_>, T)> {
+    /// After so many it is written all the same: what is wrong then, the next scan finds.
+    const MOST_LOOKS: usize = 5;
+    const LONG: Duration = Duration::from_millis(50);
+    // It changes when another connection writes.
+    let version = || conn.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
+    let mut looks = 0;
+    loop {
+        let before = version()?;
+        let seen = look();
+        looks += 1;
+        let asked = Instant::now();
+        let tx = begin(conn)?;
+        let is_fresh = asked.elapsed() < LONG && version()? == before;
+        if is_fresh || looks == MOST_LOOKS {
+            return Ok((tx, seen));
+        }
+    }
 }
 
 /// Compares a folder's pictures with what the library has there.
@@ -343,11 +373,15 @@ impl Batch {
             return Ok(());
         }
         let mut new = ScanReport::default();
-        let tx = begin(conn)?;
-        for r in self.read.drain(..) {
+        let (tx, as_they_were) = lock_after(conn, || {
+            let is_as_it_was = |r: &Contents| {
+                std::fs::metadata(&r.file.path)
+                    .is_ok_and(|m| m.len() == r.file.size && mtime_of(&m) == r.file.mtime)
+            };
+            self.read.iter().map(is_as_it_was).collect::<Vec<bool>>()
+        })?;
+        for (r, as_it_was) in self.read.drain(..).zip(as_they_were) {
             // Moved, or changed again, since it was read: the next scan has it.
-            let as_it_was = std::fs::metadata(&r.file.path)
-                .is_ok_and(|m| m.len() == r.file.size && mtime_of(&m) == r.file.mtime);
             if as_it_was {
                 write_picture(&tx, r, &mut new)?;
             } else {
@@ -415,4 +449,36 @@ fn write_picture(tx: &Connection, read: Contents, report: &mut ScanReport) -> ru
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    /// The disk is looked at without the lock, and again if something was written meanwhile.
+    #[test]
+    fn the_lock_comes_after_the_look() {
+        let d = TempDir::new("lock-after");
+        let db = d.path().join("lib/library.db");
+        let conn = super::super::open(&db).unwrap();
+        let other = super::super::open(&db).unwrap();
+        other.pragma_update(None, "busy_timeout", 0).unwrap();
+        let write = || other.execute("INSERT INTO tags (name) VALUES (hex(randomblob(8)))", []);
+        for (writes, looks_wanted) in [(0, 1), (2, 3), (99, 5)] {
+            let mut looks = 0;
+            let (tx, seen) = lock_after(&conn, || {
+                looks += 1;
+                if looks <= writes {
+                    write().expect("not locked while the disk is looked at");
+                }
+                looks
+            })
+            .unwrap();
+            assert_eq!(seen, looks_wanted);
+            assert!(write().is_err(), "locked now");
+            tx.commit().unwrap();
+            write().unwrap();
+        }
+    }
 }
