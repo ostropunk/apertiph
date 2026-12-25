@@ -24,6 +24,7 @@ use image::RgbaImage;
 use rusqlite::Connection;
 
 use crate::canvas::{Canvas, Frame};
+use crate::colour_profile::ColourProfile;
 use crate::edits::{self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect};
 use crate::fitted::{fitted, screen_size};
 use crate::fsx::name_of;
@@ -38,6 +39,7 @@ struct Open {
     /// As its file is, and the same for the screen (see `texture_for`).
     original: Arc<RgbaImage>,
     plain: gdk::Texture,
+    colours: Option<ColourProfile>,
     history: History,
     /// The edits the library has; Done has nothing to do while they are the same, unless
     /// `outdated`: they were made on another file than is there now.
@@ -186,18 +188,20 @@ impl Editor {
             let (p, screen) = (path.clone(), screen_size());
             let read = gio::spawn_blocking(move || {
                 let fingerprint = library::fingerprint_now(&p);
-                let mut frames = decode::decode(&p)?.frames;
-                if frames.len() != 1 {
+                let mut decoded = decode::decode(&p)?;
+                if decoded.frames.len() != 1 {
                     return Err(t!("edit.animated"));
                 }
-                let image = Arc::new(frames.remove(0).image);
-                Ok((texture_for(&image, screen), image, fingerprint))
+                let image = Arc::new(decoded.frames.remove(0).image);
+                Ok((texture_for(&image, screen), image, decoded.colours, fingerprint))
             })
             .await
             .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")));
             let Some(e) = weak.upgrade().filter(|e| e.shown.get() == shown) else { return };
             match read {
-                Ok((plain, image, fingerprint)) => e.opened(path, plain, image, fingerprint),
+                Ok((plain, image, colours, fingerprint)) => {
+                    e.opened(path, plain, image, colours, fingerprint)
+                }
                 Err(error) => {
                     e.nav.pop();
                     e.organiser.tell(&error);
@@ -211,6 +215,7 @@ impl Editor {
         path: PathBuf,
         plain: gdk::Texture,
         original: Arc<RgbaImage>,
+        colours: Option<ColourProfile>,
         fingerprint: String,
     ) {
         let size = original.dimensions();
@@ -244,6 +249,7 @@ impl Editor {
             path,
             original,
             plain,
+            colours,
             history: History::new(kept.clone()),
             kept,
             outdated,
@@ -758,11 +764,11 @@ impl Editor {
     // --- a copy --------------------------------------------------------------------------
 
     fn save_copy(self: &Rc<Self>) {
-        let Some((path, original, edits)) = self
+        let Some((path, original, colours, edits)) = self
             .open
             .borrow()
             .as_ref()
-            .map(|o| (o.path.clone(), o.original.clone(), o.history.now().clone()))
+            .map(|o| (o.path.clone(), o.original.clone(), o.colours.clone(), o.history.now().clone()))
         else {
             return;
         };
@@ -783,12 +789,9 @@ impl Editor {
                 return e.organiser.tell(&t!("edit.same_file"));
             }
             let (target, drawn) = (to.clone(), edits.clone());
-            let done = gio::spawn_blocking(move || {
-                let picture = drawn.draw((*original).clone()).map_err(|e| e.to_string())?;
-                edits::save(&picture, &target)
-            })
-            .await
-            .unwrap_or_else(|_| Err(t!("error.stumbled")));
+            let done = gio::spawn_blocking(move || save_drawn((*original).clone(), colours, &drawn, &target))
+                .await
+                .unwrap_or_else(|_| Err(t!("error.stumbled")));
             let name = name_of(&to);
             match done {
                 Ok(()) => {
@@ -810,6 +813,19 @@ fn texture_for(picture: &Arc<RgbaImage>, screen: (u32, u32)) -> gdk::Texture {
         Some(smaller) => ui::texture(smaller),
         None => ui::texture(picture.clone()),
     }
+}
+
+/// The picture with its edits, in a file of its own.
+fn save_drawn(
+    mut picture: RgbaImage,
+    colours: Option<ColourProfile>,
+    edits: &Edits,
+    to: &Path,
+) -> Result<(), String> {
+    if let Some(colours) = colours {
+        colours.convert_to_srgb(&mut picture);
+    }
+    edits::save(&edits.draw(picture).map_err(|e| e.to_string())?, to)
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

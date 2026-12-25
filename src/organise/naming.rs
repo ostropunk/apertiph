@@ -616,7 +616,11 @@ fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
         Some(image) => image,
         None => {
             let decoded = crate::decode::decode(&picture.path)?;
-            decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image
+            let mut image = decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image;
+            if let Some(colours) = decoded.colours {
+                colours.convert_to_srgb(&mut image);
+            }
+            image
         }
     };
     edits::save_new_smaller(&image, size, to)
@@ -838,6 +842,37 @@ mod tests {
 
     fn without_edits(path: &Path) -> WithEdits {
         WithEdits { path: path.to_path_buf(), edits: Ok(None) }
+    }
+
+    /// A photo with more colours than sRGB: its copies have no profile, so their numbers are sRGB's. The
+    /// file as it is keeps both.
+    #[test]
+    fn copies_of_wide_colours_look_right_without_a_profile() {
+        use crate::colour_profile::tests::{SRGB_RED_IN_P3, is_near, wide_pictures};
+        let d = TempDir::new("export-colours");
+        let pixel = |file: &Path| crate::decode::decode(file).unwrap().frames[0].image.get_pixel(5, 5).0;
+        for path in wide_pictures(d.path()) {
+            assert!(is_near(pixel(&path), SRGB_RED_IN_P3, 6), "{path:?}: {:?}", pixel(&path));
+            let to = |name: &str| path.with_file_name(format!("{}-{name}", fsx::name_of(&path)));
+            let mut edits = edits::Edits::new((32, 24));
+            edits.crop = Some(edits::Area { x: 0, y: 0, w: 16, h: 16 });
+            let saved =
+                library::SavedEdits { svg: edits.to_svg(None), fingerprint: library::fingerprint_now(&path) };
+            let edited = WithEdits { path: path.clone(), edits: Ok(Some(saved)) };
+            for (picture, size, copy) in [
+                (&edited, 0, to("edited.png")),
+                (&edited, 8, to("edited-smaller.jpg")),
+                (&without_edits(&path), 8, to("smaller.jpg")),
+            ] {
+                export_one(picture, &copy, size).unwrap();
+                let decoded = crate::decode::decode(&copy).unwrap();
+                assert!(decoded.colours.is_none());
+                assert!(is_near(pixel(&copy), [255, 0, 0, 255], 8), "{copy:?}: {:?}", pixel(&copy));
+            }
+            let whole = to("whole");
+            export_one(&without_edits(&path), &whole, 0).unwrap();
+            assert!(std::fs::read(&whole).unwrap() == std::fs::read(&path).unwrap());
+        }
     }
 
     /// Exporting to a full disk: an error, and nothing half written is left, whichever way the picture

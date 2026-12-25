@@ -202,6 +202,8 @@ screenshot or a picture about to be sent. The picture's file is never changed.
   `~/.cache/snaps/sent`, for the user alone, and are removed a day later, when something is sent
   again. A format Snaps can't write (HEIC, RAW …) becomes JPEG, or PNG for one that isn't a photo.
   Copy To, Move To and Rename are for the original.
+- **Colours of a copy** are sRGB's: a copy of only the pixels has no colour profile, so those of a
+  picture that has one (most phones') are converted. On the screen Snaps doesn't use profiles yet.
 - **A large picture** is shown no larger than the screen, as in the viewer; the edits are made on all
   of its pixels, off the main thread.
 - **Text** is typed in a small field beside it and shows on the picture meanwhile; leaving the field

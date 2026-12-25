@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+use crate::colour_profile::ColourProfile;
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
@@ -19,6 +20,8 @@ pub struct Decoded {
     pub frames: Vec<Frame>,
     /// The format's name ("JPEG", "HEIC", "RAW (NEF)"…).
     pub format: Option<&'static str>,
+    /// What its colours are, if the file says. The pixels are as in the file.
+    pub colours: Option<ColourProfile>,
 }
 
 impl Decoded {
@@ -35,11 +38,20 @@ fn open(path: &Path) -> Result<BufReader<File>, String> {
     File::open(path).map(BufReader::new).map_err(err)
 }
 
+/// The ICC profile in the file.
+pub fn profile_of(decoder: &mut impl ImageDecoder) -> Option<ColourProfile> {
+    decoder.icc_profile().ok().flatten().map(ColourProfile::Icc)
+}
+
 /// Reads the whole picture: every frame of an animation, a still picture turned the way its
 /// camera says (EXIF orientation).
 pub fn decode(path: &Path) -> Result<Decoded, String> {
     // Those the image crate doesn't read: HEIC/AVIF (libheif), camera RAW (its preview, LibRaw).
-    let still = |image, format| Decoded { frames: vec![Frame { image, delay_ms: 0 }], format: Some(format) };
+    let still = |(image, colours), format| Decoded {
+        frames: vec![Frame { image, delay_ms: 0 }],
+        format: Some(format),
+        colours,
+    };
     if let Some(kind) = crate::heif::kind(path) {
         return crate::heif::decode(path).map(|img| still(img, kind));
     }
@@ -49,14 +61,17 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     let reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
     let image_format = reader.format();
     let format = image_format.map(format_name);
+    let mut colours = None;
     let frames = match image_format {
         Some(ImageFormat::Gif) => Some(GifDecoder::new(open(path)?).map_err(err)?.into_frames()),
         Some(ImageFormat::Png) => {
-            let d = PngDecoder::new(open(path)?).map_err(err)?;
+            let mut d = PngDecoder::new(open(path)?).map_err(err)?;
+            colours = profile_of(&mut d);
             if d.is_apng().map_err(err)? { Some(d.apng().map_err(err)?.into_frames()) } else { None }
         }
         Some(ImageFormat::WebP) => {
-            let d = WebPDecoder::new(open(path)?).map_err(err)?;
+            let mut d = WebPDecoder::new(open(path)?).map_err(err)?;
+            colours = profile_of(&mut d);
             if d.has_animation() { Some(d.into_frames()) } else { None }
         }
         _ => None,
@@ -80,13 +95,14 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
         let still = frames.len() == 1;
         let frames =
             if still { frames.into_iter().map(|f| Frame { delay_ms: 0, ..f }).collect() } else { frames };
-        return Ok(Decoded { frames, format });
+        return Ok(Decoded { frames, format, colours });
     }
     let mut decoder = reader.into_decoder().map_err(err)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let colours = colours.or_else(|| profile_of(&mut decoder));
     let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
     img.apply_orientation(orientation);
-    Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format })
+    Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format, colours })
 }
 
 /// Whether the file says at its start that it moves (an animated GIF, PNG or WebP). A GIF that

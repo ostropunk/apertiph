@@ -16,11 +16,14 @@ pub fn finished_picture(path: &Path, saved: &SavedEdits) -> Result<RgbaImage, St
         false => Err(t!("edits.changed_since", name = crate::fsx::name_of(path))),
     };
     is_as_edited()?;
-    let mut frames = decode::decode(path)?.frames;
-    if frames.len() != 1 {
+    let mut decoded = decode::decode(path)?;
+    if decoded.frames.len() != 1 {
         return Err(t!("edit.animated"));
     }
-    let picture = frames.remove(0).image;
+    let mut picture = decoded.frames.remove(0).image;
+    if let Some(colours) = decoded.colours {
+        colours.convert_to_srgb(&mut picture);
+    }
     let edits = Edits::read(saved, picture.dimensions()).map_err(|e| e.to_string())?;
     let finished = edits.draw(picture).map_err(|e| e.to_string())?;
     // Nor was it replaced while it was read.

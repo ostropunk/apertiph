@@ -102,6 +102,30 @@ fn window_edit_nothing_goes_on_to_the_next_picture() {
     });
 }
 
+/// Save a Copy of a picture with more colours than sRGB: right without a profile.
+#[test]
+fn window_edit_copy_of_wide_colours_looks_right() {
+    use crate::colour_profile::tests::{is_near, wide_pictures};
+    let folder = TempDir::new("edit-colours");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let outside = TempDir::new("edit-colours-outside");
+        let (e, _) = open(app, &path, (300, 200)).await;
+        for wide in wide_pictures(outside.path()) {
+            e.nav.pop();
+            e.open_to_the_end(&wide).await;
+            let copy = wide.with_extension("copy.png");
+            {
+                let open = e.open.borrow();
+                let o = open.as_ref().unwrap();
+                save_drawn((*o.original).clone(), o.colours.clone(), o.history.now(), &copy).unwrap();
+            }
+            let red = image::open(&copy).unwrap().into_rgba8().get_pixel(5, 5).0;
+            assert!(is_near(red, [255, 0, 0, 255], 8), "{wide:?}: {red:?}");
+        }
+    });
+}
+
 /// In little room the bars take more lines, also with large text: nothing is cut off, and the window
 /// needn't grow.
 #[test]

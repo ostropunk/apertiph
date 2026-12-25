@@ -5,6 +5,7 @@
 mod lang;
 mod app;
 mod canvas;
+mod colour_profile;
 mod contract;
 mod decode;
 mod editor;

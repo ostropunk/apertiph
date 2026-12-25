@@ -1880,6 +1880,7 @@ dependencies = [
  "libheif-rs",
  "librsvg-rebind",
  "md-5",
+ "moxcms",
  "notify",
  "png",
  "quick-xml",
