@@ -22,6 +22,8 @@ pub(super) struct Widgets {
     shown_with: Vec<(&'static str, gtk::Widget)>,
     done: gtk::Button,
     save: gtk::Button,
+    /// Has these two in a line of their own.
+    narrow: adw::Breakpoint,
     menu: gtk::MenuButton,
     /// What the ☰ menu was last made for.
     menu_for: Cell<Option<Showing>>,
@@ -60,6 +62,8 @@ impl Widgets {
         self.done.set_visible(s.open && s.in_library);
         // The one way to finish a picture the library doesn't have.
         self.save.set_visible(s.open && !s.in_library && s.edited);
+        let room = if self.save.get_visible() { ROOM_FOR_SAVE } else { ROOM_FOR_DONE };
+        self.narrow.set_condition(Some(&narrower_than(room)));
         self.menu.set_menu_model(Some(&menu(s)));
     }
 }
@@ -142,6 +146,19 @@ fn swatch(colour: Colour) -> gtk::Image {
 /// What of a handle at the picture's edge is outside it, and room to take hold of it there.
 const HANDLES_REACH: f64 = 12.0;
 
+/// The least room (pixels) the page asks for, as the library's.
+const LEAST_WIDTH: i32 = 440;
+
+/// The room (sp) it takes to have Cancel and Done, or the longer Save a Copy, beside the window's
+/// own buttons.
+const ROOM_FOR_DONE: f64 = 420.0;
+const ROOM_FOR_SAVE: f64 = 500.0;
+
+fn narrower_than(sp: f64) -> adw::BreakpointCondition {
+    let length = adw::BreakpointConditionLengthType::MaxWidth;
+    adw::BreakpointCondition::new_length(length, sp, adw::LengthUnit::Sp)
+}
+
 /// How high a bar along the bottom is, while its buttons fit in one line.
 const BAR_HEIGHT: i32 = 46;
 
@@ -153,12 +170,28 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     let title = adw::WindowTitle::new(&t!("edit.picture"), "");
     let header = adw::HeaderBar::builder().title_widget(&title).show_back_button(false).build();
     let cancel = word_button(&t!("common.cancel"), &t!("common.cancel"), "edit.leave");
-    header.pack_start(&cancel);
+    let start = gtk::Box::builder().build();
+    start.append(&cancel);
+    header.pack_start(&start);
     let done = word_button(&t!("edit.done"), &t!("edit.done"), "edit.done");
     let save = word_button(&t!("edit.save_copy"), &t!("edit.save_copy"), "edit.save-copy");
-    for b in [&done, &save] {
+    let end = gtk::Box::builder().spacing(6).build();
+    for b in [&save, &done] {
         b.add_css_class("suggested-action");
-        header.pack_end(b);
+        end.append(b);
+    }
+    header.pack_end(&end);
+    // In little room (or with large text) these are in a line of their own.
+    let own_line = gtk::Box::builder().spacing(6).visible(false).css_classes(["toolbar"]).build();
+    own_line.append(&word_button(&t!("common.cancel"), &t!("common.cancel"), "edit.leave"));
+    own_line.append(&gtk::Box::builder().hexpand(true).build());
+    for b in [&save, &done] {
+        let same = word_button(&b.label().unwrap_or_default(), "", "");
+        same.set_tooltip_text(b.tooltip_text().as_deref());
+        same.set_action_name(b.action_name().as_deref());
+        same.add_css_class("suggested-action");
+        b.bind_property("visible", &same, "visible").sync_create().build();
+        own_line.append(&same);
     }
     let menu = ui::menu_button(&gio::Menu::new());
     header.pack_end(&menu);
@@ -259,16 +292,25 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&own_line);
     toolbar.add_bottom_bar(&options);
     toolbar.add_bottom_bar(&tool_bar);
     toolbar.set_content(Some(&stack));
+    let sized =
+        adw::BreakpointBin::builder().child(&toolbar).width_request(LEAST_WIDTH).height_request(200).build();
+    let narrow = adw::Breakpoint::new(narrower_than(ROOM_FOR_DONE));
+    for in_header in [&start, &end] {
+        narrow.add_setter(in_header, "visible", Some(&false.to_value()));
+    }
+    narrow.add_setter(&own_line, "visible", Some(&true.to_value()));
+    sized.add_breakpoint(narrow.clone());
     // Left by Cancel, Done or Escape, which ask about unfinished edits; never by a swipe.
     let page = adw::NavigationPage::builder()
         .title(t!("edit.picture"))
         // As its actions: `keys::toast_keys` finds them by it.
         .tag("edit")
         .can_pop(false)
-        .child(&toolbar)
+        .child(&sized)
         .build();
     let actions = gio::SimpleActionGroup::new();
     page.insert_action_group("edit", Some(&actions));
@@ -290,6 +332,7 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         shown_with,
         done,
         save,
+        narrow,
         menu,
         menu_for,
     };

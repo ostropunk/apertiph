@@ -102,19 +102,73 @@ fn window_edit_nothing_goes_on_to_the_next_picture() {
     });
 }
 
-/// In little room the bars take more lines: nothing is cut off, and the window needn't grow.
+/// In little room the bars take more lines, also with large text: nothing is cut off, and the window
+/// needn't grow.
 #[test]
 fn window_edit_page_fits_in_little_room() {
     let folder = TempDir::new("edit-room");
     let path = folder.path().canonicalize().unwrap();
     in_a_window(async move |app| {
-        let (e, _) = open(app, &path, (300, 200)).await;
-        for (tool, _) in tools::TOOLS {
-            e.page.activate_action(&format!("edit.{tool}"), None).unwrap();
-            let (least, ..) = e.page.measure(gtk::Orientation::Horizontal, -1);
-            assert!(least <= 440, "{tool}: {least}");
+        let outside = TempDir::new("edit-room-outside");
+        let not_in_library = outside.path().join("o.png");
+        image::RgbImage::new(300, 200).save(&not_in_library).unwrap();
+        for text_size in [1, 2] {
+            gtk::Settings::default().unwrap().set_gtk_xft_dpi(text_size * 96 * 1024);
+            let (e, _) = open(app, &path, (300, 200)).await;
+            e.window.set_default_size(440, 700);
+            for is_in_library in [true, false] {
+                if !is_in_library {
+                    e.nav.pop();
+                    e.open_to_the_end(&not_in_library).await;
+                    e.put(); // something hidden: there is a copy to save
+                }
+                // (Some frames, of a second each.)
+                glib::timeout_future(Duration::from_millis(4000)).await;
+                assert_eq!(e.window.width(), 440, "the window is as wide as it was asked to be");
+                let sized = e.page.child().and_downcast::<adw::BreakpointBin>().unwrap();
+                for (tool, _) in tools::TOOLS {
+                    e.page.activate_action(&format!("edit.{tool}"), None).unwrap();
+                    let (least, ..) = sized.child().unwrap().measure(gtk::Orientation::Horizontal, -1);
+                    assert!(least <= 440, "{text_size} {tool}: {least}");
+                }
+                // One of each, and both are reached by the keys.
+                let shown = |action: &str| {
+                    let mut buttons = vec![];
+                    find_all(e.page.upcast_ref(), &mut |w| {
+                        let is_it = w.downcast_ref::<gtk::Button>().and_then(|b| b.action_name());
+                        if w.is_mapped() && is_it.as_deref() == Some(action) {
+                            buttons.push(w.clone());
+                        }
+                    });
+                    buttons
+                };
+                let finish = if is_in_library { "edit.done" } else { "edit.save-copy" };
+                for action in ["edit.leave", finish] {
+                    let buttons = shown(action);
+                    assert_eq!(buttons.len(), 1, "{text_size} {action}");
+                    assert!(buttons[0].grab_focus());
+                    let bounds = buttons[0].compute_bounds(&e.window).unwrap();
+                    assert!(bounds.x() >= 0.0 && bounds.x() + bounds.width() <= 440.0, "{action}");
+                }
+            }
+            // With room again, the focus isn't left on a button that is gone.
+            e.window.set_default_size(1200, 700);
+            glib::timeout_future(Duration::from_millis(4000)).await;
+            let focus = gtk::prelude::GtkWindowExt::focus(&e.window);
+            assert!(focus.is_some_and(|f| f.is_mapped()), "{text_size}");
+            e.window.destroy();
         }
     });
+}
+
+/// Every widget in `widget`, and itself.
+fn find_all(widget: &gtk::Widget, found: &mut dyn FnMut(&gtk::Widget)) {
+    found(widget);
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        find_all(&c, found);
+        child = c.next_sibling();
+    }
 }
 
 impl Editor {
