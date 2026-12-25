@@ -67,6 +67,8 @@ taken_out_of_album = "Taken out of the album: {pictures}"
 [albums]
 add_folders = { one = "Add Its Folder", other = "Add Their Folders" }
 add_title = { one = "Add {count} picture to an Album", other = "Add {count} pictures to an Album" }
+add_to = "Add to “{name}”"
+add_to_spoken = "Add to album {name}"
 albums = "Albums"
 another_has_name = "Another album has that name"
 cancelled = "Cancelled: nothing was added"

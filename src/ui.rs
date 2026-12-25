@@ -58,6 +58,14 @@ pub fn row_button(icon: &str, tooltip: &str, spoken: &str) -> gtk::Button {
     b
 }
 
+/// Puts `button` at the end of `row`, pressed by a click on the row too.
+pub fn row_presses(row: &adw::ActionRow, button: &gtk::Button) {
+    row.add_suffix(button);
+    row.set_activatable_widget(Some(button));
+    // libadwaita names the button after the row; its own name says what it does.
+    button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+}
+
 /// Says `text` to a screen reader; `widget`: any that is on screen (the window).
 pub fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
     let widget = widget.as_ref();

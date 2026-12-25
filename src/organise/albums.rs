@@ -29,8 +29,16 @@ impl Organiser {
                 .subtitle(count(a.count))
                 .activatable(true)
                 .build();
+            // A button in the row, pressed by the row too: a row alone gives a screen reader nothing
+            // to press.
+            let add = ui::row_button(
+                "list-add-symbolic",
+                &t!("albums.add_to", name = a.name),
+                &t!("albums.add_to_spoken", name = a.name),
+            );
+            ui::row_presses(&row, &add);
             let (weak, d, plan, done) = (Rc::downgrade(self), dialog.clone(), plan.clone(), done.clone());
-            row.connect_activated(move |_| {
+            add.connect_clicked(move |_| {
                 let Some(o) = weak.upgrade() else { return };
                 let done = done.borrow_mut().take();
                 d.close();

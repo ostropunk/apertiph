@@ -66,6 +66,8 @@ taken_out_of_album = "Tagna ur albumet: {pictures}"
 [albums]
 add_folders = { one = "Lägg till dess mapp", other = "Lägg till deras mappar" }
 add_title = { one = "Lägg {count} bild i ett album", other = "Lägg {count} bilder i ett album" }
+add_to = "Lägg i ”{name}”"
+add_to_spoken = "Lägg i albumet {name}"
 albums = "Album"
 another_has_name = "Ett annat album heter så"
 cancelled = "Avbrutet: inget lades till"

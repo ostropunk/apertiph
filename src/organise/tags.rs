@@ -94,8 +94,7 @@ impl Organiser {
                     &t!("tags.add", name = t.name),
                     &t!("tags.add_spoken", name = t.name),
                 );
-                row.add_suffix(&b);
-                row.set_activatable_widget(Some(&b));
+                ui::row_presses(&row, &b);
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
