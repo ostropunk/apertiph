@@ -373,3 +373,27 @@ fn keys_go_on_after_a_message() {
         assert!(k.focus().is_some_and(|f| f.is_ancestor(&k.view().page)));
     });
 }
+
+/// Delete, Return and Undo, one straight after the other: in the viewer, and then in the grid.
+#[test]
+fn keys_delete_and_undo_in_both_pages() {
+    at_the_keys(async |k| {
+        for is_in_viewer in [true, false] {
+            k.choose(9).await;
+            if is_in_viewer {
+                k.press("Return").await;
+                assert_eq!(k.window.viewer.current().as_ref(), Some(&k.paths[9]));
+            }
+            k.wtype("-k Delete -s 400 -k Return").await;
+            assert!(k.question().is_none(), "in the viewer: {is_in_viewer}");
+            assert_eq!(k.gone(), [9]);
+            k.wtype("-M ctrl -k z -m ctrl").await;
+            assert!(k.gone().is_empty());
+            if is_in_viewer {
+                k.press("Escape").await;
+                assert!(!k.window.viewer.showing());
+            }
+            assert!(k.focus().is_some_and(|f| f.is_ancestor(&k.view().grid)));
+        }
+    });
+}
