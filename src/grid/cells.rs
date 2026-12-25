@@ -99,6 +99,11 @@ impl LibraryView {
             });
             b.add_controller(press);
             item.set_child(Some(&b));
+            if let Some(v) = weak.upgrade() {
+                let mut cells = v.cells.borrow_mut();
+                cells.retain(|c| c.upgrade().is_some());
+                cells.push(item.downgrade());
+            }
         });
         let weak = Rc::downgrade(self);
         factory.connect_bind(move |_, item| {
@@ -145,14 +150,7 @@ impl LibraryView {
             for _ in 0..pic.rating {
                 marks.append(&icon("snaps-star-symbolic"));
             }
-            let mut spoken = t!("cell.spoken", name = name, date = date_text(pic.date));
-            if pic.favourite {
-                spoken = t!("cell.and", text = spoken, more = t!("cell.favourite"));
-            }
-            if pic.rating > 0 {
-                spoken = t!("cell.and", text = spoken, more = tn!("menu.stars", pic.rating));
-            }
-            item.set_accessible_label(&spoken);
+            item.set_accessible_label(&v.spoken(&pic));
             v.show_thumb(&picture, &pic.path, item.position());
         });
         let weak = Rc::downgrade(self);
@@ -198,6 +196,39 @@ impl LibraryView {
                 f(files, pos as usize);
             }
         });
+    }
+
+    /// What a screen reader says of a picture in the grid.
+    fn spoken(&self, pic: &Picture) -> String {
+        let mut spoken = t!("cell.spoken", name = name_of(&pic.path), date = date_text(pic.date));
+        let mut and = |more: String| spoken = t!("cell.and", text = spoken, more = more);
+        if self.unreadable.borrow().contains(&pic.path) {
+            and(t!("cell.unreadable"));
+        }
+        if pic.favourite {
+            and(t!("cell.favourite"));
+        }
+        if pic.rating > 0 {
+            and(tn!("menu.stars", pic.rating));
+        }
+        spoken
+    }
+
+    /// Whether a picture could be read for its thumbnail: its cell says when it couldn't.
+    pub(super) fn set_readable(&self, path: &Path, readable: bool) {
+        let changed = if readable {
+            self.unreadable.borrow_mut().remove(path)
+        } else {
+            self.unreadable.borrow_mut().insert(path.to_path_buf())
+        };
+        if !changed {
+            return;
+        }
+        for item in self.cells.borrow().iter().filter_map(|c| c.upgrade()) {
+            if let Some(pic) = item.item().and_then(|o| picture_of(&o)).filter(|p| p.path == path) {
+                item.set_accessible_label(&self.spoken(&pic));
+            }
+        }
     }
 
     /// The picture menu over a cell, at (x, y) in `cell`.

@@ -25,6 +25,7 @@ impl LibraryView {
             while let Ok((path, res)) = thumbs.recv().await {
                 let Some(v) = weak.upgrade() else { return };
                 v.loader.done(&path);
+                v.set_readable(&path, res.is_ok());
                 let tex: gdk::Paintable = match res {
                     Ok(img) => {
                         let (w, h) = img.dimensions();

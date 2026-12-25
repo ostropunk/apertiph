@@ -237,6 +237,7 @@ folder_spoken = "Mappen {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favorit"
 spoken = "{name}, {date}"
+unreadable = "går inte att läsa"
 
 [date]
 month_1 = "januari"

@@ -124,10 +124,7 @@ impl Viewer {
                 let (e, info) = (e.clone(), info.clone());
                 drop(cache);
                 self.canvas.set_texture(None);
-                self.error_page.set_title(&t!("viewer.cant_show"));
-                self.error_page.set_description(Some(&glib::markup_escape_text(&e)));
-                self.stack.set_visible_child_name("error");
-                self.set_picture_actions(false);
+                self.explain_error(&t!("viewer.cant_show"), &e);
                 self.set_info(Some(&info));
             }
         }

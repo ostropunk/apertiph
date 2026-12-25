@@ -189,9 +189,14 @@ impl Viewer {
         gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_mapped())
     }
 
-    /// The picture takes the focus; without one, the first control of the page does.
+    /// The picture takes the focus; without one, what says why; else the first control of the page.
     fn focus_page(&self) {
-        if self.stack.visible_child_name().as_deref() == Some("picture") && self.canvas.grab_focus() {
+        let taken = match self.stack.visible_child_name().as_deref() {
+            Some("picture") => self.canvas.grab_focus(),
+            Some("error") => self.error_page.child_focus(gtk::DirectionType::TabForward),
+            _ => false,
+        };
+        if taken {
             return;
         }
         if !self.focus_in_page() {
@@ -312,12 +317,27 @@ impl Viewer {
         self.title.set_title("Snaps");
         self.title.set_subtitle("");
         self.page.set_title(&t!("viewer.picture"));
+        self.explain_error(title, detail);
+        self.set_info(None);
+    }
+
+    /// The error page, saying what is wrong: on screen, read out, and as the name of what has the
+    /// focus there.
+    fn explain_error(self: &Rc<Self>, title: &str, detail: &str) {
+        let text = t!("sentence.then", text = title, more = detail);
         self.error_page.set_title(title);
         self.error_page.set_description(Some(&glib::markup_escape_text(detail)));
+        // (The page is a scrolled window inside, which is what takes the focus.)
+        if let Some(inner) = self.error_page.first_child() {
+            inner.update_property(&[gtk::accessible::Property::Label(&text)]);
+        }
+        let replaced = self.focus_in_stack();
         self.stack.set_visible_child_name("error");
         self.set_picture_actions(false);
-        self.set_info(None);
-        self.announce(&t!("sentence.then", text = title, more = detail));
+        if replaced || self.wants_focus.get() || !self.focus_on_screen() {
+            self.wants_focus.set(!self.error_page.child_focus(gtk::DirectionType::TabForward));
+        }
+        self.announce(&text);
     }
 
     fn show_current(self: &Rc<Self>) {

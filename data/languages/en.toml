@@ -238,6 +238,7 @@ folder_spoken = "Folder {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favourite"
 spoken = "{name}, {date}"
+unreadable = "can't be read"
 
 [date]
 month_1 = "January"

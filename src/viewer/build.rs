@@ -103,6 +103,10 @@ pub(super) fn widgets() -> Widgets {
         .icon_name("snaps-picture-missing-symbolic")
         .title(t!("viewer.cant_show"))
         .build();
+    // The scrolled window in it takes the focus: it gets a role that can have a name (`explain_error`).
+    if let Some(inner) = error_page.first_child() {
+        inner.set_accessible_role(gtk::AccessibleRole::Group);
+    }
     let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
     spinner
         .upcast_ref::<gtk::Widget>()

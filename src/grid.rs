@@ -121,6 +121,10 @@ pub struct LibraryView {
     switcher: adw::ViewSwitcher,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
+    /// The grid's cells, showing something or waiting for it.
+    cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
+    /// Pictures no thumbnail could be made of.
+    unreadable: RefCell<HashSet<PathBuf>>,
     /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
     tile_cells: RefCell<Vec<(glib::WeakRef<gtk::Box>, FolderTile)>>,
     /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
@@ -215,6 +219,8 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
+            cells: RefCell::default(),
+            unreadable: RefCell::default(),
             tile_cells: RefCell::new(vec![]),
             menu_state: RefCell::default(),
         });
