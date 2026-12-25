@@ -151,6 +151,7 @@ trashed_error = "{pictures} in the trash; {error}"
 couldnt = "Couldn't send: {error}"
 failed = "Couldn't send: the share command failed"
 no_command = "Nothing to send with: set share-command in settings.toml"
+preparing = "Preparing the edited copies…"
 sent = "Sent on: where to is asked there"
 
 [rotate]
@@ -474,6 +475,7 @@ white = "White"
 write_hint = "Return when done, Shift+Return for a new line"
 
 [edits]
+changed_since = "“{name}” has changed since it was edited. Open it in Edit and check what is hidden, then choose Done"
 hidden_changed = "what hides a part of the picture was changed by another program"
 no_picture = "there is no picture in it"
 not_drawn = "the edits couldn't be drawn: {error}"

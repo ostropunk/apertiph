@@ -154,14 +154,14 @@ pub fn ending(path: &Path) -> Option<String> {
 }
 
 /// Where each picture goes: `dest` (its own folder, when None) joined with its filled name and
-/// ending (`ending`, else its own). Names that would clash with a file already there, or with each other, get " (2)"…;
+/// ending (what `new_ending` gives for it, else its own). Names that would clash with a file already there, or with each other, get " (2)"…;
 /// the pictures' own places are free to them (a picture keeping its name stays).
 pub fn plan(
     pattern: &str,
     pictures: &[(PathBuf, Facts)],
     given: &Given,
     dest: Option<&Path>,
-    ending: Option<&str>,
+    new_ending: impl Fn(&Path) -> Option<&'static str>,
 ) -> Vec<(PathBuf, PathBuf)> {
     let own: HashSet<&Path> = pictures.iter().map(|(p, _)| p.as_path()).collect();
     let mut taken: HashSet<PathBuf> = HashSet::new();
@@ -175,7 +175,7 @@ pub fn plan(
                 .map(Path::to_path_buf)
                 .or_else(|| from.parent().map(Path::to_path_buf))
                 .unwrap_or_default();
-            let ending = ending
+            let ending = new_ending(from)
                 .map(str::to_string)
                 .or_else(|| self::ending(from))
                 .map(|e| format!(".{e}"))
@@ -301,7 +301,7 @@ mod tests {
         std::fs::write(d.path().join("trip.jpg"), b"x").unwrap();
         let g = Given::default();
         let names = |pattern: &str| -> Vec<String> {
-            plan(pattern, &pics, &g, None, None)
+            plan(pattern, &pics, &g, None, |_| None)
                 .iter()
                 .map(|(_, to)| to.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
@@ -316,7 +316,7 @@ mod tests {
         // Into another folder, with folders from the pattern and one ending for all.
         let out = d.path().join("out");
         let to: Vec<PathBuf> =
-            plan("{date:%Y}/x", &pics, &g, Some(&out), Some("jpg")).into_iter().map(|(_, t)| t).collect();
+            plan("{date:%Y}/x", &pics, &g, Some(&out), |_| Some("jpg")).into_iter().map(|(_, t)| t).collect();
         assert_eq!(to, [out.join("2024/x.jpg"), out.join("2024/x (2).jpg"), out.join("2024/x (3).jpg")]);
     }
 }

@@ -2,7 +2,7 @@
 //! with its picture.
 
 use super::*;
-use crate::edits::Edits;
+use crate::edits::{self, Edits};
 use crate::library::SavedEdits;
 use crate::turn::How;
 
@@ -16,6 +16,20 @@ pub(super) struct Editing {
     /// The files being turned now, and what waits for one of them.
     turning: RefCell<Vec<PathBuf>>,
     waiting: RefCell<Vec<(PathBuf, Waiting)>>,
+}
+
+/// A picture and its quick edits. Err: they couldn't be read, so it isn't known what is to be hidden.
+pub(super) struct WithEdits {
+    pub path: PathBuf,
+    pub edits: Result<Option<SavedEdits>, String>,
+}
+
+impl WithEdits {
+    /// The picture as its edits make it; None: it has none, and goes as its file is.
+    pub fn finished(&self) -> Result<Option<image::RgbaImage>, String> {
+        let saved = self.edits.as_ref().map_err(String::clone)?;
+        saved.as_ref().map(|saved| edits::finished_picture(&self.path, saved)).transpose()
+    }
 }
 
 /// Whether the edit page takes these: one picture, not an animated one.
@@ -53,6 +67,24 @@ impl Organiser {
         } else {
             then();
         }
+    }
+
+    /// The same for several.
+    pub(super) fn when_none_turned(self: &Rc<Self>, paths: Vec<PathBuf>, then: impl FnOnce() + 'static) {
+        let turning = |p: &&PathBuf| self.editing.turning.borrow().contains(*p);
+        let Some(first) = paths.iter().find(turning).cloned() else { return then() };
+        let (weak, then): (_, Waiting) = (Rc::downgrade(self), Box::new(then));
+        self.when_turned(&first, move || {
+            if let Some(o) = weak.upgrade() {
+                o.when_none_turned(paths, then);
+            }
+        });
+    }
+
+    /// A picture and its edits, to make a copy of off the main thread.
+    pub(super) fn with_edits(&self, path: PathBuf) -> WithEdits {
+        let edits = library::edits(&self.conn, &path).map_err(|e| t!("bring.library_error", error = e));
+        WithEdits { path, edits }
     }
 
     pub(super) fn turn_begins(&self, files: &[PathBuf]) {

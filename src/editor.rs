@@ -9,7 +9,7 @@ mod input;
 mod key_tests;
 mod tools;
 #[cfg(test)]
-mod window_tests;
+pub(crate) mod window_tests;
 mod writing;
 
 use std::cell::{Cell, RefCell};
@@ -66,7 +66,7 @@ pub struct Editor {
     window: adw::ApplicationWindow,
     nav: adw::NavigationView,
     conn: Rc<Connection>,
-    organiser: Rc<Organiser>,
+    pub organiser: Rc<Organiser>,
     widgets: build::Widgets,
     actions: gio::SimpleActionGroup,
     open: RefCell<Option<Open>>,
@@ -755,10 +755,7 @@ impl Editor {
             return;
         };
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        // A photo stays small as JPEG; a screenshot stays sharp as PNG.
-        let photo = matches!(decode::name_by_path(&path), Some("JPEG" | "HEIC" | "AVIF"))
-            || crate::raw::is_raw(&path);
-        let ending = if photo { "jpg" } else { "png" };
+        let ending = edits::copy_ending(&path);
         let name = format!("{}.{ending}", t!("edit.copy_name", name = stem));
         let dialog = gtk::FileDialog::builder()
             .title(t!("edit.save_title"))

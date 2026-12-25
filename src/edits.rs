@@ -5,6 +5,7 @@
 //! - [`crop`]: which part shows
 //! - [`svg`]: reading and writing the drawing
 //! - [`draw`]: the picture with its edits, as pixels
+//! - [`finished`] and [`save`]: a copy with the edits, and nothing of what they take away
 //! - [`touch`]: where the items are, for choosing, moving and sizing them
 //!
 //! Positions are pixels of the picture the way Snaps shows it (its camera's turn applied), from
@@ -12,6 +13,7 @@
 
 mod crop;
 mod draw;
+mod finished;
 mod save;
 mod svg;
 #[cfg(test)]
@@ -19,7 +21,8 @@ mod tests;
 mod touch;
 
 pub use crop::CropShape;
-pub use save::save;
+pub use finished::{copy_ending, finished_picture};
+pub use save::{can_save, save, save_new};
 pub use touch::{even, inside};
 
 use gtk::cairo;

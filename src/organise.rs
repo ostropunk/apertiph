@@ -2,6 +2,8 @@
 //! trash). Both pages use it, each on its own pictures: the grid's selection, the viewer's picture.
 
 mod albums;
+#[cfg(test)]
+mod copy_tests;
 mod editing;
 mod files;
 #[cfg(test)]

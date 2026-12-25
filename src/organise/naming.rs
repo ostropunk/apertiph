@@ -1,8 +1,12 @@
 //! Renaming one picture or many, importing and exporting: one dialog, names by a pattern
 //! (`names`), with a live preview.
 
+use std::collections::HashSet;
+
 use super::*;
+use crate::edits;
 use crate::names::{self, Facts, Given};
+use editing::WithEdits;
 use files::batch_text;
 use undo::Step;
 
@@ -59,6 +63,8 @@ struct Naming {
     album: adw::EntryRow,
     moving: adw::SwitchRow,
     size: adw::ComboRow,
+    /// Export: the pictures with quick edits, which go out as new ones.
+    edited: HashSet<PathBuf>,
     /// Counts the times the pictures were read: an older reading that ends later is dropped.
     reading: Cell<u64>,
     /// Runs while one types (see `show_typed`).
@@ -371,6 +377,7 @@ impl Organiser {
             album,
             moving,
             size: size.clone(),
+            edited: library::edited_pictures(&self.conn).unwrap_or_default(),
             reading: Cell::new(0),
             typing: RefCell::default(),
         });
@@ -507,13 +514,23 @@ impl Organiser {
         self.files_moved(&text, moved);
     }
 
-    fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
+    pub(super) fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
         self.tell(&t!("names.exporting", pictures = count(plan.len())));
+        let (weak, pictures) = (Rc::downgrade(self), plan.iter().map(|(from, _)| from.clone()).collect());
+        self.when_none_turned(pictures, move || {
+            if let Some(o) = weak.upgrade() {
+                o.export_now(plan, size, dir);
+            }
+        });
+    }
+
+    fn export_now(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
         let weak = Rc::downgrade(self);
+        let plan: Vec<_> = plan.into_iter().map(|(from, to)| (self.with_edits(from), to)).collect();
         glib::spawn_future_local(async move {
             let results = gio::spawn_blocking(move || {
                 plan.into_iter()
-                    .map(|(from, to)| export_one(&from, &to, size).map(|()| to))
+                    .map(|(picture, to)| export_one(&picture, &to, size).map(|()| to))
                     .collect::<Vec<_>>()
             })
             .await
@@ -587,18 +604,22 @@ impl Organiser {
     }
 }
 
-/// One picture out: the file as it is, or (`size` > 0) at most `size` on its longest side, as
-/// JPEG, without its metadata.
-fn export_one(from: &Path, to: &Path, size: u32) -> Result<(), String> {
+/// One picture out: the file as it is, or with its quick edits; or (`size` > 0) at most `size` on
+/// its longest side, as JPEG. Without its metadata, but for the file as it is.
+fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    if size == 0 {
-        return fsx::copy_new(from, to).map_err(|e| e.to_string());
-    }
-    let decoded = crate::decode::decode(from)?;
-    let first = decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?;
-    let mut img = image::DynamicImage::ImageRgba8(first.image);
+    let image = match picture.finished()? {
+        Some(image) if size == 0 => return edits::save_new(&image, to),
+        None if size == 0 => return fsx::copy_new(&picture.path, to).map_err(|e| e.to_string()),
+        Some(image) => image,
+        None => {
+            let decoded = crate::decode::decode(&picture.path)?;
+            decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image
+        }
+    };
+    let mut img = image::DynamicImage::ImageRgba8(image);
     if img.width().max(img.height()) > size {
         img = img.resize(size, size, image::imageops::FilterType::Lanczos3);
     }
@@ -710,11 +731,18 @@ impl Naming {
             Job::Rename(_) => pattern.replace('/', "-"),
             _ => pattern.to_string(),
         };
-        let ending = match self.job {
-            Job::Export(_) if SIZES[self.size.selected() as usize % SIZES.len()] > 0 => Some("jpg"),
-            _ => None,
+        let is_export = matches!(self.job, Job::Export(_));
+        let is_smaller = is_export && SIZES[self.size.selected() as usize % SIZES.len()] > 0;
+        let new_ending = |p: &Path| {
+            let can_stay = || names::ending(p).is_some_and(|e| edits::can_save(&e));
+            match () {
+                _ if is_smaller => Some("jpg"),
+                // In its own format, if that can be written.
+                _ if self.edited.contains(p) && !can_stay() => Some(edits::copy_ending(p)),
+                _ => None,
+            }
         };
-        Some(names::plan(&pattern, pictures, &given, dest.as_deref(), ending))
+        Some(names::plan(&pattern, pictures, &given, dest.as_deref(), new_ending))
     }
 
     /// As `show`, once the typing rests: with many pictures, all the names at each key pressed

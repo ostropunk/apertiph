@@ -150,6 +150,7 @@ trashed_error = "{pictures} i papperskorgen; {error}"
 couldnt = "Kunde inte skicka: {error}"
 failed = "Kunde inte skicka: delningskommandot misslyckades"
 no_command = "Inget att skicka med: ange share-command i settings.toml"
+preparing = "Förbereder de redigerade kopiorna …"
 sent = "Skickad vidare: vart frågas där"
 
 [rotate]
@@ -473,6 +474,7 @@ white = "Vit"
 write_hint = "Retur när du är klar, Shift+Retur för en ny rad"
 
 [edits]
+changed_since = "”{name}” har ändrats sedan den redigerades. Öppna den i Redigera, kontrollera det som är dolt och välj sedan Klar"
 hidden_changed = "det som döljer en del av bilden har ändrats av ett annat program"
 no_picture = "det finns ingen bild i den"
 not_drawn = "redigeringarna kunde inte ritas: {error}"
