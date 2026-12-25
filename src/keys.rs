@@ -123,6 +123,42 @@ pub fn page_keys(prefix: &str) -> gtk::ShortcutController {
     c
 }
 
+/// The keys of the pages' actions while a toast has the focus (its button): it isn't in the page,
+/// so `page_keys` doesn't hear them. `to_page` brings the focus back to the page `nav` shows, and
+/// the key does there what it always does.
+pub fn toast_keys(nav: &adw::NavigationView, to_page: impl Fn() + 'static) -> gtk::EventControllerKey {
+    use gtk::glib::Propagation::{Proceed, Stop};
+    let c = gtk::EventControllerKey::new();
+    let shortcuts: Vec<(gtk::ShortcutTrigger, &str)> = KEYS
+        .iter()
+        .flat_map(|k| {
+            k.keys.iter().filter_map(|key| Some((gtk::ShortcutTrigger::parse_string(key)?, k.action)))
+        })
+        .collect();
+    let nav = nav.downgrade();
+    c.connect_key_pressed(move |c, _, _, _| {
+        let Some(nav) = nav.upgrade() else { return Proceed };
+        let (Some(event), Some(page)) = (c.current_event(), nav.visible_page()) else { return Proceed };
+        // From the page itself: it has had the key already.
+        if nav.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&nav)) {
+            return Proceed;
+        }
+        // A page's actions are in the groups `pic` and its tag.
+        let of_page = |action: &str| {
+            action
+                .split_once('.')
+                .is_some_and(|(group, _)| group == "pic" || page.tag().is_some_and(|t| t == group))
+        };
+        let pressed = |t: &gtk::ShortcutTrigger| t.trigger(&event, false) == gtk::gdk::KeyMatch::Exact;
+        let Some((_, action)) = shortcuts.iter().find(|(t, action)| of_page(action) && pressed(t)) else {
+            return Proceed;
+        };
+        to_page();
+        if WidgetExt::activate_action(&page, action, None).is_ok() { Stop } else { Proceed }
+    });
+    c
+}
+
 /// The shortcuts window: the table, section by section.
 pub fn shortcuts_dialog() -> adw::ShortcutsDialog {
     keycap_font();

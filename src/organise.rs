@@ -202,6 +202,12 @@ impl Organiser {
     /// A toast in place of those up: what was said before is old news. It is read out too
     /// (libadwaita does that: nothing more to announce).
     fn toast(&self, toast: adw::Toast) {
+        // With the focus in one of those: it goes back to the page (see `Window::new`).
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let page = self.toasts.child();
+        if focus.is_some_and(|f| f.is_ancestor(&self.toasts) && !page.is_some_and(|p| f.is_ancestor(&p))) {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        }
         let before = self.toasts_up.borrow().clone();
         self.toast_after(toast);
         for t in before {

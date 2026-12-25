@@ -80,6 +80,30 @@ impl Window {
             }
         });
 
+        let (wv, wl) = (Rc::downgrade(&viewer), Rc::downgrade(&library));
+        let to_page = move || {
+            if let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) {
+                if v.showing() { v.focus_page() } else { l.focus_grid() }
+            }
+        };
+        toasts.add_controller(crate::keys::toast_keys(&nav, to_page.clone()));
+        // What had the focus went away (a toast whose Undo was pressed): back to the page, where the
+        // keys work.
+        window.connect_focus_widget_notify(move |w| {
+            if GtkWindowExt::focus(w).is_some() {
+                return;
+            }
+            let (w, to_page) = (w.clone(), to_page.clone());
+            // Once GTK has had its say: it is often nowhere for a moment.
+            glib::idle_add_local_full(glib::Priority::LOW, move || {
+                let nowhere = GtkWindowExt::focus(&w).is_none();
+                if nowhere && w.is_visible() && w.visible_dialog().is_none() {
+                    to_page();
+                }
+                glib::ControlFlow::Break
+            });
+        });
+
         let add = |name: &str, f: fn(&Rc<Viewer>)| {
             window.add_action(&ui::action(name, &viewer, f));
         };

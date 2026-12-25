@@ -200,7 +200,7 @@ impl Viewer {
     }
 
     /// The picture takes the focus; without one, what says why; else the first control of the page.
-    fn focus_page(&self) {
+    pub fn focus_page(&self) {
         let taken = match self.stack.visible_child_name().as_deref() {
             Some("picture") => self.canvas.grab_focus(),
             Some("error") => self.error_page.child_focus(gtk::DirectionType::TabForward),
