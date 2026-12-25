@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, Transaction, params};
 
-use super::marks::{copy_marks, has_marks, id_of};
+use super::marks::{copy_marks, has_marks, id_of, path_before};
 use super::scan::{Contents, Found, scan_with, write_new};
 use super::{begin, known, roots, text};
 use crate::folder;
@@ -38,6 +38,23 @@ pub fn is_temporary(places: &[PathBuf], path: &Path) -> bool {
     let parts: Vec<_> = path.components().map(|c| c.as_os_str()).collect();
     let in_flatpak_cache = parts.windows(4).any(|w| w[0] == ".var" && w[1] == "app" && w[3] == "cache");
     in_flatpak_cache || places.iter().any(|p| path.starts_with(p))
+}
+
+/// The picture whose file is the one at `path`, reached by another path: its disk or folder is mounted in
+/// two places. (A file with several names in its file system is as many pictures: hard links.)
+pub fn known_elsewhere(conn: &Connection, path: &Path) -> rusqlite::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(file) = std::fs::metadata(path) else { return Ok(None) };
+    if file.nlink() > 1 || known(conn, path)? {
+        return Ok(None);
+    }
+    let Ok(print) = super::fingerprint(path, file.len()) else { return Ok(None) };
+    let is_it =
+        |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == (file.dev(), file.ino()));
+    let mut st =
+        conn.prepare_cached("SELECT path FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL")?;
+    let same = st.query_map([print], |r| r.get::<_, String>(0).map(PathBuf::from))?;
+    Ok(same.collect::<Result<Vec<_>, _>>()?.into_iter().find(is_it))
 }
 
 /// Entries for those of `paths` that the library doesn't have. One in its folders is found as a scan
@@ -121,7 +138,7 @@ const MOST_IN_FOLDER: usize = 10_000;
 
 pub(super) fn look_outside(conn: &Connection) -> rusqlite::Result<LookedOutside> {
     let mut st = conn.prepare(&format!(
-        "SELECT path, folder, size, mtime, missing_since IS NOT NULL, trashed, fingerprint
+        "SELECT path, size, mtime, missing_since IS NOT NULL, trashed, fingerprint
          FROM pictures WHERE outside AND {}",
         has_marks("pictures")
     ))?;
@@ -130,8 +147,10 @@ pub(super) fn look_outside(conn: &Connection) -> rusqlite::Result<LookedOutside>
     let mut missing: HashMap<String, HashMap<u64, HashSet<String>>> = HashMap::new();
     let mut rows = st.query([])?;
     while let Some(row) = rows.next()? {
-        let (path, size, mtime): (String, i64, i64) = (row.get(0)?, row.get(2)?, row.get(3)?);
-        let (is_missing, is_trashed): (bool, bool) = (row.get(4)?, row.get(5)?);
+        let (path, size, mtime): (String, i64, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        let (is_missing, is_trashed): (bool, bool) = (row.get(3)?, row.get(4)?);
+        // (Its own folder, also when another file has its name now.)
+        let folder = path_before(Path::new(&path)).parent().and_then(text).unwrap_or_default().to_string();
         match Found::at(PathBuf::from(&path), true) {
             Some(f) if (f.size as i64, f.mtime) == (size, mtime) => {
                 if is_missing {
@@ -144,8 +163,8 @@ pub(super) fn look_outside(conn: &Connection) -> rusqlite::Result<LookedOutside>
                     looked.gone.push(path);
                 }
                 if !is_trashed {
-                    let sizes = missing.entry(row.get(1)?).or_default();
-                    sizes.entry(size as u64).or_default().insert(row.get(6)?);
+                    let sizes = missing.entry(folder).or_default();
+                    sizes.entry(size as u64).or_default().insert(row.get(5)?);
                 }
             }
         }
@@ -164,9 +183,9 @@ pub(super) fn look_outside(conn: &Connection) -> rusqlite::Result<LookedOutside>
     Ok(looked)
 }
 
-/// An album's missing picture whose copy the library's folders have is that one from now on: moved to
+/// An album's missing picture whose copy the library's folders have gives that its place: moved to
 /// another disk, it was copied there first, and so was found while it still lay here too. Not while its
-/// disk may only be away.
+/// disk may only be away. Should it come back all the same, so does its place (`take_places_back`).
 pub(super) fn follow_copies(conn: &Connection) -> rusqlite::Result<usize> {
     let pairs: Vec<(i64, String, i64)> = conn
         .prepare(
@@ -184,7 +203,16 @@ pub(super) fn follow_copies(conn: &Connection) -> rusqlite::Result<usize> {
         let may_be_back = Path::new(&path).parent().is_some_and(super::is_away);
         if !followed.contains(&id) && !may_be_back {
             let tx = begin(conn)?;
-            give_places(&tx, id, copy)?;
+            let is_marked = is_marked(&tx, copy)?;
+            // (Where the copy is in the album already, the missing one's place stays, and doesn't show.)
+            tx.execute(
+                "UPDATE OR IGNORE album_pictures SET picture = ?2, stands_in_for = COALESCE(stands_in_for, ?1)
+                 WHERE picture = ?1",
+                [id, copy],
+            )?;
+            if !is_marked {
+                copy_marks(&tx, id, copy)?;
+            }
             tx.commit()?;
             followed.insert(id);
         }
@@ -192,14 +220,35 @@ pub(super) fn follow_copies(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(followed.len())
 }
 
+/// The pictures that are there again have their places in albums, instead of the copies that had them
+/// meanwhile. What the copies have of their own (a rating, tags) stays theirs, and so with these.
+pub(super) fn take_places_back(conn: &Connection) -> rusqlite::Result<usize> {
+    const BACK: &str = "stands_in_for IN (SELECT id FROM pictures WHERE missing_since IS NULL)";
+    // (Seldom any: no lock is needed to see that.)
+    if !conn.prepare_cached(&format!("SELECT 1 FROM album_pictures WHERE {BACK} LIMIT 1"))?.exists([])? {
+        return Ok(0);
+    }
+    let tx = begin(conn)?;
+    let n = tx.execute(
+        &format!(
+            "UPDATE OR IGNORE album_pictures SET picture = stands_in_for, stands_in_for = NULL WHERE {BACK}"
+        ),
+        [],
+    )?;
+    // Put into the album again by the user meanwhile: it is there once.
+    let twice = tx.execute(&format!("DELETE FROM album_pictures WHERE {BACK}"), [])?;
+    tx.commit()?;
+    Ok(n + twice)
+}
+
+fn is_marked(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+    let sql = format!("SELECT {} FROM pictures WHERE id = ?1", has_marks("pictures"));
+    conn.query_row(&sql, [id], |r| r.get(0))
+}
+
 /// The picture `to` takes the places in albums that `from` has; and its marks, if it has none itself.
 fn give_places(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
-    let is_marked: bool = conn.query_row(
-        &format!("SELECT {} FROM pictures WHERE id = ?1", has_marks("pictures")),
-        [to],
-        |r| r.get(0),
-    )?;
-    if !is_marked {
+    if !is_marked(conn, to)? {
         copy_marks(conn, from, to)?;
     }
     conn.execute(
@@ -223,8 +272,8 @@ struct BeforePointing {
     rating: u8,
     favourite: bool,
     tags: Vec<i64>,
-    /// Album and position.
-    places: Vec<(i64, i64)>,
+    /// Album, position, and whom it stands in for there.
+    places: Vec<(i64, i64, Option<i64>)>,
     edits: Option<(String, String)>,
 }
 
@@ -237,8 +286,8 @@ impl BeforePointing {
             .query_map([id], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         let places = conn
-            .prepare("SELECT album, position FROM album_pictures WHERE picture = ?1")?
-            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare("SELECT album, position, stands_in_for FROM album_pictures WHERE picture = ?1")?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<Result<_, _>>()?;
         let edits = conn
             .prepare("SELECT svg, fingerprint FROM edits WHERE picture = ?1")?
@@ -264,10 +313,11 @@ impl BeforePointing {
                 [id, *tag],
             )?;
         }
-        for (album, position) in &self.places {
+        for (album, position, stands_in_for) in &self.places {
             conn.execute(
-                "INSERT INTO album_pictures (album, picture, position) SELECT id, ?2, ?3 FROM albums WHERE id = ?1",
-                [*album, id, *position],
+                "INSERT INTO album_pictures (album, picture, position, stands_in_for)
+                 SELECT id, ?2, ?3, (SELECT id FROM pictures WHERE id = ?4) FROM albums WHERE id = ?1",
+                params![album, id, position, stands_in_for],
             )?;
         }
         if let Some((svg, fingerprint)) = &self.edits {

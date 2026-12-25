@@ -377,6 +377,7 @@ fn added_is_when_the_file_arrived() {
         .unwrap();
         c.execute_batch(
             "DROP INDEX pictures_outside; DROP INDEX album_pictures_picture; DROP INDEX album_pictures_position;
+             DROP INDEX album_pictures_stands_in_for; ALTER TABLE album_pictures DROP COLUMN stands_in_for;
              ALTER TABLE pictures DROP COLUMN outside;
              ALTER TABLE pictures DROP COLUMN trashed;
              ALTER TABLE albums ADD COLUMN folder TEXT;
@@ -1074,6 +1075,7 @@ fn a_library_of_version_6_loses_nothing() {
         .map(|row| match row.split_once(':').unwrap().0 {
             "albums" => row.strip_suffix(&folder).unwrap().to_string(),
             "pictures" => format!("{row}{new_columns}"),
+            "album_pictures" => format!("{row}, Null"), // it stands in for none
             _ => row.clone(),
         })
         .collect();

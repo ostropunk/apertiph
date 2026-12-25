@@ -13,7 +13,7 @@ and how.
 - **Your files stay yours.** Snaps never moves, renames, edits or deletes a picture unless you
   ask it to, and never writes into your picture folders on its own. Everything it learns lives in its
   own library file, which can be thrown away and rebuilt from the folders at any time (except what
-  only it knows: tags, ratings and gathered albums; see "Library").
+  only it knows: tags, ratings and albums; see "Library").
 - **Fast first.** A picture opens before the library has looked at anything. The library fills in
   the background.
 - **Keyboard and screen reader from the start.** Every action has a key; every control has a name
@@ -82,7 +82,7 @@ and its bar takes two rows. Close and Maximize are always there.
 
 - **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.
-- **Albums:** the gathered albums, made in Snaps.
+- **Albums:** the albums, made in Snaps.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
   A folder is an album: it holds what is in it, nothing more.
 - **Dates:** year → month, by the date taken (else the file's date).
@@ -267,7 +267,8 @@ the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one libr
   another program: a scan finds it by its fingerprint, in its own folder under another name or anywhere
   in the library's folders. (The folders of pictures outside are watched for what happens to those files
   only.) A file that was first copied into the library and then removed (a move to another disk) is found
-  as well: the copy takes its places.
+  as well: the copy takes its places, and gives them back if the file comes back after all. The same file
+  reached through another mount is one picture (its device and inode tell).
 - **A file that isn't there** (deleted by another program, its disk away) stays in its albums as
   "Missing", for as long as it takes; only the album shows it. **Find File…** points it out again: the
   file chosen takes its places in all albums, and its marks if it has none itself. It can also be taken
@@ -306,7 +307,7 @@ imported by file management, then put in the album if one was named.
 - **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a
   fingerprint (size + a hash of the first and last bytes) so a moved or renamed file is found again
   and keeps its tags.
-- **What only the library knows:** tags, ratings, favourites, gathered albums. These are worth
+- **What only the library knows:** tags, ratings, favourites, albums. These are worth
   keeping, so Snaps can export them (one TOML file) and import them again; and, when asked, write
   tags and rating into XMP sidecars next to the pictures so other programs see them (off by default,
   because it writes into your folders).
@@ -367,7 +368,7 @@ Each one is usable on its own and ends with its tests passing.
 1. **Viewer** (done 2026-12-07): open a file or folder; next/previous, zoom, pan, full screen, info panel; keys and
    screen reader names for all of it. JPEG, PNG, WebP, GIF (animated), BMP, TIFF.
 2. **Library and grid** (done 2026-12-07): add folders, scan and watch, thumbnails, the grid, the sidebar's folders.
-3. **Organising** (done 2026-12-07): tags, ratings, favourites, gathered albums, views;
+3. **Organising** (done 2026-12-07): tags, ratings, favourites, albums, views;
    copy/move/rename/trash. Set as wallpaper came with the bar (milestone 5).
 4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
    stylesheet; pictures from outside the library in albums (since 2026-12-25 where they lie).

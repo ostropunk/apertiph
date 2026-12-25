@@ -1,7 +1,7 @@
 //! The library: which folders Snaps keeps track of, and what it knows about the pictures in them.
 //!
 //! One SQLite file. Everything in it except what only the library knows (tags, ratings,
-//! favourites, gathered albums) can be rebuilt from the folders, so a scan is always safe to run.
+//! favourites, albums) can be rebuilt from the folders, so a scan is always safe to run.
 //!
 //! - [`schema`]: the tables, and bringing an older file up to date
 //! - [`scan`]: the library's folders, and finding what is in them

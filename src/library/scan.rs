@@ -362,6 +362,7 @@ pub fn scan_telling(
         batch.whole.extend(folder);
     }
     batch.write(conn, report)?;
+    report.moved += super::outside::take_places_back(conn)?;
     report.moved += super::outside::follow_copies(conn)?;
     forget_long_gone(conn)
 }

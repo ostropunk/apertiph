@@ -23,7 +23,7 @@ pub(super) const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS pictures_fingerprint ON pictures(fingerprint);
 ";
 
-/// Version 2: what only the library knows (ratings, favourites, tags, gathered albums), and when
+/// Version 2: what only the library knows (ratings, favourites, tags, albums), and when
 /// each picture was first seen.
 const SCHEMA_V2: &str = "
     ALTER TABLE pictures ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
@@ -131,6 +131,7 @@ pub(super) fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<(
 
 /// Version 8: an album only points to pictures. `outside`: one that lies where no scan looks (outside
 /// the library's folders), which has an entry of its own. `trashed`: Snaps itself put it in the trash.
+/// `stands_in_for`: the picture that is gone and whose place in the album this copy of it has.
 /// `albums.folder`, where an album's pictures were copied to, is gone. (The new indexes on
 /// `album_pictures`: whether a picture is in an album is asked of each one outside, and the last place
 /// for each that is added.)
@@ -141,7 +142,11 @@ fn albums_only_point(tx: &Connection) -> rusqlite::Result<()> {
          ALTER TABLE albums DROP COLUMN folder;
          CREATE INDEX pictures_outside ON pictures(path) WHERE outside;
          CREATE INDEX album_pictures_picture ON album_pictures(picture);
-         CREATE INDEX album_pictures_position ON album_pictures(album, position);",
+         CREATE INDEX album_pictures_position ON album_pictures(album, position);
+         ALTER TABLE album_pictures ADD COLUMN
+             stands_in_for INTEGER REFERENCES pictures(id) ON DELETE SET NULL;
+         CREATE INDEX album_pictures_stands_in_for ON album_pictures(stands_in_for)
+             WHERE stands_in_for IS NOT NULL;",
     )?;
     // Those in albums whose folder was taken out of the library: they may well be where they were.
     let roots = super::roots(tx)?;

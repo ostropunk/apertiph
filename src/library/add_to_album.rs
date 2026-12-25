@@ -85,7 +85,7 @@ pub fn run(conn: &Connection, plan: &Plan, temporary: &[PathBuf]) -> Result<Outc
     let mut given = HashSet::new();
     for f in &plan.files {
         let path = match checked(&roots, f, temporary) {
-            Ok(path) => path,
+            Ok(path) => library::known_elsewhere(conn, &path)?.unwrap_or(path),
             Err(Error::Temporary(path)) => {
                 wont_last.push(path.clone());
                 path
@@ -121,7 +121,10 @@ pub fn place_of(
     given: &Path,
     temporary: &[PathBuf],
 ) -> rusqlite::Result<Result<PathBuf, Error>> {
-    Ok(checked(&library::roots(conn)?, given, temporary))
+    Ok(match checked(&library::roots(conn)?, given, temporary) {
+        Ok(path) => Ok(library::known_elsewhere(conn, &path)?.unwrap_or(path)),
+        error => error,
+    })
 }
 
 fn checked(roots: &[PathBuf], given: &Path, temporary: &[PathBuf]) -> Result<PathBuf, Error> {

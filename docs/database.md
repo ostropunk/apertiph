@@ -95,6 +95,7 @@ One row for each picture in an album: an album only points to pictures.
 | `album` | INTEGER | the album, `albums.id`. Never empty |
 | `picture` | INTEGER | the picture, `pictures.id`. Never empty |
 | `position` | INTEGER | its place: the lowest number was put in first. There can be gaps. An export lists an album in this order; the window sorts by what is chosen there. Never empty |
+| `stands_in_for` | INTEGER | the picture, `pictures.id`, that has gone missing and whose place this copy of it has until it is back. Empty for all others |
 
 ### `edits`
 
@@ -147,6 +148,7 @@ must be unique.)
 | `pictures_outside` | `pictures(path)`, only those outside | looking after the pictures outside the library's folders |
 | `album_pictures_picture` | `album_pictures(picture)` | the albums a picture is in |
 | `album_pictures_position` | `album_pictures(album, position)` | the last place in an album |
+| `album_pictures_stands_in_for` | `album_pictures(stands_in_for)`, only those that do | giving a picture that is back its place |
 
 ## How a picture keeps its identity
 
@@ -195,7 +197,7 @@ opened.
 | 5 | no new columns: every folder is looked into once more, for pictures without a file ending |
 | 6 | `places` |
 | 7 | `edits` |
-| 8 | `outside` and `trashed` in `pictures`, three indexes; `folder` in `albums` is gone, as albums only point to pictures |
+| 8 | `outside` and `trashed` in `pictures`, `stands_in_for` in `album_pictures`, four indexes; `folder` in `albums` is gone, as albums only point to pictures |
 
 Before that, Snaps makes a backup of the library as it was, and changes nothing if it can't. (Snaps has
 done so since version 8.) `snaps backups` lists the backups, and `snaps restore` goes back to one; an

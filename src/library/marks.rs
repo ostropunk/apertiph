@@ -1,4 +1,4 @@
-//! What only the library knows about pictures: ratings, favourites, tags and gathered albums;
+//! What only the library knows about pictures: ratings, favourites, tags and albums;
 //! and keeping it when Snaps moves a file or it goes missing.
 //!
 //! All of these take paths; pictures the library doesn't hold (outside its folders) are skipped.
@@ -28,6 +28,7 @@ pub(super) fn has_marks(p: &str) -> String {
         "({p}.rating > 0 OR {p}.favourite
           OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = {p}.id)
           OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = {p}.id)
+          OR EXISTS (SELECT 1 FROM album_pictures WHERE stands_in_for = {p}.id)
           OR EXISTS (SELECT 1 FROM edits WHERE picture = {p}.id))"
     )
 }
@@ -491,12 +492,20 @@ pub fn set_edits(conn: &Connection, path: &Path, edits: Option<&SavedEdits>) -> 
 /// If it comes back, a scan finds it by its fingerprint. (What it gets instead starts with no
 /// `/`, so it is no file's path.)
 pub(super) fn give_up_path(conn: &Connection, path: &str) -> rusqlite::Result<()> {
+    // (`path_before` reads it.)
     conn.execute(
         "UPDATE pictures SET path = 'missing:' || id || ':' || path, folder = '',
          missing_since = COALESCE(missing_since, ?2) WHERE path = ?1",
         params![path, now()],
     )?;
     Ok(())
+}
+
+/// Where a missing picture was, by its record's path: also one that gave that up.
+pub fn path_before(path: &Path) -> &Path {
+    let given_up =
+        || path.to_str()?.strip_prefix("missing:")?.split_once(':').map(|(_, path)| Path::new(path));
+    given_up().unwrap_or(path)
 }
 
 /// Snaps moved or renamed a picture: the record follows it (with its marks), out of the library's

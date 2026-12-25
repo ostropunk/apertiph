@@ -201,7 +201,7 @@ impl Organiser {
             .accept_label(t!("common.choose"))
             .modal(true)
             .build();
-        if let Some(dir) = missing.ancestors().skip(1).find(|d| d.is_dir()) {
+        if let Some(dir) = library::path_before(missing).ancestors().skip(1).find(|d| d.is_dir()) {
             dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
         }
         let (weak, missing) = (Rc::downgrade(self), missing.to_path_buf());

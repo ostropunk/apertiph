@@ -211,6 +211,7 @@ fn an_upgrade_finds_the_pictures_of_a_folder_taken_out() {
         .execute_batch(
             "DROP INDEX pictures_outside; DROP INDEX album_pictures_picture; DROP INDEX album_pictures_position;
              UPDATE pictures SET missing_since = 1 WHERE outside;
+             DROP INDEX album_pictures_stands_in_for; ALTER TABLE album_pictures DROP COLUMN stands_in_for;
              ALTER TABLE pictures DROP COLUMN outside; ALTER TABLE pictures DROP COLUMN trashed;
              ALTER TABLE albums ADD COLUMN folder TEXT; PRAGMA user_version = 7;",
         )
@@ -633,4 +634,144 @@ fn a_starting_snaps_forgets_none_that_is_being_added() {
         added.unwrap();
     });
     assert_eq!(albums(&s.conn).unwrap()[0].count, 150);
+}
+
+/// Gone for one scan while the library has a copy: that stands in for it in the album, and leaves again
+/// when it is back. Each has the marks it had.
+#[test]
+fn a_copy_gives_the_place_back() {
+    for is_in_library in [false, true] {
+        for (own_rating, copys_own) in [(4, 0), (4, 2), (0, 0)] {
+            let s = setup("album-stand-in");
+            let own = if is_in_library { s.lib.join("a.png") } else { s.out.join("shot.png") };
+            let copy = s.lib.join("2024/copy.png");
+            let id = s.add("Trip", &[own.clone(), s.out.join("other.png")]);
+            set_rating(&s.conn, std::slice::from_ref(&own), own_rating).unwrap();
+            std::fs::create_dir(copy.parent().unwrap()).unwrap();
+            std::fs::copy(&own, &copy).unwrap();
+            s.scan();
+            if copys_own > 0 {
+                set_rating(&s.conn, std::slice::from_ref(&copy), copys_own).unwrap();
+            }
+            let before = s.shown(View::Album(id));
+            let away = s.d.path().join("away.png");
+            for round in 0..2 {
+                std::fs::rename(&own, &away).unwrap();
+                s.scan();
+                // (For long, and Snaps was started again.)
+                s.conn
+                    .execute("UPDATE pictures SET missing_since = 5 WHERE missing_since IS NOT NULL", [])
+                    .unwrap();
+                forget_unmarked_outside(&s.conn).unwrap();
+                s.scan();
+                let mut there = s.paths(View::Album(id));
+                there.sort();
+                assert_eq!(there, [copy.clone(), s.out.join("other.png")], "{round}");
+                assert_eq!(albums(&s.conn).unwrap()[0].count, 2);
+                std::fs::rename(&away, &own).unwrap();
+                assert!(s.scan().changed());
+                assert_eq!(s.shown(View::Album(id)), before, "{round}");
+            }
+            let rating = |p: &PathBuf| marks(&s.conn, p).unwrap().unwrap().rating;
+            assert_eq!(
+                (rating(&own), rating(&copy)),
+                (own_rating, if copys_own > 0 { copys_own } else { own_rating })
+            );
+            // Taken out by the user while it stands in: the album stays without.
+            std::fs::rename(&own, &away).unwrap();
+            s.scan();
+            remove_from_album(&s.conn, id, std::slice::from_ref(&copy)).unwrap();
+            std::fs::rename(&away, &own).unwrap();
+            s.scan();
+            assert_eq!(s.paths(View::Album(id)), [s.out.join("other.png")]);
+        }
+    }
+}
+
+/// Another file has its name now, and it comes back beside that under a new one: a scan finds it. Where
+/// none looks, the user does.
+#[test]
+fn a_picture_whose_name_was_taken_is_found() {
+    for by_hand in [false, true] {
+        let s = setup("album-name-taken");
+        let (shot, away) = (s.out.join("shot.png"), s.d.path().join("away.png"));
+        let id = s.add("Trip", std::slice::from_ref(&shot));
+        set_rating(&s.conn, std::slice::from_ref(&shot), 5).unwrap();
+        std::fs::rename(&shot, &away).unwrap();
+        s.scan();
+        s.conn.execute("UPDATE pictures SET missing_since = 5 WHERE missing_since IS NOT NULL", []).unwrap();
+        picture(&shot, 77);
+        s.scan();
+        let gone = s.shown(View::Album(id));
+        assert!(gone.len() == 1 && gone[0].missing, "{gone:?}");
+        assert_eq!(path_before(&gone[0].path), shot);
+        let back =
+            if by_hand { s.d.path().canonicalize().unwrap().join("x/b.png") } else { s.out.join("b.png") };
+        std::fs::create_dir_all(back.parent().unwrap()).unwrap();
+        std::fs::rename(&away, &back).unwrap();
+        s.scan();
+        if by_hand {
+            assert!(point_to(&s.conn, &gone[0].path, &back).unwrap().is_some());
+        }
+        let shown = s.shown(View::Album(id));
+        let is: Vec<_> = shown.iter().map(|p| (p.path.clone(), p.rating, p.missing)).collect();
+        assert_eq!(is, [(back, 5, false)]);
+    }
+}
+
+/// The folder mounted in a second place: a file reached that way is the picture there is.
+#[test]
+fn a_file_reached_through_another_mount_is_one_picture() {
+    const IN_CHILD: &str = "SNAPS_TEST_MOUNTS";
+    if let Some(top) = std::env::var_os(IN_CHILD).map(PathBuf::from) {
+        let conn = open(&top.join("db/library.db")).unwrap();
+        add_root(&conn, &top.join("lib")).unwrap();
+        let add =
+            |files: &[PathBuf]| match run(&conn, &Plan { album: "Trip".into(), files: files.into() }, &[]) {
+                Ok(Outcome::Done { new, .. }) => new,
+                other => panic!("{other:?}"),
+            };
+        let (shot, a) = (top.join("out/shot.png"), top.join("lib/a.png"));
+        assert_eq!(add(&[shot.clone(), a.clone()]), [shot, a]);
+        assert_eq!(
+            add(&[top.join("again/shot.png"), top.join("again-lib/a.png")]),
+            [""; 0].map(PathBuf::from)
+        );
+        // (Two names in one file system are two pictures.)
+        let linked = top.join("out/linked.png");
+        std::fs::hard_link(top.join("out/shot.png"), &linked).unwrap();
+        assert_eq!(add(std::slice::from_ref(&linked)), [linked]);
+        return;
+    }
+    let d = TempDir::new("album-mounts");
+    let top = d.path().canonicalize().unwrap();
+    picture(&top.join("lib/a.png"), 1);
+    picture(&top.join("out/shot.png"), 2);
+    for dir in ["again", "again-lib"] {
+        std::fs::create_dir(top.join(dir)).unwrap();
+    }
+    let in_own_mounts = |script: &str| {
+        let mut c = std::process::Command::new("unshare");
+        c.args(["--user", "--map-root-user", "--mount", "sh", "-ec", script, "sh"]).arg(&top);
+        c
+    };
+    if !in_own_mounts("mount --bind \"$1/out\" \"$1/again\"").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("nothing can be mounted here: skipped");
+        return;
+    }
+    let name = "library::album_tests::a_file_reached_through_another_mount_is_one_picture";
+    let out = in_own_mounts(
+        "mount --bind \"$1/out\" \"$1/again\"; mount --bind \"$1/lib\" \"$1/again-lib\"; exec \"$2\" --exact \"$3\"",
+    )
+    .arg(std::env::current_exe().unwrap())
+    .arg(name)
+    .env(IN_CHILD, &top)
+    .output()
+    .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
