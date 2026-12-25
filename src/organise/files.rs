@@ -257,6 +257,19 @@ impl Batch {
         }
     }
 
+    /// Puts copies in the trash; why one couldn't go there is one of the errors. Gives those that
+    /// went.
+    pub async fn trash_copies(&mut self, copies: &[PathBuf]) -> Vec<PathBuf> {
+        let mut gone = vec![];
+        for copy in copies {
+            match trash(copy.clone()).await {
+                Ok(_) => gone.push(copy.clone()),
+                Err(e) => self.errors.push(e),
+            }
+        }
+        gone
+    }
+
     /// Every file in its new place.
     pub fn arrived(&self) -> impl Iterator<Item = &PathBuf> {
         self.moved.iter().map(|(_, to)| to).chain(&self.copies)
@@ -297,6 +310,16 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use std::os::unix::fs::PermissionsExt;
+
+    /// A copy that can't go to the trash (here: it is gone already) is told of.
+    #[test]
+    fn a_copy_that_isnt_trashed_is_told_of() {
+        let d = TempDir::new("batch-copies");
+        let copies = [d.path().join("gone.jpg")];
+        let mut batch = Batch::default();
+        let gone = glib::MainContext::new().block_on(batch.trash_copies(&copies));
+        assert_eq!((gone.len(), batch.errors.len()), (0, 1));
+    }
 
     /// Moved off a write-protected card: a copy, not a failure, and the words say so.
     #[test]

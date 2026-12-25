@@ -181,7 +181,7 @@ impl Organiser {
     /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
     fn unplace(self: &Rc<Self>, moved: Vec<(PathBuf, PathBuf)>, copies: Vec<PathBuf>, undone: String) {
         self.run_to_end(|o| async move {
-            let back = gio::spawn_blocking(move || {
+            let mut back = gio::spawn_blocking(move || {
                 let mut back = Batch::default();
                 for (from, to) in moved {
                     if fsx::name_taken(&from) {
@@ -194,12 +194,7 @@ impl Organiser {
             })
             .await
             .unwrap_or_else(|_| Batch::stumbled());
-            let mut removed = vec![];
-            for p in &copies {
-                if files::trash(p.clone()).await.is_ok() {
-                    removed.push(p.clone());
-                }
-            }
+            let removed = back.trash_copies(&copies).await;
             let (moved, gone) = (back.moved.clone(), removed.clone());
             let follow = move |c: &Connection| {
                 for (from, to) in &moved {
