@@ -70,6 +70,8 @@ fn window_albums_follow_a_file_outside_the_library() {
         let (spoken, under) = o.cell("shot.png");
         assert!(spoken.ends_with(&t!("cell.outside")), "{spoken}");
         assert_eq!(under, ["snaps-outside-symbolic"]);
+        let icon = "/io/github/ostropunk/Snaps/icons/scalable/actions/snaps-outside-symbolic.svg";
+        assert!(gio::resources_get_info(icon, gio::ResourceLookupFlags::NONE).is_ok());
         assert!(o.cell("p03.png").1.is_empty());
 
         // Renamed by another program: nothing to do for the user.
@@ -91,6 +93,14 @@ fn window_albums_follow_a_file_outside_the_library() {
         // The one after it opens as itself.
         view.grid.emit_by_name::<()>("activate", &[&1u32]);
         assert_eq!(*opened.borrow(), ["p03.png"]);
+        // Nothing is offered that needs the file.
+        o.choose(1);
+        o.a_moment().await;
+        assert!(view.menu_for().rotate && view.rotate.reveals_child());
+        o.choose(0);
+        o.a_moment().await;
+        let menu = view.menu_for();
+        assert!(menu.missing && !menu.rotate && !menu.edit && !view.rotate.reveals_child());
         // What needs the file says that it is missing, and what doesn't works.
         o.choose(0);
         o.a_moment().await;

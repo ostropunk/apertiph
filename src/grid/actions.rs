@@ -342,13 +342,15 @@ impl LibraryView {
             }
             _ => None,
         };
-        let state = MenuState { chosen, picture: self.menu_for(), pictures, folder };
+        let picture = self.menu_for();
+        let is_there = !picture.missing;
+        let state = MenuState { chosen, picture, pictures, folder };
         if *self.menu_state.borrow() != state {
             self.menu_button.set_menu_model(Some(&build::content_menu(&state)));
             *self.menu_state.borrow_mut() = state;
         }
-        self.rotate.set_reveal_child(chosen);
-        self.many.set_reveal_child(self.chosen_pictures() > 1);
+        self.rotate.set_reveal_child(chosen && is_there);
+        self.many.set_reveal_child(self.chosen_pictures() > 1 && is_there);
     }
 
     pub(super) fn update_remove_button(&self) {

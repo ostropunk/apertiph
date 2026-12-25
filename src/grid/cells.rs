@@ -218,11 +218,12 @@ impl LibraryView {
         let chosen = self.first_chosen(crate::organise::LOOKED_AT as u64);
         let (many, any) = (chosen.len() > 1, !chosen.is_empty());
         let chosen: Vec<PathBuf> = chosen.into_iter().filter(|p| !p.missing).map(|p| p.path).collect();
+        let missing = any && chosen.is_empty();
         crate::organise::MenuFor {
             in_album: self.in_album(),
             many,
-            missing: any && chosen.is_empty(),
-            rotate: true,
+            missing,
+            rotate: !missing,
             edit: crate::organise::can_edit(&chosen),
             misnamed: crate::organise::any_misnamed(&chosen),
         }
