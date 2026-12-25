@@ -28,6 +28,19 @@ pub struct Window {
     pub editor: Rc<Editor>,
 }
 
+/// What has the focus is off the screen for a frame, because the window got narrower or wider than a
+/// breakpoint: libadwaita takes away what is in a `BreakpointBin` and shows it again in its new layout.
+fn is_changing_layout(window: &adw::ApplicationWindow) -> bool {
+    let mut widget = GtkWindowExt::focus(window);
+    while let Some(w) = widget.filter(|w| !w.is_mapped()) {
+        widget = w.parent();
+        if widget.as_ref().is_some_and(|p| p.is::<adw::BreakpointBin>() && p.is_mapped()) {
+            return true;
+        }
+    }
+    false
+}
+
 impl Window {
     pub fn new(app: &adw::Application) -> Rc<Self> {
         let nav = adw::NavigationView::new();
@@ -171,11 +184,26 @@ impl Window {
                 return;
             }
             let (w, to_page) = (w.clone(), to_page.clone());
-            // Once GTK has had its say: it is often nowhere for a moment.
-            glib::idle_add_local_full(glib::Priority::LOW, move || {
-                if !has_focus(&w) && w.is_visible() && w.visible_dialog().is_none() {
+            let look = move |w: &adw::ApplicationWindow| {
+                if !has_focus(w) && w.is_visible() && w.visible_dialog().is_none() {
                     to_page();
                 }
+            };
+            // Once GTK has had its say: it is often nowhere for a moment.
+            glib::idle_add_local_full(glib::Priority::LOW, move || {
+                if !is_changing_layout(&w) {
+                    look(&w);
+                    return glib::ControlFlow::Break;
+                }
+                let (look, frames) = (look.clone(), Cell::new(0));
+                w.add_tick_callback(move |w, _| {
+                    frames.set(frames.get() + 1);
+                    if frames.get() < 3 {
+                        return glib::ControlFlow::Continue;
+                    }
+                    look(w);
+                    glib::ControlFlow::Break
+                });
                 glib::ControlFlow::Break
             });
         });

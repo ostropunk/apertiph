@@ -292,6 +292,39 @@ mod tests {
         }
     }
 
+    /// The window gets wider and narrower under a tiling desktop: Return is still for Cancel, and the
+    /// focus doesn't go to the picture.
+    #[test]
+    fn window_app_the_focus_stays_on_cancel() {
+        in_a_window(async move |app| {
+            let d = TempDir::new("app-focus");
+            let picture = d.path().join("a.png");
+            image::RgbImage::new(300, 200).save(&picture).unwrap();
+            let a = start(app);
+            let w = a.window();
+            gtk::Settings::default().unwrap().set_gtk_xft_dpi(2 * 96 * 1024);
+            w.window.set_default_size(1020, 700);
+            w.editor.open(picture);
+            let is_cancel = |w: &gtk::Widget| {
+                let action = w.downcast_ref::<gtk::Button>().and_then(|b| b.action_name());
+                w.is_mapped() && action.as_deref() == Some("edit.leave")
+            };
+            let cancel = |w: &Window| find(w.window.upcast_ref(), &is_cancel);
+            a.until("Cancel", |w| cancel(w).is_some()).await;
+            // (Some frames, of a second each.)
+            glib::timeout_future(Duration::from_millis(3000)).await;
+            assert!(cancel(&w).unwrap().grab_focus());
+            for width in [440, 1020, 440] {
+                w.window.set_default_size(width, 700);
+                glib::timeout_future(Duration::from_millis(5000)).await;
+                assert_eq!(w.window.width(), width);
+                let focus = gtk::prelude::GtkWindowExt::focus(&w.window);
+                assert!(focus.as_ref().is_some_and(&is_cancel), "{width}: {focus:?}");
+            }
+            a.window.take().unwrap().window.destroy();
+        });
+    }
+
     fn spoil(file: &std::path::Path, at: usize) -> Vec<u8> {
         let mut bytes = std::fs::read(file).unwrap();
         let end = bytes.len().min(at + 40_000);
