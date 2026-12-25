@@ -1,83 +1,205 @@
-//! Loading pictures off the main thread, keeping the shown one and its neighbours decoded,
-//! and putting the loaded one on screen.
+//! Loading pictures off the main thread and putting them on screen. The picture shown is read
+//! first, then its neighbours, one at a time: they are kept only as large as the screen shows them
+//! (`fitted`), which takes a fraction of the memory, and shows at once. The shown one's every pixel
+//! is read again when it is zoomed, or has been looked at for a moment.
+
+use image::{ImageBuffer, Rgba, RgbaImage};
 
 use super::*;
 
+/// How long a picture is looked at before its every pixel is read, for zooming at once.
+const LOOKED_AT_FOR: Duration = Duration::from_millis(600);
+/// Pictures read at the same time while stepping quickly: more would only take memory.
+const READ_AT_ONCE: usize = 3;
+/// A picture is kept smaller only if that saves enough: to under this part of its width.
+const WORTH_FITTING: f64 = 0.75;
+
+/// What a worker thread has read of a picture's file.
+enum Read {
+    /// Its frames; for a still picture also what its smaller one is to be made of.
+    Whole {
+        frames: Vec<(gdk::Texture, u32)>,
+        size: (u32, u32),
+        format: Option<&'static str>,
+        info: Info,
+    },
+    /// The smaller one for the fitted view.
+    Fitted(Option<gdk::Texture>),
+    Failed(String, Info),
+}
+
 impl Viewer {
-    /// Pictures worth keeping decoded: the one shown and its neighbours.
+    /// Pictures worth keeping decoded: the one shown, then its neighbours, the way one steps first.
     pub(super) fn wanted(&self) -> Vec<PathBuf> {
         let files = self.files.borrow();
         let i = self.index.get();
-        [i.checked_sub(1), Some(i), Some(i + 1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|j| files.get(j).cloned())
-            .collect()
+        let (before, after) = (i.checked_sub(1), Some(i + 1));
+        let (first, then) = if self.last_step.get() < 0 { (before, after) } else { (after, before) };
+        [Some(i), first, then].into_iter().flatten().filter_map(|j| files.get(j).cloned()).collect()
     }
 
-    pub(super) fn preload(self: &Rc<Self>) {
+    /// Lets go of what isn't wanted any more: other pictures, and the neighbours' every pixel.
+    pub(super) fn tidy_cache(&self) {
         let wanted = self.wanted();
-        self.cache.borrow_mut().retain(|k, _| wanted.contains(k));
-        for p in wanted {
-            if !self.cache.borrow().contains_key(&p) {
-                self.load(p);
+        let mut cache = self.cache.borrow_mut();
+        cache.retain(|k, _| wanted.contains(k));
+        for (_, entry) in cache.iter_mut().filter(|(k, _)| Some(*k) != wanted.first()) {
+            if let Entry::Ready(l) = entry {
+                if l.fitted.is_some() && !l.frames.is_empty() {
+                    *l = Rc::new(Loaded { frames: vec![], ..Loaded::clone(l) });
+                }
             }
         }
     }
 
-    pub(super) fn load(self: &Rc<Self>, path: PathBuf) {
-        if !self.loading.borrow_mut().insert(path.clone()) {
+    /// Reads what is wanted and not there: the shown picture at once; when it is there, one
+    /// neighbour at a time. While one steps, the next is read alongside, to keep up.
+    pub(super) fn load_next(self: &Rc<Self>) {
+        let wanted = self.wanted();
+        let running = self.loading.borrow().len();
+        let missing = |p: &PathBuf| !self.cache.borrow().contains_key(p);
+        let is_loading = |p: &PathBuf| self.loading.borrow().contains_key(p);
+        let Some(current) = wanted.first() else { return };
+        if missing(current) {
+            if !is_loading(current) && running < READ_AT_ONCE {
+                self.load(current.clone(), None);
+            }
+            if self.last_step.get() == 0 {
+                return; // Just opened: that one alone comes sooner.
+            }
+        }
+        if let Some(next) = wanted.get(1).filter(|p| missing(p) && !is_loading(p)) {
+            if self.loading.borrow().len() < 2 {
+                self.load(next.clone(), None);
+            }
+        }
+        if missing(current) || !self.loading.borrow().is_empty() {
             return;
         }
+        if let Some(next) = wanted.iter().find(|p| missing(p)) {
+            self.load(next.clone(), None);
+        } else if self.wants_every_pixel() {
+            if let Some(turns) = self.turns_in_file() {
+                self.load(current.clone(), Some(turns));
+            }
+        }
+    }
+
+    /// The shown picture is there only as large as the fitted view needs it, and is zoomed or
+    /// looked at.
+    fn wants_every_pixel(&self) -> bool {
+        let Some(path) = self.current() else { return false };
+        let only_fitted =
+            matches!(self.cache.borrow().get(&path), Some(Entry::Ready(l)) if l.frames.is_empty());
+        only_fitted && (self.zoomed() || self.looked_at.get() == self.shown.get())
+    }
+
+    /// Reads a picture. `turned`: the shown one again, whose file has been turned so far since the
+    /// smaller one was read (it comes as that one is).
+    fn load(self: &Rc<Self>, path: PathBuf, turned: Option<u32>) {
+        let number = self.reads.get() + 1;
+        self.reads.set(number);
+        self.loading.borrow_mut().insert(path.clone(), number);
+        let (tell, told) = async_channel::bounded(2);
+        let (p, screen) = (path.clone(), screen_size());
+        gio::spawn_blocking(move || read(&p, turned, screen, &tell));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let p = path.clone();
-            let res = gio::spawn_blocking(move || {
-                let t = std::time::Instant::now();
-                let out = (decode::decode(&p), info::read(&p));
-                glib::g_debug!("snaps", "decoded {} in {} ms", p.display(), t.elapsed().as_millis());
-                out
-            })
-            .await;
+            // The frames until the smaller one is there too: whether they are kept depends on
+            // whether it is the shown picture then.
+            while let Ok(part) = told.recv().await {
+                let Some(v) = weak.upgrade() else { return };
+                if v.loading.borrow().get(&path) != Some(&number) {
+                    return; // The viewer was left meanwhile, or the picture is read again.
+                }
+                v.loaded(&path, part, turned);
+            }
             let Some(v) = weak.upgrade() else { return };
-            v.loading.borrow_mut().remove(&path);
-            if !v.wanted().contains(&path) {
+            if v.loading.borrow().get(&path) != Some(&number) {
                 return;
             }
-            let entry = match res {
-                Ok((Ok(d), mut info)) => {
-                    let (w, h) = d.size();
-                    info.insert_after("size", "dimensions", format!("{w} × {h}"));
-                    if let Some(f) = d.format {
-                        info.insert_after("dimensions", "format", f);
-                    }
-                    if d.frames.len() > 1 {
-                        info.insert_after("format", "frames", d.frames.len().to_string());
-                    }
-                    let frames = d
-                        .frames
-                        .into_iter()
-                        .map(|f| {
-                            let (w, h) = f.image.dimensions();
-                            let bytes = glib::Bytes::from_owned(f.image.into_raw());
-                            let tex = gdk::MemoryTexture::new(
-                                w as i32,
-                                h as i32,
-                                gdk::MemoryFormat::R8g8b8a8,
-                                &bytes,
-                                w as usize * 4,
-                            );
-                            (tex.upcast::<gdk::Texture>(), f.delay_ms)
-                        })
-                        .collect();
-                    Entry::Ready(Rc::new(Loaded { frames, info }))
+            v.loading.borrow_mut().remove(&path);
+            // Nothing told: the reading stopped by a fault of its own.
+            if v.wanted().contains(&path) && !v.cache.borrow().contains_key(&path) {
+                v.loaded(&path, Read::Failed(t!("viewer.decoder_stopped"), Info::default()), None);
+            }
+            v.load_next();
+        });
+    }
+
+    /// A part of a picture has been read.
+    fn loaded(self: &Rc<Self>, path: &Path, part: Read, turned: Option<u32>) {
+        let is_current = self.current().as_deref() == Some(path);
+        if !is_current && !self.wanted().iter().any(|p| p == path) {
+            return;
+        }
+        let ready = |cache: &HashMap<PathBuf, Entry>| match cache.get(path) {
+            Some(Entry::Ready(l)) => Some(l.clone()),
+            _ => None,
+        };
+        let entry = match part {
+            Read::Whole { frames, .. } if turned.is_some() => {
+                let before = ready(&self.cache.borrow());
+                // Turned once more meanwhile: read again when that is done.
+                let (true, Some(before)) = (is_current && self.turns_in_file() == turned, before) else {
+                    return;
+                };
+                Entry::Ready(Rc::new(Loaded { frames, ..Loaded::clone(&before) }))
+            }
+            Read::Whole { frames, size, format, mut info } => {
+                info.insert_after("size", "dimensions", format!("{} × {}", size.0, size.1));
+                if let Some(f) = format {
+                    info.insert_after("dimensions", "format", f);
                 }
-                Ok((Err(e), info)) => Entry::Failed(e, info),
-                Err(_) => Entry::Failed(t!("viewer.decoder_stopped"), Info::default()),
-            };
-            v.cache.borrow_mut().insert(path.clone(), entry);
-            if v.current().as_ref() == Some(&path) {
-                v.display(&path);
+                if frames.len() > 1 {
+                    info.insert_after("format", "frames", frames.len().to_string());
+                }
+                Entry::Ready(Rc::new(Loaded { frames, fitted: None, size, info }))
+            }
+            Read::Fitted(fitted) => {
+                let Some(l) = ready(&self.cache.borrow()) else { return };
+                Entry::Ready(Rc::new(Loaded { fitted, ..Loaded::clone(&l) }))
+            }
+            Read::Failed(e, info) => Entry::Failed(e, info),
+        };
+        self.cache.borrow_mut().insert(path.to_path_buf(), entry);
+        self.tidy_cache();
+        if !is_current {
+            return;
+        }
+        if self.displayed.get() != self.shown.get() {
+            self.display(path);
+        } else {
+            self.show_every_pixel();
+        }
+    }
+
+    /// The canvas gets the picture with every pixel, if the zoom shows them and they are there;
+    /// else they are read.
+    pub(super) fn show_every_pixel(self: &Rc<Self>) {
+        if !self.zoomed() || self.canvas.has_every_pixel() {
+            return;
+        }
+        let Some(path) = self.current() else { return };
+        let frame = match self.cache.borrow().get(&path) {
+            Some(Entry::Ready(l)) => l.frames.first().map(|f| f.0.clone()),
+            _ => return,
+        };
+        match frame {
+            Some(texture) => self.canvas.set_texture(Some(&texture)),
+            None => self.load_next(),
+        }
+    }
+
+    /// The shown picture has been looked at for a moment: its every pixel is read, ready for
+    /// zooming (not in a slideshow, which steps on by itself).
+    fn read_every_pixel_soon(self: &Rc<Self>) {
+        let (weak, shown) = (Rc::downgrade(self), self.shown.get());
+        glib::timeout_add_local_once(LOOKED_AT_FOR, move || {
+            let Some(v) = weak.upgrade().filter(|v| v.shown.get() == shown) else { return };
+            if !v.slideshow_running() {
+                v.looked_at.set(shown);
+                v.load_next();
             }
         });
     }
@@ -89,8 +211,16 @@ impl Viewer {
             Entry::Ready(l) => {
                 let l = l.clone();
                 drop(cache);
-                self.canvas.set_texture(Some(&l.frames[0].0));
+                self.displayed.set(self.shown.get());
+                if let Some(since) = self.shown_at.take() {
+                    glib::g_debug!("snaps", "on screen after {} ms", since.elapsed().as_millis());
+                }
+                match (&l.fitted, l.frames.first()) {
+                    (Some(small), _) => self.canvas.set_fitted(small, l.size),
+                    (None, frame) => self.canvas.set_texture(frame.map(|f| &f.0)),
+                }
                 self.begin_animation(&l);
+                self.read_every_pixel_soon();
                 if let Some(dims) = l.info.get("dimensions") {
                     let animated = l.frames.len() > 1;
                     let described =
@@ -122,10 +252,139 @@ impl Viewer {
             Entry::Failed(e, info) => {
                 let (e, info) = (e.clone(), info.clone());
                 drop(cache);
+                self.displayed.set(self.shown.get());
                 self.canvas.set_texture(None);
                 self.explain_error(&t!("viewer.cant_show"), &e);
                 self.set_info(Some(&info));
             }
+        }
+    }
+}
+
+/// Reads a picture and tells its parts (see `Read`), on a worker thread. `turned`: quarter turns its
+/// file has had, taken back.
+fn read(path: &Path, turned: Option<u32>, screen: (u32, u32), tell: &async_channel::Sender<Read>) {
+    let started = Instant::now();
+    let decoded = decode::decode(path);
+    let mut info = info::read(path);
+    let mut decoded = match decoded {
+        Ok(d) => d,
+        Err(e) => return drop(tell.send_blocking(Read::Failed(e, std::mem::take(&mut info)))),
+    };
+    if let (Some(turns), [frame]) = (turned, &mut decoded.frames[..]) {
+        turn_back(&mut frame.image, turns);
+    }
+    let (size, format) = (decoded.size(), decoded.format);
+    glib::g_debug!("snaps", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
+    let frames: Vec<_> = decoded.frames.into_iter().map(|f| (Pixels::from(f.image), f.delay_ms)).collect();
+    let still = if turned.is_none() && frames.len() == 1 { Some(frames[0].0.clone()) } else { None };
+    let frames = frames.iter().map(|(p, delay)| (p.texture(), *delay)).collect();
+    if tell.send_blocking(Read::Whole { frames, size, format, info }).is_err() {
+        return;
+    }
+    if let Some(small) = still.and_then(|p| p.fitted(screen)) {
+        let _ = tell.send_blocking(Read::Fitted(Some(small.texture())));
+        glib::g_debug!("snaps", "fitted {} after {} ms", path.display(), started.elapsed().as_millis());
+    }
+}
+
+/// Takes back `turns` quarter turns clockwise.
+fn turn_back(image: &mut RgbaImage, turns: u32) {
+    use image::imageops::{rotate90, rotate180_in_place, rotate270};
+    match turns % 4 {
+        1 => *image = rotate270(image),
+        2 => rotate180_in_place(image),
+        3 => *image = rotate90(image),
+        _ => {}
+    }
+}
+
+/// A picture's pixels, shared by its texture and what a smaller one is made of.
+#[derive(Clone)]
+struct Pixels {
+    bytes: glib::Bytes,
+    size: (u32, u32),
+}
+
+impl From<RgbaImage> for Pixels {
+    fn from(image: RgbaImage) -> Pixels {
+        Pixels { size: image.dimensions(), bytes: glib::Bytes::from_owned(image.into_raw()) }
+    }
+}
+
+impl Pixels {
+    fn texture(&self) -> gdk::Texture {
+        let (w, h) = self.size;
+        let format = gdk::MemoryFormat::R8g8b8a8;
+        gdk::MemoryTexture::new(w as i32, h as i32, format, &self.bytes, w as usize * 4).upcast()
+    }
+
+    /// As large as a screen of `screen` pixels shows it when it is fitted, turned either way. None
+    /// if that saves too little, or for a picture that can be seen through (whose colours the
+    /// average of pixels would mix with those of clear ones).
+    fn fitted(&self, screen: (u32, u32)) -> Option<Pixels> {
+        let (w, h) = self.size;
+        let fit = |w: u32, h: u32| zoom::fit_scale(w as f64, h as f64, screen.0 as f64, screen.1 as f64);
+        let scale = fit(w, h).max(fit(h, w));
+        if scale > WORTH_FITTING || self.bytes.iter().skip(3).step_by(4).any(|&alpha| alpha != 255) {
+            return None;
+        }
+        let side = |len: u32| ((len as f64 * scale).ceil() as u32).max(1);
+        let image = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(w, h, &self.bytes[..])?;
+        Some(image::imageops::thumbnail(&image, side(w), side(h)).into())
+    }
+}
+
+/// The largest of the screens' widths and heights, in their own pixels.
+fn screen_size() -> (u32, u32) {
+    let monitors = gdk::Display::default().map(|d| d.monitors());
+    let sizes = monitors.iter().flat_map(|m| m.iter::<gdk::Monitor>()).flatten().map(|m| {
+        let (area, scale) = (m.geometry(), m.scale());
+        ((area.width() as f64 * scale).ceil() as u32, (area.height() as f64 * scale).ceil() as u32)
+    });
+    let largest = sizes.fold((0, 0), |(w, h), (mw, mh)| (w.max(mw), h.max(mh)));
+    if largest.0 == 0 || largest.1 == 0 { (3840, 2160) } else { largest }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(w: u32, h: u32, alpha: u8) -> Pixels {
+        // Squares of black and white, two pixels wide.
+        RgbaImage::from_fn(w, h, |x, y| {
+            let v = if (x / 2 + y / 2) % 2 == 0 { 0 } else { 255 };
+            Rgba([v, v, v, alpha])
+        })
+        .into()
+    }
+
+    #[test]
+    fn fitted_covers_the_screen_either_way_turned() {
+        let small = picture(6000, 4000, 255).fitted((2000, 1000)).unwrap();
+        // Lying down it is 1500 × 1000 there, standing 667 × 1000.
+        assert_eq!(small.size, (1500, 1000));
+        // The average of the squares, not one pixel of each.
+        assert!(small.bytes.iter().enumerate().all(|(i, &v)| i % 4 == 3 || (120..136).contains(&v)));
+    }
+
+    #[test]
+    fn fitted_only_when_it_saves_and_is_not_seen_through() {
+        assert!(picture(1000, 800, 255).fitted((1000, 800)).is_none());
+        assert!(picture(1000, 800, 255).fitted((900, 700)).is_none());
+        assert!(picture(6000, 4000, 254).fitted((2000, 1000)).is_none());
+    }
+
+    #[test]
+    fn turned_back_is_as_before() {
+        let image = RgbaImage::from_fn(3, 2, |x, y| Rgba([x as u8, y as u8, 0, 255]));
+        for turns in 0..4 {
+            let mut turned = image.clone();
+            for _ in 0..turns {
+                turned = image::imageops::rotate90(&turned);
+            }
+            turn_back(&mut turned, turns);
+            assert_eq!(turned, image, "{turns} turns");
         }
     }
 }

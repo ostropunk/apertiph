@@ -142,9 +142,16 @@ under any icon theme; the rest come from the user's theme.
 
 - A picture shows within 150 ms of opening it (12 MP JPEG on an ordinary desktop). Measured
   2026-12-07 in the test VM: a 24 MP JPEG decodes in ~200 ms alone, ~400 ms while its two
-  neighbours decode alongside; a spinner shows only after 150 ms.
-- At most the shown picture and its two neighbours are kept decoded; a 12 MP picture is ~48 MB as
-  RGBA, so the viewer stays under ~200 MB.
+  neighbours decode alongside; so the opened one is read alone, then its neighbours. A spinner
+  shows only after 150 ms.
+- The next and the previous picture are kept ready, as large as the screen shows them (at
+  2560 × 1440 ~12 MB each, where a 24 MP picture's every pixel takes 96 MB); stepping shows them at
+  once. The shown picture's every pixel is read once it is zoomed or has been looked at for 0.6 s
+  (not in a slideshow). Pictures that are animated, can be seen through, or are hardly larger than
+  the screen are kept whole.
+- The viewer stays under ~200 MB with 12 MP pictures. Measured 2026-12-25 on the build machine, after
+  a grid of 110 MB: ~260 MB with 24 MP pictures at rest (~430 before the neighbours were made
+  smaller). While pictures are read it takes more for a moment: a 24 MP one ~170 MB.
 - The grid asks for thumbnails only for the pictures it shows; the latest asked are made first, on
   half the processor's cores (2–8 threads). Up to 600 thumbnails stay in memory (≈150 MB at
   256 px).

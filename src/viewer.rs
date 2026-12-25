@@ -15,7 +15,7 @@ mod zooming;
 pub use slideshow::slideshow_menu;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,8 +33,15 @@ use rusqlite::Connection;
 /// Told the picture on screen.
 type CurrentFn = Box<dyn Fn(Option<&Path>)>;
 
+#[derive(Clone)]
 struct Loaded {
+    /// Every pixel: one frame, or an animation's, each with how long it shows (ms). Empty while
+    /// only `fitted` is kept.
     frames: Vec<(gdk::Texture, u32)>,
+    /// As large as the screen shows it when it is fitted (a still picture larger than that).
+    fitted: Option<gdk::Texture>,
+    /// In pixels, all of them.
+    size: (u32, u32),
     info: Info,
 }
 
@@ -64,7 +71,17 @@ pub struct Viewer {
     files: RefCell<Vec<PathBuf>>,
     index: Cell<usize>,
     cache: RefCell<HashMap<PathBuf, Entry>>,
-    loading: RefCell<HashSet<PathBuf>>,
+    /// The pictures being read, each with its number of `reads`: what comes with another number
+    /// is not wanted any more.
+    loading: RefCell<HashMap<PathBuf, u64>>,
+    reads: Cell<u64>,
+    /// The values of `shown` for which the picture is on screen, and has been for a moment.
+    displayed: Cell<u64>,
+    /// When it was asked for, until it is on screen.
+    shown_at: Cell<Option<Instant>>,
+    looked_at: Cell<u64>,
+    /// The way of the last step: -1 back, 1 on, 0 none yet.
+    last_step: Cell<i8>,
     /// Bumped whenever another picture is shown.
     shown: Cell<u64>,
     animation: RefCell<Option<animation::Animation>>,
@@ -131,6 +148,11 @@ impl Viewer {
             index: Cell::new(0),
             cache: RefCell::default(),
             loading: RefCell::default(),
+            reads: Cell::new(0),
+            displayed: Cell::new(0),
+            shown_at: Cell::new(None),
+            looked_at: Cell::new(0),
+            last_step: Cell::new(0),
             shown: Cell::new(0),
             animation: RefCell::default(),
             pending_scroll: Cell::new((None, None)),
@@ -228,13 +250,20 @@ impl Viewer {
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
         }
-        self.cache.borrow_mut().clear();
+        self.forget_pictures();
         self.canvas.set_texture(None);
+    }
+
+    /// Lets go of the pictures read, and of those being read.
+    fn forget_pictures(&self) {
+        self.cache.borrow_mut().clear();
+        self.loading.borrow_mut().clear();
+        self.last_step.set(0);
     }
 
     /// Shows `files[index]`, stepping through `files` in that order (from the grid).
     pub fn open_list(self: &Rc<Self>, files: Vec<PathBuf>, index: usize) {
-        self.cache.borrow_mut().clear();
+        self.forget_pictures();
         *self.files.borrow_mut() = files;
         self.index.set(index);
         self.clear_page();
@@ -248,7 +277,7 @@ impl Viewer {
         self.clear_page();
         match folder::open(paths) {
             Ok(o) => {
-                self.cache.borrow_mut().clear();
+                self.forget_pictures();
                 *self.files.borrow_mut() = o.files;
                 self.index.set(o.index);
                 if self.files.borrow().is_empty() && !paths.is_empty() {
@@ -362,6 +391,7 @@ impl Viewer {
         self.settle_turns();
         self.end_animation();
         self.shown.set(self.shown.get() + 1);
+        self.shown_at.set(Some(Instant::now()));
         self.tell_current(self.current().as_deref());
         self.schedule_slide();
         let Some(path) = self.current() else {
@@ -410,9 +440,9 @@ impl Viewer {
                     }
                 }
             });
-            self.load(path);
         }
-        self.preload();
+        self.tidy_cache();
+        self.load_next();
     }
 
     /// Zoom and turn only make sense with a picture on screen.
@@ -463,6 +493,7 @@ impl Viewer {
             self.announce(&if index >= n { t!("viewer.last") } else { t!("viewer.already_there") });
             return;
         }
+        self.last_step.set(if index < self.index.get() { -1 } else { 1 });
         self.index.set(index);
         self.show_current();
     }

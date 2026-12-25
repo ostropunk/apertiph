@@ -15,6 +15,8 @@ pub(super) struct Turns {
     session: Cell<u64>,
     /// Quarter turns the file has had (or is having) since the picture on screen was read.
     file: Cell<u32>,
+    /// The file is having the last of them now.
+    turning_file: Cell<bool>,
     /// Quarter turns on screen that the file hasn't had yet.
     pending: Cell<u32>,
     timer: RefCell<Option<glib::SourceId>>,
@@ -95,6 +97,7 @@ impl Viewer {
         }
         t.pending.set(0);
         t.file.set((t.file.get() + n) % 4);
+        t.turning_file.set(true);
         self.organiser.turn(vec![path], n, Some(t.session.get()));
     }
 
@@ -109,7 +112,17 @@ impl Viewer {
             }
         }
         t.file.set(0);
+        t.turning_file.set(false);
         t.pending.set(0);
+    }
+
+    /// Quarter turns the file has had since the picture on screen was read. None: that is about to
+    /// change.
+    pub(super) fn turns_in_file(&self) -> Option<u32> {
+        let t = &self.turns;
+        // (Turned on screen only, in a format that can't be turned: its file stays as it is.)
+        let to_come = t.pending.get() != 0 && self.current().is_some_and(|p| turn::can_turn(&p));
+        (!to_come && !t.turning_file.get()).then(|| t.file.get())
     }
 
     pub(super) fn begin_turns(&self, path: &Path) {
@@ -138,6 +151,8 @@ impl Viewer {
             if done.iter().any(is_current) {
                 self.turned_info();
             }
+            t.turning_file.set(false);
+            self.load_next();
             return;
         }
         for p in done {
@@ -151,9 +166,11 @@ impl Viewer {
             } else {
                 // The viewer's own, from an earlier showing of this picture: read it again.
                 self.cache.borrow_mut().remove(p);
+                self.loading.borrow_mut().remove(p);
+                self.displayed.set(0);
                 t.file.set(0);
                 self.show_turns();
-                self.load(p.clone());
+                self.load_next();
             }
         }
     }
@@ -165,8 +182,7 @@ impl Viewer {
         let Some(Entry::Ready(l)) = cache.get(&path) else { return };
         let mut info = info::read(&path);
         // The picture as read, turned as far as its file has been since.
-        let tex = &l.frames[0].0;
-        let (w, h) = (tex.width(), tex.height());
+        let (w, h) = l.size;
         let (w, h) = if self.turns.file.get() % 2 == 1 { (h, w) } else { (w, h) };
         info.insert_after("size", "dimensions", format!("{w} × {h}"));
         let mut after = "dimensions";
@@ -176,7 +192,7 @@ impl Viewer {
                 after = name;
             }
         }
-        let l = Rc::new(Loaded { frames: l.frames.clone(), info });
+        let l = Rc::new(Loaded { info, ..Loaded::clone(l) });
         cache.insert(path, Entry::Ready(l));
         drop(cache);
         self.refresh_info();

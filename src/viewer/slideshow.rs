@@ -84,6 +84,7 @@ impl Viewer {
                 v.stop_slideshow();
                 return;
             }
+            v.last_step.set(1);
             v.index.set((v.index.get() + 1) % n);
             v.show_current();
         });
