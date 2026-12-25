@@ -26,7 +26,8 @@ pub fn save_new(picture: &RgbaImage, to: &Path) -> Result<(), String> {
 /// A new JPEG of `picture`, at most `longest` pixels on its longest side; never over a file that is
 /// there.
 pub fn save_new_smaller(picture: &RgbaImage, longest: u32, to: &Path) -> Result<(), String> {
-    let mut smaller = DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(picture.clone()).to_rgb8());
+    // White first: made smaller, a pixel takes some of the colour of see-through ones beside it.
+    let mut smaller = DynamicImage::ImageRgb8(on_white(picture));
     if smaller.width().max(smaller.height()) > longest {
         smaller = smaller.resize(longest, longest, FilterType::Lanczos3);
     }

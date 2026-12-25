@@ -872,6 +872,38 @@ mod tests {
         });
     }
 
+    /// What see-through pixels hold shows in no copy: white in a JPEG, nothing in a PNG with edits.
+    #[test]
+    fn see_through_pixels_show_nothing_in_an_export() {
+        let d = TempDir::new("export-clear");
+        let (from, out) = (d.path().join("a.png"), d.path().join("out"));
+        let red = |alpha| image::Rgba([255, 0, 0, alpha]);
+        let blue = image::Rgba([0, 0, 255, 255]);
+        image::RgbaImage::from_fn(80, 80, |x, _| if x < 40 { red(0) } else { blue }).save(&from).unwrap();
+        let mut edits = edits::Edits::new((80, 80));
+        edits.set_crop(edits::Area { x: 0, y: 0, w: 70, h: 80 });
+        let svg = edits.to_svg(None);
+        let saved = library::SavedEdits { svg, fingerprint: library::fingerprint_now(&from) };
+        let with_edits = WithEdits { path: from.clone(), edits: Ok(Some(saved)) };
+        for (n, picture) in [without_edits(&from), with_edits].iter().enumerate() {
+            for longest in [30, 1000] {
+                let to = out.join(format!("{n}-{longest}.jpg"));
+                export_one(picture, &to, longest).unwrap();
+                let copy = image::open(&to).unwrap().into_rgb8();
+                assert!(copy.get_pixel(3, 9).0.iter().all(|c| *c > 245), "{n} {longest}");
+                // Nor at the edge, by the pixels beside it.
+                assert!(copy.pixels().all(|p| p[0] <= p[2].saturating_add(12)), "{n} {longest}: red");
+            }
+            if n == 1 {
+                let to = out.join("full.png");
+                export_one(picture, &to, 0).unwrap();
+                let copy = image::open(&to).unwrap().into_rgba8();
+                assert_eq!(*copy.get_pixel(3, 3), image::Rgba([0; 4]));
+                assert!(copy.pixels().all(|p| p[0] == 0));
+            }
+        }
+    }
+
     #[test]
     fn reads_dates() {
         let d = |y, mo, da, h, mi| glib::DateTime::from_local(y, mo, da, h, mi, 0.0).unwrap().to_unix();

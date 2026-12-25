@@ -28,6 +28,8 @@ impl Edits {
         if let Some(svg) = self.overlay() {
             lay_over(&svg, self.bounds_known(), &mut picture).map_err(|e| Error::NotDrawn(e.to_string()))?;
         }
+        // What a see-through pixel holds doesn't show, but goes out with a copy.
+        picture.pixels_mut().filter(|p| p[3] == 0).for_each(|p| *p = Rgba([0; 4]));
         Ok(picture)
     }
 
