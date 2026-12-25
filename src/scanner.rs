@@ -17,6 +17,8 @@ pub enum Command {
     },
     AddRoot(PathBuf),
     RemoveRoot(PathBuf),
+    /// The library was replaced (by a backup): everything is looked at again.
+    NewLibrary,
 }
 
 pub enum Event {
@@ -25,6 +27,10 @@ pub enum Event {
     /// New pictures without the ending their contents call for: Repair is offered.
     Misnamed(Vec<std::path::PathBuf>),
     Error(String),
+    /// The library file is damaged or gone. Nothing is scanned until another takes its place.
+    Damaged(String),
+    /// The day's backup couldn't be made.
+    NoBackup(String),
 }
 
 #[derive(Clone)]
@@ -78,6 +84,9 @@ impl Failures {
 /// How often to look whether a library folder that isn't there has come back.
 const LOOK_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
+/// How often to look whether the day's backup is due.
+const BACKUP_CHECK: Duration = Duration::from_secs(3600);
+
 /// The pictures outside the library's folders, for the watcher's thread: of all that happens in the
 /// folders they are in, only what happens to them matters.
 type Outside = Arc<Mutex<HashSet<PathBuf>>>;
@@ -103,10 +112,24 @@ impl Scanner {
                 let conn = match library::open(&db) {
                     Ok(c) => c,
                     Err(e) => {
-                        let _ = etx.send_blocking(Event::Error(e.to_string()));
+                        let is_damaged = library::backup::is_damage(&e);
+                        let event = if is_damaged { Event::Damaged } else { Event::Error };
+                        let _ = etx.send_blocking(event(e.to_string()));
                         return;
                     }
                 };
+                let mut is_damaged = false;
+                let tell_damage = |error: String| {
+                    let _ = etx.send_blocking(Event::Damaged(error));
+                };
+                if let Err(e) = library::backup::check(&conn) {
+                    is_damaged = e.is_damage();
+                    if is_damaged {
+                        tell_damage(e.to_string());
+                    }
+                }
+                let mut next_backup = Instant::now();
+                let mut has_told_no_backup = false;
                 if let Err(e) = library::forget_unmarked_outside(&conn) {
                     gtk::glib::g_warning!("snaps", "library: {e}");
                 }
@@ -174,7 +197,34 @@ impl Scanner {
                 let mut pending: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
                 let mut failures = Failures::default();
                 loop {
-                    let cmd = if pending.is_some() {
+                    // (Not before the first scan: what that finds is in it then.)
+                    if pending.is_none() && !is_damaged && Instant::now() >= next_backup {
+                        next_backup = Instant::now() + BACKUP_CHECK;
+                        match library::backup::make_daily(&conn, &db) {
+                            Ok(made) => {
+                                if let Some(b) = made {
+                                    gtk::glib::g_debug!("snaps", "backup {}", b.path.display());
+                                }
+                                has_told_no_backup = false;
+                            }
+                            Err(e) if e.is_damage() => {
+                                is_damaged = true;
+                                tell_damage(e.to_string());
+                            }
+                            Err(e) => {
+                                if !has_told_no_backup {
+                                    let _ = etx.send_blocking(Event::NoBackup(e.to_string()));
+                                }
+                                has_told_no_backup = true;
+                            }
+                        }
+                    }
+                    let cmd = if is_damaged {
+                        match rx.recv() {
+                            Ok(c) => Some(c),
+                            Err(_) => return,
+                        }
+                    } else if pending.is_some() {
                         match rx.recv_timeout(failures.time_left().unwrap_or(SETTLE)) {
                             Ok(c) => Some(c),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -194,12 +244,21 @@ impl Scanner {
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
                     } else {
-                        match rx.recv() {
+                        match rx.recv_timeout(next_backup.saturating_duration_since(Instant::now())) {
                             Ok(c) => Some(c),
-                            Err(_) => return,
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
                     };
                     match cmd {
+                        Some(Command::NewLibrary) => {
+                            is_damaged = false;
+                            away = rewatch(&conn, &away);
+                            pending = Some((true, HashSet::new()));
+                            failures = Failures::default();
+                        }
+                        // (Asked for again by `NewLibrary`.)
+                        Some(Command::Scan { .. }) if is_damaged => {}
                         Some(Command::Scan { full, force }) => {
                             let p = pending.get_or_insert_with(|| (false, HashSet::new()));
                             p.0 |= full;
@@ -245,6 +304,10 @@ impl Scanner {
                                     if r.moved > 0 {
                                         away = rewatch(&conn, &away);
                                     }
+                                }
+                                Err(e) if library::backup::is_damage(&e) => {
+                                    is_damaged = true;
+                                    tell_damage(e.to_string());
                                 }
                                 // What was asked for is still to be done; said once.
                                 Err(e) => {
@@ -307,6 +370,7 @@ mod tests {
                     "misnamed"
                 }
                 Event::Error(_) => "error",
+                Event::Damaged(e) | Event::NoBackup(e) => panic!("{e}"),
             });
         }
         assert_eq!(told, ["busy", "changed", "misnamed", "error"]);
@@ -399,6 +463,8 @@ mod tests {
         std::thread::sleep(SETTLE * 2);
         picture(&empty.join("c.png"), 3);
         shows(&empty.join("c.png"));
+        // The day's backup came by itself, after the first scan.
+        assert_eq!(library::backup::list(&db).len(), 1);
     }
 
     /// Another program has the library locked for longer than a scan waits: what was to be

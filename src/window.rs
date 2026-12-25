@@ -42,7 +42,8 @@ impl Window {
             .build();
         let db = crate::library::default_path();
         // A library file that can't be opened (locked, damaged): the viewer still works, on an
-        // empty library kept in memory, and says why.
+        // empty library kept in memory, and says why. (Of a damaged one the scanner tells, once the
+        // window is there to ask in: see `Organiser::library_is_damaged`.)
         let (conn, failed) = match crate::library::open_to_read(&db) {
             Ok(c) => (c, None),
             Err(e) => (crate::library::open_in_memory().expect("a library in memory"), Some(e)),
@@ -50,7 +51,7 @@ impl Window {
         let conn = Rc::new(conn);
         let organiser =
             Organiser::new(conn.clone(), crate::library::Writer::start(db.clone()), &window, &toasts);
-        if let Some(e) = failed {
+        if let Some(e) = failed.filter(|e| !crate::library::backup::is_damage(e)) {
             glib::g_warning!("snaps", "library {}: {e}", db.display());
             organiser.tell(&t!("library.couldnt_open", error = e));
         }
@@ -325,7 +326,9 @@ impl Window {
             }
             Request::AddToAlbum(plan) => self.organiser.add_to_album(plan, Some(reply)),
             // The app does these, without a window.
-            Request::Export(_) | Request::Import(_) => reply(Err(t!("window.not_here"))),
+            Request::Export(_) | Request::Import(_) | Request::ListBackups | Request::Restore(_) => {
+                reply(Err(t!("window.not_here")))
+            }
             Request::Slideshow(show, interval) => {
                 let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);
                 match show {

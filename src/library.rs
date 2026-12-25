@@ -74,13 +74,20 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // (SQLite would make a new one, and all marks would seem to be gone.)
+    if backup::is_gone(path) {
+        return Err(backup::as_damage(t!("backup.gone")));
+    }
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    if schema::is_old(&conn)? {
+    if matches!(schema::age(&conn)?, schema::Age::Old) {
         // Whatever goes wrong with the change of its tables, there is the library as it was.
         backup::make(&conn, path, backup::Why::BeforeUpgrade).map_err(|e| {
+            if e.is_damage() {
+                return backup::as_damage(e.to_string());
+            }
             let cant_open = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN);
             rusqlite::Error::SqliteFailure(cant_open, Some(t!("backup.before_upgrade", error = e)))
         })?;

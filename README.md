@@ -125,6 +125,8 @@ in), dragging moves a zoomed picture, a double click switches between fit and 10
 | `snaps slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
 | `snaps export FILE` | write ratings, favourites, tags and albums to a TOML file |
 | `snaps import FILE` | add the marks in such a file to the library (nothing is taken away) |
+| `snaps backups` | list the backups of the library |
+| `snaps restore BACKUP` | go back to one of them (`latest`: the newest good one); the library there is now is kept |
 
 **Albums point to pictures.** Nothing done with an album copies, moves, renames or deletes a file, and
 several albums can have the same picture. It can lie anywhere: one outside the library's folders gets an
@@ -191,6 +193,11 @@ by their path, else by their fingerprint, so files moved or renamed since are st
 XMP Sidecars** (☰, off by default) also writes each picture's rating and tags to `NAME.EXT.xmp` next
 to it when you change them, where darktable, digiKam and others read them; a sidecar that is
 already there (darktable's, say) keeps everything else in it.
+Snaps also keeps **backups** of the library file, in `~/.local/share/snaps/backups` (for you only):
+one a day when something has changed (the last 7, and one a month for 6 months before them), and one
+before a newer Snaps changes it. `snaps backups` lists them, `snaps restore latest` (or a name from the
+list) goes back to one; the library there was is kept too. If the file is damaged or gone, Snaps says so
+when it starts and offers the newest good backup.
 Whoever wrote it, a sidecar goes with its picture when Snaps renames, moves, copies, imports or
 trashes that, and back with Undo.
 
@@ -231,7 +238,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
 
 - `cargo test`: decoding, EXIF, name patterns and place names, folder order, zoom arithmetic, the library (scanning, moved and
   missing pictures, the folder tree, marks, tags, albums, views, export and import), putting
-  pictures into albums (every file stays where it is, byte for byte), rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
+  pictures into albums (every file stays where it is, byte for byte), backups of the library and going back to one, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
   `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
 - `tests/closing.sh`: closing the window while there is work to finish, and undo while there is, in

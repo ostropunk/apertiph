@@ -11,6 +11,7 @@ use gtk::{gio, glib};
 use crate::contract::cli::{self, Request};
 use crate::contract::{dbus, style};
 use crate::library::add_to_album::Outcome;
+use crate::library::{self, backup};
 use crate::window::{Reply, Window};
 use crate::{APP_ID, keys, organise};
 
@@ -38,6 +39,16 @@ impl App {
                 e.set_current(&p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
             }
         });
+        let weak = Rc::downgrade(self);
+        w.organiser.connect_library_there(move || {
+            let weak = weak.clone();
+            // (Once the old window has done what it is at.)
+            glib::idle_add_local_once(move || {
+                if let Some(a) = weak.upgrade() {
+                    a.renew_window();
+                }
+            });
+        });
         *self.window.borrow_mut() = Some(w.clone());
         w
     }
@@ -48,6 +59,8 @@ impl App {
         // No album named: it's asked in the window.
         let plan = match &request {
             Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
+            Request::ListBackups => return reply(Ok((backup::list_text(&library::default_path()), 0))),
+            Request::Restore(name) => return self.restore(name.clone(), reply),
             Request::AddToAlbum(plan) if !plan.album.is_empty() => plan.clone(),
             _ => return self.window().handle(request, reply),
         };
@@ -98,6 +111,36 @@ impl App {
             reply(r.map(|t| (t, 0)).map_err(|e| e.to_string()));
             drop(guard);
         });
+    }
+
+    /// Goes back to a backup, without a window; an open window catches up.
+    fn restore(self: &Rc<Self>, name: String, reply: Reply) {
+        let guard = self.app.hold();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let work = move || backup::restore(&library::default_path(), &name).map_err(|e| e.to_string());
+            let done = gio::spawn_blocking(work).await.unwrap_or_else(|_| Err(t!("error.stumbled")));
+            let window = weak.upgrade().and_then(|a| a.window.borrow().clone());
+            if let (Ok(done), Some(w)) = (&done, window) {
+                w.organiser.library_replaced(done);
+            }
+            reply(done.map(|d| (d.text(), 0)));
+            drop(guard);
+        });
+    }
+
+    /// The window was opened without a library (its file was damaged), and there is one now.
+    fn renew_window(self: &Rc<Self>) {
+        let guard = self.app.hold();
+        let Some(old) = self.window.take() else { return };
+        let shown = old.viewer.current();
+        old.window.destroy();
+        let w = self.window();
+        if let Some(path) = shown {
+            w.viewer.open(&[path]);
+        }
+        w.present();
+        drop(guard);
     }
 
     /// A command line, from this process or a second `snaps`.
@@ -190,4 +233,142 @@ pub fn run(args: &[String]) -> glib::ExitCode {
     }
     let code = app.run_with_args(args);
     if state.status.get() != 0 { glib::ExitCode::from(state.status.get() as u8) } else { code }
+}
+
+/// Needs a display and a home of its own: tests/grid.sh gives it both.
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::testutil::{TempDir, find, in_a_window};
+
+    fn start(app: &adw::Application) -> Rc<App> {
+        let state = App {
+            app: app.clone(),
+            window: RefCell::default(),
+            exported: RefCell::default(),
+            status: Cell::new(0),
+        };
+        let a = Rc::new(state);
+        a.window().present();
+        a
+    }
+
+    impl App {
+        async fn until(&self, what: &str, is_so: impl Fn(&Window) -> bool) {
+            for _ in 0..200 {
+                if self.window.borrow().as_ref().is_some_and(|w| is_so(w)) {
+                    return;
+                }
+                glib::timeout_future(Duration::from_millis(50)).await;
+            }
+            panic!("it doesn't come: {what}");
+        }
+
+        /// Presses a button of the question, once it is asked.
+        async fn answer(self: &Rc<Self>, heading: &str, label: &str) {
+            let heading_of = |w: &Window| {
+                w.window.visible_dialog().and_downcast::<adw::AlertDialog>().and_then(|d| d.heading())
+            };
+            self.until(heading, |w| heading_of(w).as_deref() == Some(heading)).await;
+            let is_it = |w: &gtk::Widget| {
+                w.is_mapped()
+                    && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))
+            };
+            let button = |w: &Window| {
+                let dialog = w.window.visible_dialog()?;
+                find(dialog.upcast_ref(), &is_it).and_downcast::<gtk::Button>()
+            };
+            self.until(label, |w| button(w).is_some()).await;
+            let button = button(&self.window()).unwrap();
+            button.emit_clicked();
+        }
+
+        async fn ask(self: &Rc<Self>, request: Request) -> Result<(String, usize), String> {
+            let (tx, rx) = async_channel::bounded(1);
+            self.handle(request, Box::new(move |r| drop(tx.send_blocking(r))));
+            rx.recv().await.unwrap()
+        }
+    }
+
+    fn spoil(file: &std::path::Path, at: usize) -> Vec<u8> {
+        let mut bytes = std::fs::read(file).unwrap();
+        let end = bytes.len().min(at + 40_000);
+        bytes[at..end].fill(0xa5);
+        std::fs::write(file, &bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn window_app_offers_a_backup_of_a_damaged_library() {
+        in_a_window(async move |app| {
+            let db = library::default_path();
+            let shows = |album: &'static str| move |w: &Window| w.library.show_album(album).is_ok();
+            {
+                let conn = library::open(&db).unwrap();
+                library::create_album(&conn, "One").unwrap();
+                backup::make(&conn, &db, backup::Why::Daily).unwrap();
+                library::create_album(&conn, "Two").unwrap();
+            }
+            // Damaged from its start: nothing can be read.
+            let spoilt = spoil(&db, 0);
+            let a = start(app);
+            a.answer(&t!("backup.damaged_heading"), &t!("backup.not_now")).await;
+            glib::timeout_future(Duration::from_millis(500)).await;
+            assert!(std::fs::read(&db).unwrap() == spoilt, "nothing is done without an answer");
+            a.window.take().unwrap().window.destroy();
+            // Again, and back: in a new window, which has the library.
+            let a = start(app);
+            let before = a.window().window.clone();
+            a.answer(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
+            a.until("the album", shows("One")).await;
+            assert!(a.window().window != before && app.windows().len() == 1);
+            assert!(!shows("Two")(&a.window()));
+            // What is done now is kept.
+            let add = |album: &str| {
+                a.ask(Request::AddToAlbum(library::add_to_album::Plan { album: album.into(), files: vec![] }))
+            };
+            assert!(add("One").await.is_err(), "no pictures: the window answers");
+
+            // Back to another while the window is open: it catches up, and Undo starts anew.
+            let d = TempDir::new("app-restore");
+            let picture = d.path().join("a.png");
+            image::RgbImage::new(30, 20).save(&picture).unwrap();
+            let plan = library::add_to_album::Plan { album: "Three".into(), files: vec![picture.clone()] };
+            assert_eq!(a.ask(Request::AddToAlbum(plan)).await.unwrap().1, 1);
+            a.until("the new album", shows("Three")).await;
+            let window = a.window().window.clone();
+            let said = a.ask(Request::Restore("latest".into())).await.unwrap().0;
+            assert!(said.contains("-before-restore.db"), "{said}");
+            a.until("the album gone", |w| !shows("Three")(w)).await;
+            assert!(shows("One")(&a.window()) && a.window().window == window && picture.exists());
+            a.window().library.page.activate_action("pic.undo", None).unwrap();
+            a.window().organiser.all_done().await;
+            assert!(shows("One")(&a.window()));
+            assert!(a.ask(Request::Restore("nothing".into())).await.is_err());
+            let listed = a.ask(Request::ListBackups).await.unwrap().0;
+            assert!(listed.lines().count() >= 2, "{listed}");
+            a.window.take().unwrap().window.destroy();
+
+            // Damaged further in: found by the check, and mended in the same window.
+            library::open(&db).unwrap().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+            spoil(&db, 4096);
+            let a = start(app);
+            a.answer(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
+            a.until("the album", shows("One")).await;
+            a.window.take().unwrap().window.destroy();
+
+            // Gone.
+            for file in ["library.db", "library.db-wal", "library.db-shm"] {
+                let _ = std::fs::remove_file(db.with_file_name(file));
+            }
+            let a = start(app);
+            a.answer(&t!("backup.gone_heading"), &t!("backup.start_empty")).await;
+            a.until("a library", |_| db.exists()).await;
+            glib::timeout_future(Duration::from_millis(1000)).await;
+            assert!(!shows("One")(&a.window()) && !backup::list(&db).is_empty());
+            a.window.take().unwrap().window.destroy();
+        });
+    }
 }

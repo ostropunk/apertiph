@@ -4,6 +4,7 @@
 mod albums;
 #[cfg(test)]
 mod copy_tests;
+mod damaged;
 mod editing;
 mod files;
 #[cfg(test)]
@@ -63,6 +64,8 @@ pub enum Change {
     /// Undo took a change of these pictures back, moving files (from, to) if that was it, or taking
     /// them out of the trash.
     Undone { moved: Vec<(PathBuf, PathBuf)>, paths: Vec<PathBuf>, from_trash: bool },
+    /// Another library took the place of the one there was: a backup, or an empty one.
+    Library,
     /// Pictures outside the library's folders may have got entries: the scanner watches them.
     Outside,
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
@@ -207,6 +210,7 @@ pub struct Organiser {
     toasts_up: Rc<RefCell<Vec<adw::Toast>>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
     editing: editing::Editing,
+    damaged: damaged::Damaged,
     /// The change that the latest toast is about, if it is about one.
     told_of: Cell<Option<undo::ChangeId>>,
     /// Pictures whose sidecars wait until the library knows their files' new names.
@@ -259,6 +263,7 @@ impl Organiser {
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
             editing: editing::Editing::default(),
+            damaged: damaged::Damaged::default(),
             told_of: Cell::new(None),
             sidecars_due: RefCell::default(),
             working: Cell::new(0),
@@ -322,6 +327,11 @@ impl Organiser {
     /// Says something to a screen reader only.
     pub fn announce(&self, text: &str) {
         ui::announce(&self.window, text);
+    }
+
+    /// The same for what nobody asked for: after what is said already.
+    pub fn tell_later(&self, text: &str) {
+        self.toast_after(toast(text).timeout(5).build());
     }
 
     /// Says something in a toast (which a screen reader reads too).

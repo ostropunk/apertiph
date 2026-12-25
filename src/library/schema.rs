@@ -50,10 +50,23 @@ const SCHEMA_V3: &str = "ALTER TABLE albums ADD COLUMN folder TEXT;";
 /// The version of the tables that this Snaps works with.
 const VERSION: i64 = 8;
 
-/// Whether an older Snaps made the file. (A new one has no version yet.)
-pub(super) fn is_old(conn: &Connection) -> rusqlite::Result<bool> {
+/// Which Snaps a library file is from.
+pub(super) enum Age {
+    /// It has no tables yet.
+    New,
+    Old,
+    Current,
+    FromNewerSnaps,
+}
+
+pub(super) fn age(conn: &Connection) -> rusqlite::Result<Age> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    Ok((1..VERSION).contains(&version))
+    Ok(match version {
+        ..1 => Age::New,
+        1..VERSION => Age::Old,
+        VERSION => Age::Current,
+        _ => Age::FromNewerSnaps,
+    })
 }
 
 /// Makes the tables a new file needs, and brings an older file up to date (each step at once).

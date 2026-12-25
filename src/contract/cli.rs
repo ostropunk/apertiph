@@ -50,6 +50,13 @@ pub enum Command {
         #[arg(help = t!("cli.import_file"))]
         file: PathBuf,
     },
+    #[command(about = t!("cli.backups"))]
+    Backups,
+    #[command(about = t!("cli.restore"))]
+    Restore {
+        #[arg(value_name = "BACKUP", help = t!("cli.restore_name"))]
+        name: String,
+    },
     #[command(about = t!("cli.slideshow"))]
     Slideshow {
         #[arg(conflicts_with = "album", help = t!("cli.slideshow_paths"))]
@@ -83,6 +90,9 @@ pub enum Request {
     /// Write the library's marks to a file / add a file's marks to the library.
     Export(PathBuf),
     Import(PathBuf),
+    ListBackups,
+    /// Go back to the backup of the library with this name.
+    Restore(String),
 }
 
 fn absolute(cwd: &Path, p: &Path) -> PathBuf {
@@ -126,6 +136,8 @@ impl Cli {
             }
             Some(Command::Export { file }) => Request::Export(absolute(cwd, &file)),
             Some(Command::Import { file }) => Request::Import(absolute(cwd, &file)),
+            Some(Command::Backups) => Request::ListBackups,
+            Some(Command::Restore { name }) => Request::Restore(name),
             None => match (self.album, self.folder) {
                 (Some(a), _) => Request::ShowAlbum(a),
                 (None, Some(f)) => Request::ShowFolder(absolute(cwd, &f)),
@@ -196,6 +208,13 @@ mod tests {
             Request::AddToAlbum(Plan { album: String::new(), files: vec![p("/home/u/-odd.png")] })
         );
         assert!(fails("add-to-album --choose"));
+    }
+
+    #[test]
+    fn backups() {
+        assert_eq!(req("backups"), Request::ListBackups);
+        assert_eq!(req("restore latest"), Request::Restore("latest".into()));
+        assert!(fails("restore") && fails("restore a b") && fails("backups a"));
     }
 
     #[test]

@@ -17,6 +17,8 @@ impl LibraryView {
                     Event::Changed => v.library_changed(),
                     Event::Misnamed(paths) => v.organiser.offer_repair(paths),
                     Event::Error(e) => glib::g_warning!("snaps", "library: {e}"),
+                    Event::Damaged(e) => v.organiser.library_is_damaged(&e),
+                    Event::NoBackup(e) => v.organiser.tell_later(&t!("backup.failed", error = e)),
                 }
             }
         });
@@ -188,6 +190,7 @@ impl LibraryView {
         self.organiser.connect_changed(move |change: &Change| {
             let Some(v) = weak.upgrade() else { return };
             match change {
+                Change::Library => v.scanner.send(Command::NewLibrary),
                 Change::Outside => v.scanner.send(Command::Scan { full: false, force: vec![] }),
                 Change::Files { moved, .. } => v.target.borrow_mut().files_renamed(moved),
                 Change::Deleted(paths) => v.target.borrow_mut().user_deleted(paths),

@@ -1,14 +1,19 @@
 //! Copies of the library file, made by SQLite itself (a plain copy of a file in use may be half old,
 //! half new), readable by the user only, in the folder `backups` next to it. Each is checked before it
-//! gets its name, so what is there is whole.
+//! gets its name, so what is there is whole. And the way back to one: the library there was is kept.
 
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
-use rusqlite::{Connection, OpenFlags};
+use gtk::glib;
+use rusqlite::backup::StepResult;
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+
+use super::schema;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +24,45 @@ pub enum Error {
     /// What SQLite's own check found.
     #[error("{}", t!("backup.damaged", error = .0))]
     Damaged(String),
+    #[error("{}", t!("backup.newer", name = .0))]
+    Newer(String),
+    #[error("{}", t!("backup.no_such", name = .0))]
+    NoSuch(String),
+    #[error("{}", t!("backup.none_good"))]
+    NoneGood,
+}
+
+impl Error {
+    /// Whether the file itself is at fault: not a full disk, or another program that has it locked.
+    pub fn is_damage(&self) -> bool {
+        match self {
+            Error::Db(e) => is_damage(e),
+            Error::Damaged(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Whether the library file is damaged (or gone: see `gone`), as far as this error tells.
+pub fn is_damage(e: &rusqlite::Error) -> bool {
+    matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
+}
+
+/// The error for a library as damaged as `e` says.
+pub(super) fn as_damage(text: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT), Some(text))
+}
+
+/// Whether there is no library file any more, but there was one: it isn't the first start.
+pub(super) fn is_gone(library: &Path) -> bool {
+    is_empty(library) && !list(library).is_empty()
+}
+
+fn is_empty(library: &Path) -> bool {
+    match std::fs::metadata(library) {
+        Ok(m) => m.len() == 0,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 /// Why a backup was made. A few of each are kept.
@@ -28,16 +72,19 @@ pub enum Why {
     Daily,
     /// A newer Snaps was about to change the tables.
     BeforeUpgrade,
+    /// The user went back to another.
+    BeforeRestore,
 }
 
 impl Why {
-    const ALL: [Why; 2] = [Why::Daily, Why::BeforeUpgrade];
+    const ALL: [Why; 3] = [Why::Daily, Why::BeforeUpgrade, Why::BeforeRestore];
 
     /// The end of the file's name.
     fn ending(self) -> &'static str {
         match self {
             Why::Daily => ".db",
             Why::BeforeUpgrade => "-before-upgrade.db",
+            Why::BeforeRestore => "-before-restore.db",
         }
     }
 }
@@ -45,7 +92,7 @@ impl Why {
 /// So many of the latest are kept, and of those before them the last of each of so many months.
 const LATEST: usize = 7;
 const MONTHS: usize = 6;
-/// Of those not made daily.
+/// Of each other kind, and of damaged libraries.
 const OTHERS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +124,38 @@ impl Backup {
     fn month(&self) -> &str {
         &self.made[..7]
     }
+
+    fn day(&self) -> &str {
+        &self.made[..10]
+    }
+
+    /// What the user calls it by.
+    pub fn name(&self) -> String {
+        format!("{}{}", self.made, self.why.ending().trim_end_matches(".db"))
+    }
+
+    /// When it was made, by the user's clock: "2026-12-25 15:15".
+    pub fn time(&self) -> String {
+        let part = |at: std::ops::Range<usize>| self.made[at].parse().ok();
+        let made = || {
+            let (y, m, d) = (part(0..4)?, part(5..7)?, part(8..10)?);
+            let (h, min, s) = (part(11..13)?, part(13..15)?, part(15..17)?);
+            let time = glib::DateTime::from_utc(y, m, d, h, min, f64::from(s)).ok()?.to_local().ok()?;
+            time.format("%Y-%m-%d %H:%M").ok()
+        };
+        made().map_or_else(|| self.made.clone(), |t| t.to_string())
+    }
+
+    /// A line for `snaps backups`.
+    fn line(&self) -> String {
+        let why = match self.why {
+            Why::Daily => t!("backup.daily"),
+            Why::BeforeUpgrade => t!("backup.for_upgrade"),
+            Why::BeforeRestore => t!("backup.for_restore"),
+        };
+        let size = std::fs::metadata(&self.path).map_or(0, |m| m.len());
+        format!("{}  {}  {}  {why}", self.name(), self.time(), crate::info::human_size(size))
+    }
 }
 
 /// The backups of `library`, the latest first.
@@ -85,6 +164,15 @@ pub fn list(library: &Path) -> Vec<Backup> {
     let mut all: Vec<Backup> = entries.filter_map(|e| Backup::at(e.path())).collect();
     all.sort_by(|a, b| (&b.made, &b.path).cmp(&(&a.made, &a.path)));
     all
+}
+
+/// What `snaps backups` says.
+pub fn list_text(library: &Path) -> String {
+    let all = list(library);
+    if all.is_empty() {
+        return t!("backup.none");
+    }
+    all.iter().map(Backup::line).collect::<Vec<_>>().join("\n")
 }
 
 /// Those of `all` (the latest first) that needn't be kept.
@@ -100,44 +188,97 @@ fn superfluous(all: Vec<Backup>) -> Vec<Backup> {
             months.push(month);
         }
     }
-    gone.extend(others.into_iter().skip(OTHERS));
+    for why in Why::ALL {
+        gone.extend(others.iter().filter(|b| b.why == why).skip(OTHERS).cloned());
+    }
     gone
 }
 
-/// What a backup is called until it is whole.
+/// What a file is called until it is whole.
 const PART: &str = ".part";
 
-/// Makes a backup of the library file at `library`, open as `conn`. Others can go on using it.
-pub fn make(conn: &Connection, library: &Path, why: Why) -> Result<PathBuf, Error> {
-    make_at(conn, library, why, gtk::glib::DateTime::now_utc().ok())
+/// Now, as in a backup's name.
+fn made_now() -> String {
+    let now = glib::DateTime::now_utc().ok();
+    now.and_then(|t| t.format("%Y-%m-%d-%H%M%S").ok()).map_or(MADE.to_string(), |s| s.to_string())
 }
 
-fn make_at(
-    conn: &Connection,
-    library: &Path,
-    why: Why,
-    now: Option<gtk::glib::DateTime>,
-) -> Result<PathBuf, Error> {
+/// Makes the folder if needed, and gives the path for a file to be written in it.
+fn new_part(library: &Path, made: &str) -> Result<PathBuf, Error> {
     let dir = folder(library);
     DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-    let made = now.and_then(|t| t.format("%Y-%m-%d-%H%M%S").ok()).map_or(MADE.to_string(), |s| s.to_string());
-    let to = dir.join(format!("{START}{made}{}", why.ending()));
-    // (Stopped in the middle, Snaps leaves the part: the next one of that second takes its place.)
     remove_old_parts(&dir);
-    let part = dir.join(format!("{START}{made}-{}{PART}", std::process::id()));
-    let done = copy_whole(conn, &part).and_then(|()| {
-        // (A second one in the same second takes the first one's place: as good.)
-        std::fs::rename(&part, &to)?;
-        Ok(File::open(&dir)?.sync_all()?)
-    });
-    if let Err(e) = done {
+    // Several may be written at once: the one gone back to, while the library there is is kept.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let (process, n) = (std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    Ok(dir.join(format!("{START}{made}-{process}-{n}{PART}")))
+}
+
+/// Makes a backup of the library file at `library`, open as `conn`. Others can go on using it.
+pub fn make(conn: &Connection, library: &Path, why: Why) -> Result<Backup, Error> {
+    let made = made_now();
+    let part = new_part(library, &made)?;
+    let done = copy_whole(conn, &part).and_then(|()| name_it(library, &part, &made, why));
+    if done.is_err() {
         let _ = std::fs::remove_file(&part);
-        return Err(e);
     }
-    for old in superfluous(list(library)) {
-        let _ = std::fs::remove_file(old.path);
+    done
+}
+
+/// Makes the day's backup, if there is none yet and the library has changed since the last one.
+pub fn make_daily(conn: &Connection, library: &Path) -> Result<Option<Backup>, Error> {
+    make_daily_on(conn, library, made_now())
+}
+
+fn make_daily_on(conn: &Connection, library: &Path, made: String) -> Result<Option<Backup>, Error> {
+    let last = list(library).into_iter().find(|b| b.why == Why::Daily);
+    if last.as_ref().is_some_and(|b| b.day() == &made[..10] || !has_changed_since(library, b)) {
+        return Ok(None);
     }
-    Ok(to)
+    let start = SystemTime::now();
+    let part = new_part(library, &made)?;
+    let done = copy_whole(conn, &part).and_then(|()| {
+        if let Some(last) = &last {
+            // The file was written, but holds the same: the last one is as good as new.
+            if std::fs::read(&last.path)? == std::fs::read(&part)? {
+                File::open(&last.path)?.set_modified(start)?;
+                return Ok(None);
+            }
+        }
+        // (Its date says up to when it holds what was changed.)
+        File::open(&part)?.set_modified(start)?;
+        name_it(library, &part, &made, Why::Daily).map(Some)
+    });
+    if !matches!(done, Ok(Some(_))) {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+fn has_changed_since(library: &Path, backup: &Backup) -> bool {
+    let date = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let Some(then) = date(&backup.path) else { return true };
+    // (What was written last is in the second file until SQLite moves it into the first.)
+    [library.to_path_buf(), beside(library, "-wal")].iter().any(|p| date(p).is_some_and(|d| d >= then))
+}
+
+/// SQLite's file next to the library's: "-wal", "-shm".
+fn beside(library: &Path, ending: &str) -> PathBuf {
+    let mut name = library.as_os_str().to_owned();
+    name.push(ending);
+    name.into()
+}
+
+/// Gives the whole copy `part` its name, and removes the backups that needn't be kept any more.
+fn name_it(library: &Path, part: &Path, made: &str, why: Why) -> Result<Backup, Error> {
+    let to = folder(library).join(format!("{START}{made}{}", why.ending()));
+    // (A second one in the same second takes the first one's place: as good.)
+    std::fs::rename(part, &to)?;
+    File::open(folder(library))?.sync_all()?;
+    for old in superfluous(list(library)).iter().filter(|b| b.path != to) {
+        let _ = std::fs::remove_file(&old.path);
+    }
+    Ok(Backup { path: to, why, made: made.to_string() })
 }
 
 /// Those of a Snaps that was stopped in the middle, a while ago (another may be writing one now).
@@ -156,24 +297,205 @@ fn remove_old_parts(dir: &Path) {
 /// Copies what `conn` has open into the new file `to`, whole and on the disk; else an error.
 fn copy_whole(conn: &Connection, to: &Path) -> Result<(), Error> {
     // Made first, so that nobody else can read it at any time.
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
-    let mut copy = Connection::open_with_flags(to, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    rusqlite::backup::Backup::new(conn, &mut copy)?.run_to_completion(
-        1000,
-        Duration::from_millis(5),
-        None,
-    )?;
-    // One file, with nothing beside it.
+    new_private_file(to)?;
+    let mut copy = open_there(to)?;
+    copy_all(conn, &mut copy)?;
+    finish(copy, to)
+}
+
+fn new_private_file(at: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(at)
+}
+
+/// One that is there: nothing is made.
+fn open_there(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.pragma_update(None, "busy_timeout", 5000)?;
+    Ok(conn)
+}
+
+/// Everything `from` holds takes the place of what `to` holds, at once.
+fn copy_all(from: &Connection, to: &mut Connection) -> Result<(), Error> {
+    const LONG_ENOUGH: Duration = Duration::from_secs(10);
+    let start = Instant::now();
+    let copying = rusqlite::backup::Backup::new(from, to)?;
+    loop {
+        match copying.step(-1)? {
+            StepResult::Done => return Ok(()),
+            StepResult::More => {}
+            // Someone else is writing.
+            _ if start.elapsed() > LONG_ENOUGH => {
+                let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+                return Err(rusqlite::Error::SqliteFailure(busy, None).into());
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Makes the copy one file, with nothing beside it, and sees that it is whole and on the disk.
+fn finish(copy: Connection, at: &Path) -> Result<(), Error> {
     copy.pragma_update(None, "journal_mode", "DELETE")?;
     check(&copy)?;
     drop(copy);
-    Ok(File::open(to)?.sync_all()?)
+    Ok(File::open(at)?.sync_all()?)
 }
 
 /// SQLite's own check of the whole file.
-fn check(conn: &Connection) -> Result<(), Error> {
+pub fn check(conn: &Connection) -> Result<(), Error> {
     let found: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
     if found == "ok" { Ok(()) } else { Err(Error::Damaged(found)) }
+}
+
+/// Opens a backup to read it, if it is whole and a library that this Snaps knows.
+fn open_backup(backup: &Backup) -> Result<Connection, Error> {
+    let conn = Connection::open_with_flags(&backup.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    check(&conn)?;
+    match schema::age(&conn)? {
+        schema::Age::New => Err(Error::Damaged(t!("backup.not_a_library"))),
+        schema::Age::FromNewerSnaps => Err(Error::Newer(backup.name())),
+        schema::Age::Old | schema::Age::Current => Ok(conn),
+    }
+}
+
+/// The word for the newest good backup, in place of a name.
+pub const LATEST_GOOD: &str = "latest";
+
+/// The newest backup that is whole. One made before going back to another isn't meant: the user wanted
+/// to be rid of that library.
+pub fn latest_good(library: &Path) -> Option<Backup> {
+    let all = list(library).into_iter().filter(|b| b.why != Why::BeforeRestore);
+    all.into_iter().find(|b| open_backup(b).is_ok())
+}
+
+/// What became of the library when another took its place.
+#[derive(Debug)]
+pub struct Replaced {
+    /// The backup it is now; None: an empty one.
+    pub by: Option<Backup>,
+    /// Where the library there was is kept. None: there was none.
+    pub kept: Option<PathBuf>,
+    /// The file is another one: who has the library open doesn't see it.
+    pub is_new_file: bool,
+}
+
+impl Replaced {
+    /// What to tell the user.
+    pub fn text(&self) -> String {
+        let done = match &self.by {
+            Some(b) => t!("backup.restored", time = b.time()),
+            None => t!("backup.emptied"),
+        };
+        match &self.kept {
+            Some(kept) => t!("backup.restored_and_kept", done = done, path = kept.display()),
+            None => done,
+        }
+    }
+}
+
+/// Goes back to a backup, by its name or `LATEST_GOOD`. The library there is now is kept; if that, or
+/// anything before it, can't be done, nothing changes.
+pub fn restore(library: &Path, name: &str) -> Result<Replaced, Error> {
+    let backup = if name == LATEST_GOOD {
+        latest_good(library).ok_or(Error::NoneGood)?
+    } else {
+        let named = list(library).into_iter().find(|b| b.name() == name);
+        named.ok_or_else(|| Error::NoSuch(name.to_string()))?
+    };
+    let from = open_backup(&backup)?;
+    replace(library, Some(backup), |new| copy_all(&from, new))
+}
+
+/// An empty library in place of one that is damaged or gone, if the user wants that.
+pub fn start_empty(library: &Path) -> Result<Replaced, Error> {
+    replace(library, None, |_| Ok(()))
+}
+
+/// Puts what `fill` writes, brought up to date, in the library's place.
+fn replace(
+    library: &Path,
+    by: Option<Backup>,
+    fill: impl FnOnce(&mut Connection) -> Result<(), Error>,
+) -> Result<Replaced, Error> {
+    let part = new_part(library, &made_now())?;
+    let done = (|| {
+        new_private_file(&part)?;
+        let mut new = open_there(&part)?;
+        fill(&mut new)?;
+        schema::bring_up_to_date(&new)?;
+        finish(new, &part)?;
+        let (kept, present) = keep_present(library)?;
+        // With the library in use, its contents change; who has it open sees the new ones.
+        if let Some(mut present) = present {
+            match copy_all(&open_there(&part)?, &mut present) {
+                Ok(()) => {
+                    check(&present)?;
+                    return Ok(Replaced { by, kept, is_new_file: false });
+                }
+                Err(e) if e.is_damage() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        // Too damaged for SQLite to write to, or not there. What is beside it goes first: it would be
+        // taken for the new one's. (Stopped here, Snaps finds the library gone or damaged, and asks.)
+        for ending in ["-wal", "-shm"] {
+            match std::fs::remove_file(beside(library, ending)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        std::fs::rename(&part, library)?;
+        if let Some(dir) = library.parent() {
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(Replaced { by, kept, is_new_file: true })
+    })();
+    let _ = std::fs::remove_file(&part);
+    done
+}
+
+/// Keeps the library there is, and gives it open, if SQLite can open it.
+fn keep_present(library: &Path) -> Result<(Option<PathBuf>, Option<Connection>), Error> {
+    if is_empty(library) {
+        return Ok((None, None));
+    }
+    let opened = open_there(library).map_err(Error::from);
+    let kept = opened.and_then(|conn| Ok((make(&conn, library, Why::BeforeRestore)?, conn)));
+    match kept {
+        Ok((backup, conn)) => Ok((Some(backup.path), Some(conn))),
+        // SQLite can't copy what is damaged: the files as they are, for someone who can read them.
+        Err(e) if e.is_damage() => Ok((Some(set_aside(library)?), open_there(library).ok())),
+        Err(e) => Err(e),
+    }
+}
+
+const DAMAGED: &str = "damaged-";
+
+/// Copies the damaged library, and what is beside it, into the folder of the backups.
+fn set_aside(library: &Path) -> Result<PathBuf, Error> {
+    let dir = folder(library);
+    let to = dir.join(format!("{DAMAGED}{}.db", made_now()));
+    for ending in ["-wal", ""] {
+        let (from, to) = (beside(library, ending), beside(&to, ending));
+        match File::open(&from) {
+            Ok(mut from) => {
+                let _ = std::fs::remove_file(&to); // of the same second
+                let mut copy = new_private_file(&to)?;
+                io::copy(&mut from, &mut copy)?;
+                copy.sync_all()?;
+            }
+            Err(e) if ending == "-wal" && e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let names = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    let mut all: Vec<String> = names.filter(|n| n.starts_with(DAMAGED) && n.ends_with(".db")).collect();
+    all.sort();
+    for old in all.iter().rev().skip(OTHERS) {
+        let _ = std::fs::remove_file(dir.join(old));
+        let _ = std::fs::remove_file(beside(&dir.join(old), "-wal"));
+    }
+    Ok(to)
 }
 
 #[cfg(test)]
@@ -202,6 +524,217 @@ mod tests {
         let upgrades: Vec<Backup> =
             (1..6).rev().map(|d| backup(&format!("2026-01-0{d}-120000"), Why::BeforeUpgrade)).collect();
         assert_eq!(superfluous(upgrades.clone()), upgrades[OTHERS..]);
+        // Going back often doesn't cost one made before an upgrade.
+        let mut both = vec![backup("2026-01-09-120000", Why::BeforeRestore); OTHERS];
+        both.push(upgrades[0].clone());
+        assert_eq!(superfluous(both), []);
+    }
+
+    struct Setup {
+        d: TempDir,
+        db: PathBuf,
+        conn: Connection,
+    }
+
+    /// A library with the album "One", and a backup of it; then "Two" is made too.
+    fn setup(name: &str) -> (Setup, Backup) {
+        let d = TempDir::new(name);
+        let db = d.path().join("snaps/library.db");
+        let conn = super::super::open(&db).unwrap();
+        let s = Setup { d, db, conn };
+        s.make_album("One");
+        let backup = make_daily_on(&s.conn, &s.db, "2026-01-01-120000".into()).unwrap().unwrap();
+        s.make_album("Two");
+        (s, backup)
+    }
+
+    fn albums(conn: &Connection) -> Vec<String> {
+        super::super::albums(conn).unwrap().into_iter().map(|a| a.name).collect()
+    }
+
+    impl Setup {
+        fn make_album(&self, name: &str) {
+            super::super::create_album(&self.conn, name).unwrap().unwrap();
+        }
+
+        fn albums_in_file(&self) -> Vec<String> {
+            albums(&super::super::open(&self.db).unwrap())
+        }
+
+        /// Everything in the folder of the library and its backups, byte for byte.
+        fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+            let dirs = [self.db.parent().unwrap().to_path_buf(), folder(&self.db)];
+            let all = dirs.iter().flat_map(|d| std::fs::read_dir(d).unwrap().flatten());
+            let mut all: Vec<_> = all.map(|e| e.path()).filter(|p| p.is_file()).collect();
+            all.sort();
+            all.into_iter().map(|p| (p.clone(), std::fs::read(p).unwrap())).collect()
+        }
+    }
+
+    /// Spoils the file from `at` on, by as much as the pages of its tables take.
+    fn spoil(file: &Path, at: usize) {
+        let mut bytes = std::fs::read(file).unwrap();
+        let end = bytes.len().min(at + 40_000);
+        bytes[at..end].fill(0xa5);
+        std::fs::write(file, bytes).unwrap();
+    }
+
+    /// A day's backup only if there is something new to keep.
+    #[test]
+    fn one_a_day_when_something_has_changed() {
+        let (s, first) = setup("backup-daily");
+        let on = |made: &str| make_daily_on(&s.conn, &s.db, made.to_string()).unwrap().map(|b| b.name());
+        assert_eq!(on("2026-01-01-190000"), None, "the same day");
+        assert_eq!(on("2026-01-02-080000").as_deref(), Some("2026-01-02-080000"));
+        // Nothing was written since.
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(on("2026-01-03-080000"), None);
+        // Something was, but the library holds what it held: also after SQLite moved it.
+        s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        File::open(&s.db).unwrap().set_modified(SystemTime::now()).unwrap();
+        assert!(has_changed_since(&s.db, &list(&s.db)[0]));
+        assert_eq!(on("2026-01-03-080000"), None);
+        assert!(!has_changed_since(&s.db, &list(&s.db)[0]), "not looked at again each hour");
+        std::thread::sleep(Duration::from_millis(20));
+        s.make_album("Three");
+        assert_eq!(on("2026-01-03-090000").as_deref(), Some("2026-01-03-090000"));
+        let names: Vec<String> = list(&s.db).iter().map(Backup::name).collect();
+        assert_eq!(names, ["2026-01-03-090000", "2026-01-02-080000", &first.name()]);
+        assert_eq!(albums(&open_backup(&list(&s.db)[0]).unwrap()), ["One", "Three", "Two"]);
+    }
+
+    /// Those who have the library open (the window, the scanner) see the one gone back to.
+    #[test]
+    fn back_to_a_backup_and_forth() {
+        let (s, backup) = setup("backup-restore");
+        let reading = super::super::open_to_read(&s.db).unwrap();
+        assert_eq!(albums(&reading), ["One", "Two"]);
+        let done = restore(&s.db, &backup.name()).unwrap();
+        assert!(!done.is_new_file && done.by.as_ref() == Some(&backup));
+        assert_eq!((albums(&reading), albums(&s.conn)), (vec!["One".to_string()], vec!["One".to_string()]));
+        // The library there was is kept, and is no "latest".
+        let kept = list(&s.db).into_iter().find(|b| b.why == Why::BeforeRestore).unwrap();
+        assert_eq!((done.kept.as_ref(), latest_good(&s.db)), (Some(&kept.path), Some(backup)));
+        // It can be written to as before, and gone forth to.
+        s.make_album("Other");
+        restore(&s.db, &kept.name()).unwrap();
+        assert_eq!(
+            (albums(&reading), s.albums_in_file()),
+            (albums(&s.conn), vec!["One".into(), "Two".into()])
+        );
+    }
+
+    /// Whatever can't be gone back to leaves everything as it is.
+    #[test]
+    fn a_backup_that_isnt_good_changes_nothing() {
+        let (s, backup) = setup("backup-bad");
+        let put = |name: &str, from: &dyn Fn(&Connection)| {
+            let path = folder(&s.db).join(format!("{START}{name}.db"));
+            std::fs::copy(&backup.path, &path).unwrap();
+            from(&Connection::open(&path).unwrap());
+            path
+        };
+        put("2026-02-02-000000", &|c| c.execute_batch("PRAGMA user_version = 99").unwrap());
+        let spoilt = put("2026-02-03-000000", &|_| ());
+        spoil(&spoilt, 4096);
+        std::fs::write(folder(&s.db).join("library-2026-02-04-000000.db"), "").unwrap();
+        std::fs::write(folder(&s.db).join("library-2026-02-05-000000.db"), "not a library").unwrap();
+        let before = s.files();
+        let error = |name: &str| restore(&s.db, name).unwrap_err();
+        assert!(matches!(error("2026-02-02-000000"), Error::Newer(_)));
+        for name in ["2026-02-03-000000", "2026-02-04-000000", "2026-02-05-000000"] {
+            assert!(error(name).is_damage(), "{name}");
+        }
+        for name in ["", "../library", "2026-02-06-000000", "library-2026-02-02-000000.db"] {
+            assert!(matches!(error(name), Error::NoSuch(_)), "{name}");
+        }
+        assert!(s.files() == before);
+        // The newest good one is the one before those.
+        assert_eq!(restore(&s.db, LATEST_GOOD).unwrap().by, Some(backup.clone()));
+        std::fs::remove_file(&backup.path).unwrap();
+        assert!(matches!(error(LATEST_GOOD), Error::NoneGood));
+    }
+
+    /// Damaged inside, damaged from the start, and gone: said, never an empty library instead; and the
+    /// backup takes its place, with the damaged file kept as it was.
+    #[test]
+    fn a_damaged_library_gives_way_to_a_backup() {
+        for (name, at, is_new_file) in [("inside", 4096, false), ("header", 0, true)] {
+            let (s, backup) = setup(&format!("backup-damaged-{name}"));
+            s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+            let Setup { d: _d, db, conn } = s;
+            drop(conn);
+            spoil(&db, at);
+            let spoilt = std::fs::read(&db).unwrap();
+            let is_seen = match super::super::open(&db) {
+                Ok(c) => check(&c).unwrap_err().is_damage(),
+                Err(e) => is_damage(&e),
+            };
+            assert!(is_seen, "{name}");
+            assert!(Connection::open(&db).is_ok_and(|c| make(&c, &db, Why::Daily).is_err()));
+            assert_eq!(list(&db), [backup], "{name}: no backup of what is damaged");
+            let done = restore(&db, LATEST_GOOD).unwrap();
+            assert_eq!(done.is_new_file, is_new_file, "{name}");
+            assert!(std::fs::read(done.kept.unwrap()).unwrap() == spoilt, "{name}");
+            assert_eq!(albums(&super::super::open(&db).unwrap()), ["One"], "{name}");
+        }
+    }
+
+    /// What was beside the damaged file isn't taken for the new one's.
+    #[test]
+    fn a_new_file_has_nothing_of_the_old_one() {
+        let (s, _) = setup("backup-wal");
+        s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        s.make_album("Three"); // only beside it
+        let wal = std::fs::read(beside(&s.db, "-wal")).unwrap();
+        assert!(!wal.is_empty());
+        let Setup { d: _d, db, conn } = s;
+        drop(conn);
+        spoil(&db, 0);
+        std::fs::write(beside(&db, "-wal"), &wal).unwrap();
+        let done = restore(&db, LATEST_GOOD).unwrap();
+        assert!(done.is_new_file && done.kept.is_some());
+        assert_eq!(albums(&super::super::open(&db).unwrap()), ["One"]);
+    }
+
+    #[test]
+    fn a_library_that_is_gone_is_not_a_new_one() {
+        let (s, _) = setup("backup-gone");
+        let Setup { d: _d, db, conn } = s;
+        drop(conn);
+        for empty in [false, true] {
+            std::fs::remove_file(&db).unwrap();
+            if empty {
+                std::fs::write(&db, "").unwrap();
+            }
+            assert!(is_damage(&super::super::open(&db).unwrap_err()));
+            assert_eq!(db.exists(), empty, "none was made");
+            let done = restore(&db, LATEST_GOOD).unwrap();
+            assert!(done.kept.is_none() && done.is_new_file);
+            assert_eq!(albums(&super::super::open(&db).unwrap()), ["One"]);
+        }
+        // An empty one, because the user wants it.
+        spoil(&db, 0);
+        let done = start_empty(&db).unwrap();
+        assert!(done.by.is_none() && done.kept.unwrap().exists());
+        assert!(albums(&super::super::open(&db).unwrap()).is_empty());
+        assert_eq!(list(&db).len(), 1, "the backup is still there");
+    }
+
+    /// One from before an upgrade is brought up to date again; the backup itself stays as it was.
+    #[test]
+    fn back_to_a_library_of_an_older_snaps() {
+        let (s, _) = setup("backup-old");
+        let path = folder(&s.db).join("library-2026-03-01-000000-before-upgrade.db");
+        let old = Connection::open(&path).unwrap();
+        let sql = include_str!("../../tests/library-version-6.sql");
+        old.execute_batch(&sql.replace("@DIR@", &s.d.path().to_string_lossy())).unwrap();
+        drop(old);
+        let bytes = std::fs::read(&path).unwrap();
+        restore(&s.db, "2026-03-01-000000-before-upgrade").unwrap();
+        assert_eq!(albums(&s.conn)[0], "Trip");
+        assert!(matches!(schema::age(&s.conn).unwrap(), schema::Age::Current));
+        assert!(std::fs::read(&path).unwrap() == bytes);
     }
 
     #[test]
@@ -229,7 +762,7 @@ mod tests {
         let other = super::super::open(&db).unwrap();
         let reading = other.unchecked_transaction().unwrap();
         let _: i64 = reading.query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0)).unwrap();
-        let path = make(&conn, &db, Why::Daily).unwrap();
+        let path = make(&conn, &db, Why::Daily).unwrap().path;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&path), mode(path.parent().unwrap())), (0o600, 0o700));
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "nothing beside it");

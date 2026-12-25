@@ -87,6 +87,11 @@ impl History {
         id
     }
 
+    /// Nothing can be taken back: what was changed isn't there any more.
+    pub(super) fn clear(&self) {
+        self.done.borrow_mut().clear();
+    }
+
     /// The latest change, off the list.
     fn take_latest(&self) -> Option<Done> {
         self.done.borrow_mut().pop()

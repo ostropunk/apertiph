@@ -572,7 +572,7 @@ impl Viewer {
         self.organiser.connect_changed(move |change| {
             let Some(v) = weak.upgrade() else { return };
             match change {
-                Change::Marks => v.refresh_info(),
+                Change::Marks | Change::Library => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
                 Change::Deleted(removed) => v.files_changed(&[], removed),
                 Change::Undone { moved, .. } => {
