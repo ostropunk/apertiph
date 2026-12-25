@@ -313,6 +313,10 @@ impl Organiser {
                 p.grab_focus_without_selecting();
             });
             tokens.append(&b);
+            // One stop for Tab, the button; not its place in the box too.
+            if let Some(place) = b.parent() {
+                place.set_focusable(false);
+            }
         }
         name_group.add(&tokens);
         page.add(&name_group);
@@ -763,6 +767,14 @@ impl Naming {
                 .subtitle(glib::markup_escape_text(&base(to)))
                 .build();
             row.add_css_class("property");
+            // By name what it becomes, not only what it is.
+            let spoken: &gtk::Widget = row.upcast_ref();
+            spoken.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            spoken.update_property(&[gtk::accessible::Property::Label(&t!(
+                "names.becomes",
+                from = name_of(from),
+                to = base(to)
+            ))]);
             self.preview.add(&row);
             rows.push(row.upcast());
         }

@@ -282,9 +282,8 @@ mod tests {
         out
     }
 
-    /// Every key the code asks for (`t!("…"`, `tn!("…"`, `key = "…"` in keys.rs' table…), from
-    /// the source: each is in English.
-    fn keys_in_code() -> Vec<(String, String)> {
+    /// The source files but this one: their paths and text.
+    fn source() -> Vec<(String, String)> {
         let mut out = vec![];
         let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
         while let Some(d) = dirs.pop() {
@@ -297,23 +296,49 @@ mod tests {
                 if p.extension().is_none_or(|x| x != "rs") || p.ends_with("lang.rs") {
                     continue;
                 }
-                let s = std::fs::read_to_string(&p).unwrap();
-                for open in ["t!(", "tn!("] {
-                    for (i, _) in s.match_indices(open) {
-                        // Not format!( or print!(: the macro's own name.
-                        if s[..i].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
-                            continue;
-                        }
-                        let part = &s[i + open.len()..];
-                        let Some(part) = part.trim_start().strip_prefix('"') else { continue };
-                        if let Some((k, _)) = part.split_once('"') {
-                            out.push((k.to_string(), p.display().to_string()));
-                        }
+                out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+        out
+    }
+
+    /// Every key the code asks for (`t!("…"`, `tn!("…"`, `key = "…"` in keys.rs' table…), from
+    /// the source: each is in English.
+    fn keys_in_code() -> Vec<(String, String)> {
+        let mut out = vec![];
+        for (file, s) in source() {
+            for open in ["t!(", "tn!("] {
+                for (i, _) in s.match_indices(open) {
+                    // Not format!( or print!(: the macro's own name.
+                    if s[..i].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let part = &s[i + open.len()..];
+                    let Some(part) = part.trim_start().strip_prefix('"') else { continue };
+                    if let Some((k, _)) = part.split_once('"') {
+                        out.push((k.to_string(), file.clone()));
                     }
                 }
             }
         }
         out
+    }
+
+    /// No menu item, title, label or tooltip is written in the code (only the program's name is).
+    #[test]
+    fn no_words_in_the_code() {
+        let mut found = vec![];
+        for (file, s) in source() {
+            for open in ["append(Some(\"", ".title(\"", ".label(\"", "with_label(\"", "tooltip_text(\""] {
+                for (i, _) in s.match_indices(open) {
+                    let text = s[i + open.len()..].split('"').next().unwrap();
+                    if text.starts_with(char::is_alphabetic) && text != "Snaps" {
+                        found.push(format!("{file}: {text}"));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "words in the code: {found:#?}");
     }
 
     #[test]

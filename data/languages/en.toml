@@ -106,6 +106,7 @@ renamed = "Album renamed to “{name}”"
 [tags]
 add = "Add “{name}”"
 add_spoken = "Add tag {name}"
+more = { one = "{count} more: type its name above to add it", other = "{count} more: type a name above to add one" }
 new_tag = "New tag"
 on_some = "On {some} of {all}"
 other = "Other tags"
@@ -312,6 +313,7 @@ zoomed = "Zoom {percent}. Press to fit the window"
 go_on = "Go on with the slideshow (Space)"
 goes_on = "Slideshow goes on"
 interval = "Slideshow Interval"
+menu = "Slideshow"
 no_pictures = "No pictures for a slideshow"
 pause = "Pause slideshow (Space)"
 paused = "Slideshow paused"
@@ -470,6 +472,7 @@ no_such_file = "no such file"
 [names]
 and_known = "{text} ({more})"
 bad_date = "The date isn't one: write it as 2024-05-01"
+becomes = "{from} becomes {to}"
 choose = "Choose…"
 choose_folder_first = "Choose a folder"
 count = { one = "{count} picture", other = "{count} pictures" }

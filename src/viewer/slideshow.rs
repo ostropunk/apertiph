@@ -5,7 +5,7 @@ use super::*;
 /// "Slideshow" and its interval, for a page's menu (`win.slideshow`, `win.slideshow-interval`).
 pub fn slideshow_menu() -> gio::Menu {
     let section = gio::Menu::new();
-    section.append(Some("Slideshow"), Some("win.slideshow"));
+    section.append(Some(&t!("slideshow.menu")), Some("win.slideshow"));
     let every = gio::Menu::new();
     for &secs in crate::settings::INTERVALS {
         let item = gio::MenuItem::new(Some(&tn!("slideshow.seconds", secs)), None);

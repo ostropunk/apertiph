@@ -105,6 +105,7 @@ renamed = "Albumet heter nu ”{name}”"
 [tags]
 add = "Lägg till ”{name}”"
 add_spoken = "Lägg till taggen {name}"
+more = { one = "{count} till: skriv dess namn ovan för att lägga till den", other = "{count} till: skriv ett namn ovan för att lägga till någon" }
 new_tag = "Ny tagg"
 on_some = "På {some} av {all}"
 other = "Andra taggar"
@@ -311,6 +312,7 @@ zoomed = "Zoom {percent}. Tryck för att anpassa till fönstret"
 go_on = "Fortsätt bildspelet (Mellanslag)"
 goes_on = "Bildspelet fortsätter"
 interval = "Bildspelets tempo"
+menu = "Bildspel"
 no_pictures = "Inga bilder för ett bildspel"
 pause = "Pausa bildspelet (Mellanslag)"
 paused = "Bildspelet pausat"
@@ -469,6 +471,7 @@ no_such_file = "filen finns inte"
 [names]
 and_known = "{text} ({more})"
 bad_date = "Datumet är inte ett datum: skriv det som 2024-05-01"
+becomes = "{from} blir {to}"
 choose = "Välj…"
 choose_folder_first = "Välj en mapp"
 count = { one = "{count} bild", other = "{count} bilder" }
