@@ -26,16 +26,23 @@ impl Organiser {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let (work, all) = (files.clone(), files.clone());
-            let Some(log) = weak.upgrade().map(|o| o.turn_log.clone()) else { return };
+            let Some(o) = weak.upgrade() else { return };
+            let (log, edited) = (o.turn_log.clone(), library::edited_pictures(&o.conn));
+            drop(o);
             let results = gio::spawn_blocking(move || {
                 let cache = thumbs::Cache::default();
+                // All of a file is read only if it has edits to turn with it.
+                let print_of = |p: &PathBuf| match &edited {
+                    Ok(edited) if !edited.contains(p) => String::new(),
+                    _ => library::whole_fingerprint_now(p),
+                };
                 work.into_iter()
                     .map(|p| {
                         let (r, after) = log.turn(&p, by, || {
-                            let before = library::fingerprint_now(&p);
+                            let before = print_of(&p);
                             let how = turn::turn_file(&p, by)?;
                             cache.forget(&p);
-                            Ok((how, (before, library::fingerprint_now(&p))))
+                            Ok((how, (before, print_of(&p))))
                         });
                         (p, r.map(|(how, prints)| (how, prints, after)))
                     })

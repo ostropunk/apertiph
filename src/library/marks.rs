@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use super::scan::WHOLE;
 use super::{begin, now, roots, text};
 
 /// The library's record of a picture, if it holds one.
@@ -342,9 +343,19 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
 pub struct SavedEdits {
     /// The drawing `edits::Edits` reads.
     pub svg: String,
-    /// The `fingerprint` of the file they were made on. If the file has another now, its picture
-    /// may have changed, and what was hidden may be somewhere else in it.
+    /// The `whole_fingerprint_now` of the file they were made on; of older ones only the
+    /// `fingerprint`, without what is in the middle of the file.
     pub fingerprint: String,
+}
+
+impl SavedEdits {
+    /// Whether they were made on the file with this `whole_fingerprint_now`. If not, its picture may
+    /// have changed, and what was hidden may be somewhere else in it. The file's date says nothing
+    /// of that: copying or touching a file changes it, and a program can keep it as it was.
+    pub fn are_made_on(&self, file: &str) -> bool {
+        let ends = file.split(WHOLE).next().unwrap_or_default();
+        !file.is_empty() && (self.fingerprint == file || self.fingerprint == ends)
+    }
 }
 
 /// None if the picture has no quick edits.

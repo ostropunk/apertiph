@@ -102,6 +102,57 @@ fn window_edit_nothing_goes_on_to_the_next_picture() {
     });
 }
 
+/// Edits know their file again after Snaps turned it, and after nothing else.
+#[test]
+fn window_edit_kept_edits_follow_a_turn_but_not_a_change() {
+    let folder = TempDir::new("turn-edited");
+    let folder_path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        // The middle of a file this large isn't in its short fingerprint.
+        let (editor, _) = open(app, &folder_path, (300, 200)).await;
+        let o = &editor.organiser;
+        let path = folder_path.join("large.bmp");
+        let mut picture = image::RgbImage::from_pixel(300, 200, image::Rgb([90, 60, 30]));
+        picture.save(&path).unwrap();
+        library::scan(&mut library::open(&library::default_path()).unwrap(), true).unwrap();
+        let is_outdated = async |editor: &Rc<Editor>| {
+            editor.nav.pop();
+            editor.open_to_the_end(&path).await;
+            editor.open.borrow().as_ref().unwrap().outdated
+        };
+        let turned = async || {
+            o.turn(vec![path.clone()], 1, None);
+            let (done, wait) = async_channel::bounded(1);
+            o.when_turned(&path, move || done.try_send(()).unwrap());
+            wait.recv().await.unwrap();
+        };
+
+        // As the edit page keeps them.
+        editor.nav.pop();
+        editor.open_to_the_end(&path).await;
+        editor.put();
+        editor.done();
+        turned().await;
+        assert!(!is_outdated(&editor).await, "turned by Snaps");
+        let edits = || library::edits(&editor.conn, &path).unwrap().unwrap();
+        assert!(edits().are_made_on(&library::whole_fingerprint_now(&path)));
+        // From before all of the file was looked at: turned with it too.
+        let short = library::fingerprint_now(&path);
+        library::set_edits(&editor.conn, &path, Some(&SavedEdits { fingerprint: short, ..edits() })).unwrap();
+        turned().await;
+        assert!(!is_outdated(&editor).await, "older edits, turned");
+
+        picture = image::open(&path).unwrap().into_rgb8();
+        let ends = library::fingerprint_now(&path);
+        picture.put_pixel(150, 100, image::Rgb([200, 200, 0]));
+        picture.save(&path).unwrap();
+        assert_eq!(library::fingerprint_now(&path), ends);
+        assert!(is_outdated(&editor).await, "changed in the middle");
+        turned().await;
+        assert!(is_outdated(&editor).await, "and turned after that");
+    });
+}
+
 /// Save a Copy of a picture with more colours than sRGB: right without a profile.
 #[test]
 fn window_edit_copy_of_wide_colours_looks_right() {

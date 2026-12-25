@@ -30,7 +30,7 @@ fn with_edits(
         Err(e) => return Ok((d, false, Some(not_shown(e.to_string())))),
     };
     frame.image = edits.draw(std::mem::take(&mut frame.image)).map_err(|e| e.to_string())?;
-    let changed = library::fingerprint_now(path) != saved.fingerprint;
+    let changed = !saved.are_made_on(&library::whole_fingerprint_now(path));
     Ok((d, true, changed.then(|| t!("edit.file_changed"))))
 }
 

@@ -96,9 +96,34 @@ pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
 }
 
 /// The fingerprint of the file as it is now ("" if it can't be read).
+#[cfg(test)]
 pub fn fingerprint_now(path: &Path) -> String {
     std::fs::metadata(path).and_then(|m| fingerprint(path, m.len())).unwrap_or_default()
 }
+
+/// The fingerprint of the file as it is now with a hash of all its contents after it ("" if it can't be
+/// read), for what may not be put on another picture (see
+/// `SavedEdits::are_made_on`). Reads the whole file.
+pub fn whole_fingerprint_now(path: &Path) -> String {
+    let whole = || -> std::io::Result<String> {
+        let mut file = File::open(path)?;
+        let ends = fingerprint(path, file.metadata()?.len())?;
+        let mut h = Md5::new();
+        let mut buf = vec![0; 1024 * 1024];
+        loop {
+            match file.read(&mut buf)? {
+                0 => break,
+                n => h.update(&buf[..n]),
+            }
+        }
+        let all: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        Ok(format!("{ends}{WHOLE}{all}"))
+    };
+    whole().unwrap_or_default()
+}
+
+/// Between a file's `fingerprint` and the hash of all of it.
+pub(super) const WHOLE: char = '+';
 
 /// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
 pub fn taken(path: &Path) -> Option<i64> {

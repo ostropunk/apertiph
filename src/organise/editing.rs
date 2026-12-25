@@ -154,7 +154,7 @@ impl Organiser {
         let lost = if let How::Trimmed { left, top } = how { (left, top) } else { (0, 0) };
         edits.turn(by, lost);
         // Edits of another picture than was there before the turn aren't this one's now either.
-        let fingerprint = if saved.fingerprint == before { after } else { saved.fingerprint };
+        let fingerprint = if saved.are_made_on(&before) { after } else { saved.fingerprint };
         let turned = SavedEdits { svg: edits.to_svg(None), fingerprint };
         library::set_edits(&self.conn, path, Some(&turned)).map(|_| ()).map_err(|e| e.to_string())
     }

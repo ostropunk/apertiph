@@ -110,7 +110,7 @@ SQLite, schema version 7 (`PRAGMA user_version`; older files are brought up to d
 | `roots` | the folders added to the library |
 | `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4) |
 | `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
-| `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on (version 7) |
+| `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on, `+` and the MD5 of all of it (older edits: only the `fingerprint`, which doesn't see a change in the middle of a file over 128 KB) (version 7) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
 

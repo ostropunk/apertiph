@@ -182,9 +182,10 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **What is hidden stays hidden:** the cover replaces the picture's own pixels, whole ones, before
   anything else is drawn. If another program changed a cover, or the picture is another size than
   when it was edited, the edits can't be used: the viewer shows the picture without them and says
-  so; nothing may be sent or exported that way. The library also keeps the fingerprint of the file
-  that was edited: if the file has changed since, Snaps says to check the covers. Blurring can
-  sometimes be undone by others; a solid cover can't.
+  so; nothing may be sent or exported that way. The library also keeps a hash of the file that
+  was edited, all of it: if the file has changed since, Snaps says to check the covers. The file's
+  date isn't used: copying or touching a file changes it, and the edits are still right then.
+  Blurring can sometimes be undone by others; a solid cover can't.
 - **Tools:** Select, Text, Hide, Draw, Arrow, Shape (box, ellipse, line), Crop. A tool stays until another
   is taken; what it made is chosen, to be moved, sized or changed at once (but for freehand lines,
   so the next can start anywhere). A click chooses what is there. The choices in the bar (colour,

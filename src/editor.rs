@@ -187,7 +187,7 @@ impl Editor {
         glib::spawn_future_local(async move {
             let (p, screen) = (path.clone(), screen_size());
             let read = gio::spawn_blocking(move || {
-                let fingerprint = library::fingerprint_now(&p);
+                let fingerprint = library::whole_fingerprint_now(&p);
                 let mut decoded = decode::decode(&p)?;
                 if decoded.frames.len() != 1 {
                     return Err(t!("edit.animated"));
@@ -234,7 +234,7 @@ impl Editor {
             match Edits::read(&saved, size) {
                 Ok(edits) => {
                     kept = edits;
-                    outdated = saved.fingerprint != fingerprint;
+                    outdated = !saved.are_made_on(&fingerprint);
                     if outdated {
                         self.organiser.tell(&t!("edit.file_changed"));
                     }

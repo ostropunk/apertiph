@@ -5,18 +5,27 @@ use std::path::Path;
 use image::RgbaImage;
 
 use super::Edits;
+use crate::decode::Decoded;
 use crate::library::{self, SavedEdits};
 use crate::{decode, raw};
 
 /// The picture in the file `path` with its kept edits. Err if they may not hide what they were made
 /// to hide (the file is another now, or they can't be read): then nothing may be given away.
 pub fn finished_picture(path: &Path, saved: &SavedEdits) -> Result<RgbaImage, String> {
-    let is_as_edited = || match library::fingerprint_now(path) == saved.fingerprint {
+    finished_with(path, saved, decode::decode)
+}
+
+fn finished_with(
+    path: &Path,
+    saved: &SavedEdits,
+    read: impl FnOnce(&Path) -> Result<Decoded, String>,
+) -> Result<RgbaImage, String> {
+    let is_as_edited = || match saved.are_made_on(&library::whole_fingerprint_now(path)) {
         true => Ok(()),
         false => Err(t!("edits.changed_since", name = crate::fsx::name_of(path))),
     };
     is_as_edited()?;
-    let mut decoded = decode::decode(path)?;
+    let mut decoded = read(path)?;
     if decoded.frames.len() != 1 {
         return Err(t!("edit.animated"));
     }
@@ -51,7 +60,7 @@ mod tests {
     }
 
     fn kept(edits: &Edits, path: &Path) -> SavedEdits {
-        SavedEdits { svg: edits.to_svg(None), fingerprint: library::fingerprint_now(path) }
+        SavedEdits { svg: edits.to_svg(None), fingerprint: library::whole_fingerprint_now(path) }
     }
 
     /// A photo that its camera turned, with what its metadata could give away: the copy is cropped
@@ -112,5 +121,64 @@ mod tests {
         assert!(finished_picture(&path, &kept(&edits, &path)).is_err());
         let broken = SavedEdits { svg: "<svg/>".into(), ..kept(&edits, &path) };
         assert!(finished_picture(&path, &broken).is_err());
+    }
+
+    /// The file is looked at before it is read and after: another picture may be in its place at either
+    /// time, and the right one at the other.
+    #[test]
+    fn another_picture_while_it_is_read_gives_nothing() {
+        let d = TempDir::new("finished-meanwhile");
+        let path = d.path().join("a.png");
+        let picture = |v: u8| RgbaImage::from_pixel(30, 20, Rgba([v, v, v, 255])).save(&path).unwrap();
+        picture(1);
+        let mut edits = Edits::new((30, 20));
+        edits.crop = Some(Area { x: 0, y: 0, w: 10, h: 10 });
+        let saved = kept(&edits, &path);
+        let changed = Err(t!("edits.changed_since", name = "a.png"));
+
+        let replaced_first = |path: &Path| {
+            picture(200);
+            decode::decode(path)
+        };
+        assert_eq!(finished_with(&path, &saved, replaced_first), changed);
+        let put_back_after = |path: &Path| {
+            let read = decode::decode(path);
+            picture(1);
+            read
+        };
+        assert_eq!(finished_with(&path, &saved, put_back_after), changed);
+        picture(1);
+        assert!(finished_picture(&path, &saved).is_ok());
+    }
+
+    /// Both ends of the file are the same, and its size and date; only the middle isn't.
+    #[test]
+    fn a_new_middle_of_the_file_is_noticed() {
+        let d = TempDir::new("finished-middle");
+        let path = d.path().join("a.bmp");
+        let mut picture = RgbaImage::from_pixel(300, 300, Rgba([9, 9, 9, 255]));
+        picture.save(&path).unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        let mut edits = Edits::new((300, 300));
+        edits.crop = Some(Area { x: 0, y: 0, w: 10, h: 10 });
+        let saved = kept(&edits, &path);
+        let earlier = SavedEdits { fingerprint: library::fingerprint_now(&path), ..saved.clone() };
+
+        // Copied and touched, it is still the same.
+        let copy = d.path().join("b.bmp");
+        std::fs::copy(&path, &copy).unwrap();
+        let day_before = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        std::fs::File::open(&copy).unwrap().set_modified(day_before).unwrap();
+        std::fs::rename(&copy, &path).unwrap();
+        for saved in [&saved, &earlier] {
+            assert!(finished_picture(&path, saved).is_ok());
+        }
+
+        picture.put_pixel(150, 150, Rgba([200, 0, 0, 255]));
+        picture.save(&path).unwrap();
+        std::fs::File::open(&path).unwrap().set_modified(before.modified().unwrap()).unwrap();
+        assert_eq!(library::fingerprint_now(&path), earlier.fingerprint, "what the ends say");
+        assert!(finished_picture(&path, &saved).is_err());
+        assert!(finished_picture(&path, &earlier).is_ok(), "kept before Snaps looked at all of it");
     }
 }
