@@ -798,14 +798,19 @@ fn window_grid_dialogs_are_whole_with_large_text() {
         o.window.set_default_size(440, 740);
         o.choose(3);
         o.a_moment().await;
-        for action in ["trash", "add-to-album", "tags"] {
+        for action in ["trash", "add-to-album", "tags", "rename"] {
             o.choose(3);
             o.a_moment().await;
             o.act(action);
             o.a_moment().await;
             let dialog = o.window.visible_dialog().expect("a dialog");
             let is_cut = |w: &gtk::Widget| {
-                w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.layout().is_ellipsized())
+                let is_part_seen = |l: &gtk::Label| {
+                    let words = l.layout().pixel_size();
+                    let end = l.compute_bounds(&o.window).map_or(0.0, |b| b.x() + b.width());
+                    l.layout().is_ellipsized() || words.1 > l.height() || end > o.window.width() as f32
+                };
+                w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(is_part_seen)
             };
             let cut = find(dialog.upcast_ref(), &is_cut).and_downcast::<gtk::Label>();
             assert_eq!(cut.map(|l| l.label()), None, "{action}");

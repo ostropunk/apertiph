@@ -225,6 +225,21 @@ impl Organiser {
         go.add_css_class("suggested-action");
         header.pack_start(&cancel);
         header.pack_end(&go);
+        // With large text in little room there is none for the title between the buttons: it is below then.
+        let title_below = gtk::Label::builder().label(&title).wrap(true).visible(false).build();
+        title_below.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        title_below.set_justify(gtk::Justification::Center);
+        title_below.add_css_class("title");
+        let is_narrow = adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            300.0,
+            adw::LengthUnit::Sp,
+        );
+        let narrow = adw::Breakpoint::new(is_narrow);
+        narrow.add_setter(&header, "show-title", Some(&false.to_value()));
+        narrow.add_setter(&title_below, "visible", Some(&true.to_value()));
+        dialog.set_size_request(280, 200);
+        dialog.add_breakpoint(narrow);
         let page = adw::PreferencesPage::new();
 
         // Where from or to.
@@ -351,6 +366,7 @@ impl Organiser {
 
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&title_below);
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
         dialog.set_default_widget(Some(&go));

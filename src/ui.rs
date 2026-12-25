@@ -1,5 +1,6 @@
 //! Small GTK pieces the pages and dialogs share: actions, buttons, a yes-or-no question.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -167,9 +168,59 @@ pub fn whole_buttons(question: &adw::AlertDialog) {
                 label.set_ellipsize(gtk::pango::EllipsizeMode::None);
                 label.set_wrap(true);
                 label.set_justify(gtk::Justification::Center);
+                w.set_layout_manager(Some(glib::Object::new::<HighAsItsLines>()));
             }
         });
     });
+}
+
+glib::wrapper! {
+    /// For a button with its words on several lines: libadwaita asks how high it is without saying how
+    /// wide, and would give it the room of one line. The width it had last tells.
+    pub struct HighAsItsLines(ObjectSubclass<high_as_its_lines::HighAsItsLines>) @extends gtk::LayoutManager;
+}
+
+mod high_as_its_lines {
+    use super::*;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct HighAsItsLines {
+        /// The width the button had last; 0: none yet.
+        width: Cell<i32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for HighAsItsLines {
+        const NAME: &'static str = "SnapsHighAsItsLines";
+        type Type = super::HighAsItsLines;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for HighAsItsLines {}
+
+    impl LayoutManagerImpl for HighAsItsLines {
+        fn request_mode(&self, _: &gtk::Widget) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, button: &gtk::Widget, side: gtk::Orientation, room: i32) -> (i32, i32, i32, i32) {
+            let Some(label) = button.first_child() else { return (0, 0, -1, -1) };
+            let is_width_unknown = side == gtk::Orientation::Vertical && room < 0 && self.width.get() > 0;
+            label.measure(side, if is_width_unknown { self.width.get() } else { room })
+        }
+
+        fn allocate(&self, button: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+            if let Some(label) = button.first_child() {
+                label.allocate(width, height, baseline, None);
+            }
+            if self.width.replace(width) != width {
+                // (Not while GTK is giving out the room.)
+                let button = button.clone();
+                glib::idle_add_local_once(move || button.queue_resize());
+            }
+        }
+    }
 }
 
 /// The header of a dialog; its title goes on in a new line rather than being cut short.
