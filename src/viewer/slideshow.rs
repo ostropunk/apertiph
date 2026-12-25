@@ -28,7 +28,9 @@ impl Viewer {
             self.announce(&t!("slideshow.no_pictures"));
             return;
         }
-        self.show_page();
+        if !self.showing() {
+            self.show_page();
+        }
         self.slideshow.set(Some(secs.max(1)));
         self.window.fullscreen();
         self.schedule_slide();
@@ -72,6 +74,11 @@ impl Viewer {
         let id = glib::timeout_add_seconds_local_once(secs, move || {
             let Some(v) = weak.upgrade() else { return };
             v.slideshow_timer.take();
+            // A menu or a dialog is open: it is about this picture, which stays until it closes.
+            if v.controls.menu_open() || v.window.visible_dialog().is_some() {
+                v.schedule_slide();
+                return;
+            }
             let n = v.files.borrow().len();
             if n == 0 {
                 v.stop_slideshow();

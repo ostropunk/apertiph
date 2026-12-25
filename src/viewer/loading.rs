@@ -95,10 +95,13 @@ impl Viewer {
                 if let Some(dims) = l.info.get("dimensions") {
                     self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);
                 }
-                let had_focus = self.focus_in_page();
+                // The focus stays where it is (a button of the bar, a menu, the info panel): the
+                // picture takes it when just opened, and from what the picture replaces.
+                let replaced = self.focus_in_stack();
                 self.stack.set_visible_child_name("picture");
                 self.set_picture_actions(true);
-                if (had_focus || self.wants_focus.get()) && !self.canvas.has_focus() {
+                if (replaced || self.wants_focus.get() || !self.focus_on_screen()) && !self.canvas.has_focus()
+                {
                     // Once the picture is on screen (a widget that isn't shown can't take it).
                     let canvas = self.canvas.clone();
                     let wants = self.wants_focus.clone();
@@ -107,6 +110,9 @@ impl Viewer {
                             wants.set(false);
                         }
                     });
+                }
+                if self.canvas.has_focus() {
+                    self.wants_focus.set(false);
                 }
                 self.set_info(Some(&l.info));
                 self.update_zoom_label();

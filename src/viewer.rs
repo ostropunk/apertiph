@@ -179,6 +179,16 @@ impl Viewer {
         gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.page))
     }
 
+    /// The focus is on the picture, or on what shows in its place.
+    fn focus_in_stack(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.stack))
+    }
+
+    /// Something that can be seen has the focus.
+    fn focus_on_screen(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_mapped())
+    }
+
     /// The picture takes the focus; without one, the first control of the page does.
     fn focus_page(&self) {
         if self.stack.visible_child_name().as_deref() == Some("picture") && self.canvas.grab_focus() {
@@ -347,10 +357,12 @@ impl Viewer {
                     // The picture hides: keep the focus in the page (else GTK drops it anywhere,
                     // and the page's keys stop working), and give it back to the picture later.
                     let had_focus = v.focus_in_page();
+                    if v.focus_in_stack() {
+                        v.wants_focus.set(true);
+                    }
                     v.stack.set_visible_child_name("loading");
                     v.set_picture_actions(false);
                     if had_focus && !v.focus_in_page() {
-                        v.wants_focus.set(true);
                         v.page.child_focus(gtk::DirectionType::TabForward);
                     }
                 }
