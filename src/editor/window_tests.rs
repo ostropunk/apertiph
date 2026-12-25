@@ -15,18 +15,91 @@ pub async fn open(app: &adw::Application, folder: &Path, size: (u32, u32)) -> (R
     let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
     let organiser = Organiser::new(conn.clone(), &window, &toasts);
     let editor = Editor::new(&window, &nav, conn, organiser);
+    // As window.rs does.
+    let weak = Rc::downgrade(&editor);
+    nav.connect_popped(move |_, _| {
+        if let Some(e) = weak.upgrade() {
+            e.leave();
+        }
+    });
     nav.add(&adw::NavigationPage::builder().title(t!("library.pictures")).child(&adw::Bin::new()).build());
     window.set_default_size(900, 700);
     window.present();
-    editor.open(path.clone());
-    for _ in 0..500 {
-        if editor.widgets.canvas.width() > 100 && editor.now().is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(20)).await;
-    }
-    assert!(editor.now().is_some(), "the picture is open");
+    editor.open_to_the_end(&path).await;
     (editor, path)
+}
+
+/// What the edit page has of picture A must not touch picture B, opened after it.
+#[test]
+fn window_edit_nothing_goes_on_to_the_next_picture() {
+    let folder = TempDir::new("edit-next");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let smaller = path.join("smaller.png");
+        image::RgbImage::new(100, 80).save(&smaller).unwrap();
+        let same_size = path.join("same.png");
+        image::RgbImage::new(600, 400).save(&same_size).unwrap();
+        let (e, first) = open(app, &path, (600, 400)).await;
+        let choose = |what: &str, to: &str| {
+            e.page.activate_action(&format!("edit.{what}"), Some(&to.to_variant())).unwrap();
+        };
+        // A: something hidden, a crop in a shape or moved by the keys last, then a drag under way.
+        let leave_in_the_middle = |by_the_keys: bool| {
+            choose("tool", "hide");
+            choose("cover", "solid");
+            e.drag((400.0, 300.0), (500.0, 350.0), false);
+            choose("tool", "crop");
+            e.drag((300.0, 200.0), (590.0, 390.0), false);
+            choose("crop-shape", "4:3");
+            if by_the_keys {
+                e.nudge_crop(1.0, 0.0, false);
+            }
+            assert_eq!((e.nudging.get(), e.cut_from.get().is_some()), (by_the_keys, !by_the_keys));
+            let (left, top, scale) = e.widgets.canvas.placement().unwrap();
+            let at = |x: f64, y: f64| (left + x * scale, top + y * scale);
+            let (x, y) = at(400.0, 300.0);
+            *e.drag.borrow_mut() = e.drag_from(x, y, false);
+            e.dragging.set(true);
+            assert!(e.drag.borrow().is_some());
+            crate::ui::ANNOUNCED.take();
+            e.done();
+        };
+        for (next, by_the_keys) in
+            [(&same_size, false), (&same_size, true), (&smaller, false), (&smaller, true)]
+        {
+            leave_in_the_middle(by_the_keys);
+            e.open_to_the_end(next).await;
+            let (w, h) = e.size().unwrap();
+            let is_untouched = || {
+                assert_eq!(e.now().unwrap(), Edits::new((w, h)), "{w}");
+                assert!(!e.open.borrow().as_ref().unwrap().history.can_undo());
+            };
+            is_untouched();
+            assert!(e.drag.borrow().is_none() && !e.dragging.get(), "no drag goes on");
+            assert!(e.chosen.get().is_none() && e.writing.borrow().is_none());
+            assert!(!e.nudging.get() && e.cut_from.get().is_none());
+            let style = e.style.get();
+            assert_eq!((style.tool, style.crop_shape), (Tool::Hide, CropShape::Free));
+            assert!(style.solid, "how it looks stays");
+            assert_eq!(e.spoken(), t!("edit.spoken_none"));
+            let told = crate::ui::ANNOUNCED.take();
+            assert!(!told.iter().any(|t| t.contains('×')), "nothing about the picture before: {told:?}");
+            // A shape is cut from its own middle.
+            choose("tool", "crop");
+            choose("crop-shape", "1:1");
+            assert_eq!(e.now().unwrap().shown(), Area { x: (w - h) / 2, y: 0, w: h, h });
+            e.step(History::undo);
+            // Its first move by the keys is a step of its own.
+            choose("tool", "crop");
+            e.nudge_crop(-10.0, 0.0, true);
+            assert!(e.open.borrow().as_ref().unwrap().history.can_undo(), "{w}: can be undone");
+            e.step(History::undo);
+            is_untouched();
+            e.done();
+            // The one before again, with all of it.
+            e.open_to_the_end(&first).await;
+        }
+    });
 }
 
 /// In little room the bars take more lines: nothing is cut off, and the window needn't grow.
@@ -45,6 +118,21 @@ fn window_edit_page_fits_in_little_room() {
 }
 
 impl Editor {
+    /// Opens a picture and waits until it shows.
+    async fn open_to_the_end(self: &Rc<Self>, path: &Path) {
+        for _ in 0..500 {
+            if !self.showing() && self.open.borrow().is_none() {
+                self.open(path.to_path_buf());
+            }
+            if self.widgets.canvas.width() > 100 && self.now().is_some() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        let shows = self.open.borrow().as_ref().map(|o| o.path.clone());
+        assert_eq!(shows.as_deref(), Some(path), "the picture is open");
+    }
+
     /// Drags from one point of the picture to another, as the pointer or a finger does.
     fn drag(self: &Rc<Self>, from: (f64, f64), to: (f64, f64), is_touch: bool) {
         let (left, top, scale) = self.widgets.canvas.placement().unwrap();

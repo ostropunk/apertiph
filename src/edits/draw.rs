@@ -21,8 +21,8 @@ impl Edits {
             return Err(Error::OtherSize);
         }
         // First: nothing of what is outside gets in, not even by the blur of what is hidden.
-        if let Some(area) = self.crop {
-            picture = part_of(&picture, area);
+        if self.crop.is_some() {
+            picture = part_of(&picture, self.shown());
         }
         self.cover_part(&mut picture, self.shown());
         if let Some(svg) = self.overlay() {

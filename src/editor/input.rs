@@ -188,8 +188,7 @@ impl Editor {
     pub(super) fn connect_input(self: &Rc<Self>) {
         let canvas = &self.widgets.canvas;
         let drag = gtk::GestureDrag::new();
-        let current: Rc<RefCell<Option<Drag>>> = Rc::default();
-        let (weak, c) = (Rc::downgrade(self), current.clone());
+        let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |g, x, y| {
             let Some(e) = weak.upgrade() else { return };
             e.widgets.canvas.grab_focus();
@@ -197,7 +196,7 @@ impl Editor {
             let is_touch = matches!(event, Some(gdk::EventType::TouchBegin | gdk::EventType::TouchUpdate));
             let drag = e.drag_from(x, y, is_touch);
             e.dragging.set(drag.is_some());
-            *c.borrow_mut() = drag;
+            *e.drag.borrow_mut() = drag;
         });
         let way = |e: &Editor, g: &gtk::GestureDrag, dx: f64, dy: f64| {
             let (x, y) = g.start_point()?;
@@ -205,9 +204,10 @@ impl Editor {
             let even = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
             Some(Way { to, by: (dx / scale, dy / scale), scale, even })
         };
-        let (weak, c) = (Rc::downgrade(self), current.clone());
+        let weak = Rc::downgrade(self);
         drag.connect_drag_update(move |g, dx, dy| {
-            let (Some(e), Some(drag)) = (weak.upgrade(), &mut *c.borrow_mut()) else { return };
+            let Some(e) = weak.upgrade() else { return };
+            let Some(drag) = &mut *e.drag.borrow_mut() else { return };
             let Some(way) = way(&e, g, dx, dy) else { return };
             if !way.is_click() {
                 // A finger that goes right would else swipe the page away.
@@ -215,9 +215,10 @@ impl Editor {
             }
             e.preview_drag(drag, &way);
         });
-        let (weak, c) = (Rc::downgrade(self), current.clone());
+        let weak = Rc::downgrade(self);
         drag.connect_drag_end(move |g, dx, dy| {
-            let (Some(e), Some(drag)) = (weak.upgrade(), c.take()) else { return };
+            let Some(e) = weak.upgrade() else { return };
+            let Some(drag) = e.drag.take() else { return };
             e.dragging.set(false);
             let Some(way) = way(&e, g, dx, dy) else { return };
             e.end_drag(drag, &way);
@@ -225,7 +226,7 @@ impl Editor {
         // The system took the pointer: nothing was dragged.
         let weak = Rc::downgrade(self);
         drag.connect_cancel(move |_, _| {
-            if let Some(e) = weak.upgrade().filter(|_| current.take().is_some()) {
+            if let Some(e) = weak.upgrade().filter(|e| e.drag.take().is_some()) {
                 e.dragging.set(false);
                 e.end_preview();
             }

@@ -86,6 +86,8 @@ pub struct Editor {
     writing: RefCell<Option<writing::Writing>>,
     /// The crop as last made by hand, which the shapes are cut from; None: as it is now.
     cut_from: Cell<Option<Area>>,
+    /// What the pointer drags; None once the picture it was begun on is left.
+    drag: RefCell<Option<input::Drag>>,
     /// The pointer drags something: the keys wait.
     dragging: Cell<bool>,
     /// The canvas shows something as it would be (`preview`), not the edits as they are.
@@ -123,6 +125,7 @@ impl Editor {
             style: Cell::default(),
             writing: RefCell::default(),
             cut_from: Cell::new(None),
+            drag: RefCell::default(),
             dragging: Cell::new(false),
             previewing: Cell::new(false),
             nudging: Cell::new(false),
@@ -727,7 +730,8 @@ impl Editor {
         });
     }
 
-    /// The page was left: the picture is let go of.
+    /// The page was left: the picture is let go of, with all that was about it. (The looks chosen for
+    /// what is drawn stay for the next one.)
     pub fn leave(&self) {
         self.shown.set(self.shown.get() + 1);
         self.stop_timer();
@@ -741,8 +745,13 @@ impl Editor {
         self.widgets.canvas.set_drawing(None);
         self.widgets.canvas.set_live(None);
         self.widgets.canvas.set_cropped_to(None);
+        self.drag.take();
         self.dragging.set(false);
         self.previewing.set(false);
+        self.cut_from.set(None);
+        self.nudging.set(false);
+        let Style { tool, crop_shape, .. } = Style::default();
+        self.style.set(Style { tool, crop_shape, ..self.style.get() });
         self.frame(None);
     }
 

@@ -213,7 +213,8 @@ impl Edits {
 
     /// The part of the picture that shows.
     pub fn shown(&self) -> Area {
-        self.crop.unwrap_or(Area { x: 0, y: 0, w: self.size.0, h: self.size.1 })
+        let (w, h) = self.size;
+        self.crop.map_or(Area { x: 0, y: 0, w, h }, |area| area.within(self.size))
     }
 
     /// The picture was turned by `quarters` quarter turns clockwise: the edits turn with it.

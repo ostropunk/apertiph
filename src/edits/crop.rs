@@ -27,9 +27,10 @@ impl CropShape {
 }
 
 impl Edits {
-    /// Shows only this part; all of the picture is no crop.
+    /// Shows only this part, as far as it is in the picture; all of the picture is no crop.
     pub fn set_crop(&mut self, area: Area) {
         self.crop = None;
+        let area = area.within(self.size);
         self.crop = (area != self.shown()).then_some(area);
     }
 }
@@ -48,6 +49,12 @@ impl Rect {
 }
 
 impl Area {
+    /// What of it is in a picture of this size: at least the pixel nearest to it.
+    pub fn within(self, (w, h): (u32, u32)) -> Area {
+        let (x, y) = (self.x.min(w.saturating_sub(1)), self.y.min(h.saturating_sub(1)));
+        Area { x, y, w: self.w.clamp(1, (w - x).max(1)), h: self.h.clamp(1, (h - y).max(1)) }
+    }
+
     fn is_upright(self) -> bool {
         self.h > self.w
     }
@@ -74,8 +81,9 @@ impl Area {
 
     /// Moved, but not out of the picture.
     pub fn moved_by(self, dx: f64, dy: f64, (w, h): (u32, u32)) -> Area {
+        let shown = self.within((w, h));
         let start = |start: u32, by: f64, room: u32| (f64::from(start) + by).round().clamp(0.0, room.into());
-        Area { x: start(self.x, dx, w - self.w) as u32, y: start(self.y, dy, h - self.h) as u32, ..self }
+        Area { x: start(shown.x, dx, w - shown.w) as u32, y: start(shown.y, dy, h - shown.h) as u32, ..shown }
     }
 
     /// Wider or higher by so much (or less), its upper left corner where it is.
@@ -142,6 +150,21 @@ mod tests {
 
     fn area(x: u32, y: u32, w: u32, h: u32) -> Area {
         Area { x, y, w, h }
+    }
+
+    /// Whatever a crop is set to, there is a part of the picture that shows, and nothing outside it.
+    #[test]
+    fn always_within_the_picture() {
+        let mut edits = Edits::new((100, 80));
+        edits.set_crop(area(300, 213, 290, 163));
+        assert_eq!(edits.crop, Some(area(99, 79, 1, 1)));
+        edits.set_crop(area(60, 10, 290, 20));
+        assert_eq!(edits.crop, Some(area(60, 10, 40, 20)));
+        // Also one that was put there by hand: drawn, and moved, without a fault.
+        edits.crop = Some(area(300, 10, 290, 163));
+        let drawn = edits.draw(image::RgbaImage::new(100, 80)).unwrap();
+        assert_eq!(drawn.dimensions(), (1, 70));
+        assert_eq!(area(300, 10, 290, 163).moved_by(-9.0, 5.0, (100, 80)), area(90, 10, 1, 70));
     }
 
     #[test]
