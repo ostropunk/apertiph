@@ -165,11 +165,11 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
         children: vec![],
     };
     let roots: Vec<Place> = tree.into_iter().map(|node| Place::Folder { node, root: true }).collect();
-    let albums = library::albums(conn).unwrap_or_default();
-    let empty = roots.is_empty() && counts.all == 0 && albums.is_empty();
+    let empty = roots.is_empty() && counts.all == 0 && !library::has_albums(conn).unwrap_or(false);
     match tab {
         Tab::Folders => return (roots, empty),
         Tab::Albums => {
+            let albums = library::albums(conn).unwrap_or_default();
             let albums = albums.into_iter().map(|a| view(View::Album(a.id), &a.name, a.count)).collect();
             return (albums, empty);
         }

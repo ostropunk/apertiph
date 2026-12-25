@@ -39,11 +39,13 @@ pub(super) fn is_shown(p: &str) -> String {
 }
 
 /// Whether the picture `p` shows in the album `album`, which has it: also when it is missing, but for
-/// one that Snaps put in the trash, and one whose copy (which got its marks) is in the album.
+/// one that Snaps put in the trash, and one whose copy (which got its marks) is in the album. (`CROSS
+/// JOIN`: SQLite is to begin with the few pictures with that fingerprint. Left to itself it goes through
+/// the whole album for each missing one, which takes seconds when a disk is unplugged.)
 pub(super) fn is_shown_in(album: &str, p: &str) -> String {
     format!(
         "({p}.missing_since IS NULL OR NOT {p}.trashed AND NOT EXISTS (
-            SELECT 1 FROM album_pictures twin_place JOIN pictures twin ON twin.id = twin_place.picture
+            SELECT 1 FROM pictures twin CROSS JOIN album_pictures twin_place ON twin_place.picture = twin.id
             WHERE twin_place.album = {album} AND twin.missing_since IS NULL
               AND twin.fingerprint = {p}.fingerprint AND twin.fingerprint != ''))"
     )
@@ -163,6 +165,10 @@ pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
             is_shown_in("a.id", "p")
         ),
     )
+}
+
+pub fn has_albums(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM albums)", [], |r| r.get(0))
 }
 
 /// Tags on any of `paths`, each with how many of them carry it.

@@ -566,3 +566,28 @@ fn an_export_brings_outside_pictures_along() {
     let all = shown(&other, "Old");
     assert_eq!(all, [("/dev/null".into(), true, true, 0), (shot, true, false, 5)]);
 }
+
+/// A disk with many pictures of a large album is unplugged. The window asks these at each change, on its
+/// own thread: they take milliseconds, and once took a quarter of a minute.
+#[test]
+fn many_missing_pictures_cost_little_time() {
+    let s = setup("album-many-missing");
+    let id = create_album(&s.conn, "Large").unwrap().unwrap();
+    s.conn
+        .execute_batch(&format!(
+            "WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 50999)
+             INSERT INTO pictures (id, path, folder, size, mtime, fingerprint, added, missing_since, outside)
+             SELECT i, '/disk/' || i || '.jpg', '/disk', i, i, 'f' || i, i, IIF(i < 6000, 1, NULL), 0 FROM n;
+             INSERT INTO album_pictures (album, picture, position)
+             SELECT {id}, id, id FROM pictures WHERE id BETWEEN 1000 AND 20999;"
+        ))
+        .unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(albums(&s.conn).unwrap()[0].count, 20_000);
+    let shown = pictures_in(&s.conn, &View::Album(id), Sort::default()).unwrap();
+    assert_eq!(shown.iter().filter(|p| p.missing).count(), 5000);
+    marks(&s.conn, Path::new("/disk/1000.jpg")).unwrap().unwrap();
+    super::outside::follow_copies(&s.conn).unwrap();
+    // (Without optimisation, and with other tests at the same time.)
+    assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+}
