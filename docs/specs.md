@@ -121,18 +121,9 @@ has the same limits, but for TIFF, where only the tag changes.
 
 ## The library file
 
-SQLite, schema version 8 (`PRAGMA user_version`; older files are brought up to date on opening):
+SQLite. Its tables, their columns, the versions and how to read it from outside: [database.md](database.md).
 
-| Table | Holds |
-|---|---|
-| `roots` | the folders added to the library |
-| `folders`, `pictures` | what the scanner found: path, size, date, fingerprint, `missing_since`; marks (`rating` 0–5, `favourite`) and `added` (when the file came to the computer, version 4); `outside`: it lies outside the library's folders; `trashed`: Snaps put it in the trash (version 8). A missing picture whose place another has got has a path that starts with `missing:` |
-| `places` | place names looked up online: position to 3 decimals (`lat`, `lon` × 1000), `name`, `country` (version 6) |
-| `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on, `+` and the MD5 of all of it (older edits: only the `fingerprint`, which doesn't see a change in the middle of a file over 128 KB) (version 7) |
-| `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
-| `albums`, `album_pictures` | gathered albums and their pictures, in order (`albums.folder`, versions 3 to 7, is gone) |
-
-Many can read it while one writes (WAL). Writing waits its turn, and never for long: a scan reads the
+Writing waits its turn, and never for long: a scan reads the
 files first and has the library locked only while it writes what it found, some hundred pictures at a
 time. The window's own connection only reads (`query_only`); its changes go through `library::Writer`,
 one after the other, so the window never waits for the lock. A scan that fails is done again.

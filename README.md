@@ -59,7 +59,8 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | Ctrl+Shift+s | send to (the phone, the clipboard …): see Send To below |
 | Delete | move to the trash (asks first); in the grid the next picture is chosen then |
 
-Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
+Snaps keeps what it knows in `~/.local/share/snaps/library.db` (what is in it:
+[docs/database.md](docs/database.md)) and its thumbnails in the shared
 thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
 
 **The viewer.** `snaps [FILE|FOLDER]…`: a file opens with its folder's other pictures around it; a folder opens at

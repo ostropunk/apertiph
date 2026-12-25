@@ -19,6 +19,8 @@ pub mod add_to_album;
 #[cfg(test)]
 mod album_tests;
 pub mod backup;
+#[cfg(test)]
+mod database_page_tests;
 mod marks;
 mod outside;
 mod scan;
