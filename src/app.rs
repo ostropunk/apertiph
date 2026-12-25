@@ -336,16 +336,26 @@ mod tests {
             let picture = d.path().join("a.png");
             image::RgbImage::new(30, 20).save(&picture).unwrap();
             let plan = library::add_to_album::Plan { album: "Three".into(), files: vec![picture.clone()] };
-            assert_eq!(a.ask(Request::AddToAlbum(plan)).await.unwrap().1, 1);
+            a.window().organiser.add_to_album(plan, None);
             a.until("the new album", shows("Three")).await;
+            let lists = |w: &Window| {
+                let is_it = |w: &gtk::Widget| {
+                    w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == "Three")
+                };
+                find(w.library.page.upcast_ref(), &is_it).is_some()
+            };
+            a.until("the new album in the sidebar", lists).await;
             let window = a.window().window.clone();
             let said = a.ask(Request::Restore("latest".into())).await.unwrap().0;
             assert!(said.contains("-before-restore.db"), "{said}");
-            a.until("the album gone", |w| !shows("Three")(w)).await;
+            a.until("the album gone from the sidebar", |w| !lists(w)).await;
+            assert!(!shows("Three")(&a.window()));
             assert!(shows("One")(&a.window()) && a.window().window == window && picture.exists());
+            // (An album made now has the number that "Three" had: Undo would take it for that.)
+            library::create_album(&library::open(&db).unwrap(), "Four").unwrap();
             a.window().library.page.activate_action("pic.undo", None).unwrap();
             a.window().organiser.all_done().await;
-            assert!(shows("One")(&a.window()));
+            assert!(shows("One")(&a.window()) && shows("Four")(&a.window()));
             assert!(a.ask(Request::Restore("nothing".into())).await.is_err());
             let listed = a.ask(Request::ListBackups).await.unwrap().0;
             assert!(listed.lines().count() >= 2, "{listed}");
