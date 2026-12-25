@@ -379,8 +379,8 @@ impl Viewer {
         self.set_info(None);
     }
 
-    /// The error page, saying what is wrong: on screen, read out, and as the name of what has the
-    /// focus there.
+    /// The error page, saying what is wrong: on screen, and read out, as the name of what gets the
+    /// focus there, else by itself.
     fn explain_error(self: &Rc<Self>, title: &str, detail: &str) {
         let text = t!("sentence.then", text = title, more = detail);
         self.error_page.set_title(title);
@@ -391,13 +391,16 @@ impl Viewer {
         }
         self.end_animation();
         self.update_animation_button();
-        let replaced = self.focus_in_stack();
+        let has_focus = self.focus_in_stack();
+        let had_focus = has_focus && self.stack.visible_child_name().as_deref() == Some("error");
         self.stack.set_visible_child_name("error");
         self.set_picture_actions(false);
-        if replaced || self.wants_focus.get() || !self.focus_on_screen() {
+        if !had_focus && (has_focus || self.wants_focus.get() || !self.focus_on_screen()) {
+            // It gets the focus, now or once the page is up: a screen reader says its name then.
             self.wants_focus.set(!self.error_page.child_focus(gtk::DirectionType::TabForward));
+        } else {
+            self.announce(&text);
         }
-        self.announce(&text);
     }
 
     fn show_current(self: &Rc<Self>) {
