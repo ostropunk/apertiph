@@ -187,7 +187,7 @@ fn keys_let_go_of_unheard_work_again() {
 
         // Pressed here, and let go of in another window.
         k.choose(4).await;
-        let other = gtk::Window::builder().title("Another").build();
+        let other = gtk::Window::new();
         let o = other.clone();
         glib::timeout_add_local_once(Duration::from_millis(300), move || o.present());
         k.wtype("-P Delete -s 1200 -p Delete").await;
@@ -368,7 +368,7 @@ fn keys_go_on_after_a_message() {
         k.wtype("-M ctrl -k 2 -m ctrl").await;
         find(k.window.window.upcast_ref(), &is_undo).expect("a button Undo").grab_focus();
         glib::timeout_future(A_MOMENT).await;
-        k.window.organiser.tell("Something else");
+        k.window.organiser.tell(&t!("marks.choose_first"));
         glib::timeout_future(Duration::from_millis(100)).await;
         assert!(k.focus().is_some_and(|f| f.is_ancestor(&k.view().page)));
     });
