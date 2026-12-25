@@ -443,8 +443,7 @@ impl Organiser {
 
     fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
         self.tell(&t!("names.exporting", pictures = count(plan.len())));
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let results = gio::spawn_blocking(move || {
                 plan.into_iter()
                     .map(|(from, to)| export_one(&from, &to, size).map(|()| to))
@@ -452,7 +451,6 @@ impl Organiser {
             })
             .await
             .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
             let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<PathBuf> = done.into_iter().flatten().collect();
@@ -466,8 +464,7 @@ impl Organiser {
 
     fn import_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, moving: bool, album: Option<String>) {
         self.tell(&t!("names.importing", pictures = count(plan.len())));
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let album_name = album.clone();
             let (batch, album_id) = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
@@ -494,7 +491,6 @@ impl Organiser {
             })
             .await
             .unwrap_or_else(|_| (Batch::stumbled(), None));
-            let Some(o) = weak.upgrade() else { return };
             let mut text = batch.text(|n| t!("names.imported", pictures = count(n)));
             if let (Some(name), Some(_)) = (&album_name, album_id) {
                 text = t!("names.imported_album", text = text, album = name);

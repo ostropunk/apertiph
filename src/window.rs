@@ -115,6 +115,15 @@ impl Window {
         close.connect_activate(move |_, _| w.close());
         window.add_action(&close);
 
+        // Closed: the picture on screen gets its turns first, and work on files goes on to its end.
+        let (wv, o) = (Rc::downgrade(&viewer), organiser.clone());
+        window.connect_close_request(move |_| {
+            if let Some(v) = wv.upgrade() {
+                v.flush_turns();
+            }
+            if o.hide_until_done() { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+
         // Drop files or folders onto the window.
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         let weak = Rc::downgrade(&viewer);
@@ -224,5 +233,81 @@ impl Window {
                 l.take_focus();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::bring::{How, Plan};
+    use crate::testutil::TempDir;
+    use std::time::Duration;
+
+    /// Runs Snaps with a window, does `then` once it is there, and comes back when Snaps has ended.
+    fn session(then: impl FnOnce(Rc<Window>) + 'static) {
+        let app = adw::Application::builder()
+            .application_id("org.example.SnapsTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        let (kept, then) = (Rc::new(std::cell::RefCell::new(None)), std::cell::Cell::new(Some(then)));
+        app.connect_activate(move |app| {
+            let w = Window::new(app);
+            w.present();
+            *kept.borrow_mut() = Some(w.clone());
+            then.take().expect("activated once")(w);
+        });
+        glib::timeout_add_seconds_local_once(60, || panic!("Snaps didn't end"));
+        app.run_with_args::<&str>(&[]);
+    }
+
+    /// Closing the window at once after turning a picture, and in the middle of a move from
+    /// another disk. Needs a display and a home of its own: tests/closing.sh gives it both.
+    #[test]
+    fn closing_waits_for_the_work() {
+        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+            eprintln!("no display for tests (tests/closing.sh has one): skipped");
+            return;
+        }
+        gio::resources_register_include!("snaps.gresource").unwrap();
+        let d = TempDir::new("closing");
+        let picture = d.path().join("a.png");
+        image::RgbImage::new(30, 20).save(&picture).unwrap();
+        let p = picture.clone();
+        session(move |w| {
+            w.viewer.open(&[p]);
+            glib::timeout_add_local(Duration::from_millis(20), move || {
+                // Refused until the picture is on screen.
+                if !w.viewer.picture_is_up() {
+                    return glib::ControlFlow::Continue;
+                }
+                w.viewer.page.activate_action("pic.turn-right", None).unwrap();
+                w.window.close();
+                glib::ControlFlow::Break
+            });
+        });
+        assert_eq!(image::image_dimensions(&picture).unwrap(), (20, 30), "turned before the end");
+
+        let Some(card) = TempDir::on_another_disk("closing") else { return };
+        let lib = d.path().join("Pictures");
+        std::fs::create_dir(&lib).unwrap();
+        crate::library::add_root(&crate::library::open(&crate::library::default_path()).unwrap(), &lib)
+            .unwrap();
+        let files: Vec<PathBuf> = (0..12u8)
+            .map(|n| {
+                let p = card.path().join(format!("{n}.bmp"));
+                image::RgbImage::from_pixel(1500, 1000, image::Rgb([n; 3])).save(&p).unwrap();
+                p
+            })
+            .collect();
+        let plan =
+            Plan { album: "Trip".into(), files: files.clone(), how: Some(How::Move), to: Some(lib.clone()) };
+        session(move |w| {
+            w.organiser.bring_in(plan, None);
+            w.window.close();
+        });
+        assert!(files.iter().all(|f| !f.exists()), "every picture was moved");
+        assert_eq!(std::fs::read_dir(&lib).unwrap().count(), 12, "no part left");
+        let conn = crate::library::open(&crate::library::default_path()).unwrap();
+        assert_eq!(crate::library::album_named(&conn, "Trip").unwrap().unwrap().count, 12);
     }
 }

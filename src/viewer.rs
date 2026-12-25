@@ -282,6 +282,12 @@ impl Viewer {
         self.nav.visible_page().as_ref() == Some(&self.page)
     }
 
+    /// Whether the picture itself is on screen (not still being read).
+    #[cfg(test)]
+    pub fn picture_is_up(&self) -> bool {
+        self.canvas.image_size().is_some()
+    }
+
     /// `f` is told the picture on screen each time it changes (None: the viewer was left).
     pub fn connect_current(&self, f: impl Fn(Option<&Path>) + 'static) {
         self.on_current.borrow_mut().push(Box::new(f));

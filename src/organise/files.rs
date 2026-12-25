@@ -28,11 +28,17 @@ impl Organiser {
             };
             let roots = library::roots(&o.conn).unwrap_or_default();
             let dest = library::path_in(&roots, &dest).unwrap_or(dest);
-            let jobs = targets.clone();
-            let d = dest.clone();
+            o.place_all(targets, dest, moving);
+        });
+    }
+
+    /// Copies or moves files into a folder (as the library spells it).
+    pub(super) fn place_all(self: &Rc<Self>, targets: Vec<PathBuf>, dest: PathBuf, moving: bool) {
+        self.run_to_end(|o| async move {
+            let (d, roots) = (dest.clone(), library::roots(&o.conn).unwrap_or_default());
             let batch = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
-                for from in jobs {
+                for from in targets {
                     let to = d.join(from.file_name().unwrap_or_default());
                     batch.place(from, to, moving);
                 }
@@ -72,7 +78,14 @@ impl Organiser {
             if !ui::confirm(&window, &heading, &body, &t!("menu.trash"), ui::Return::Confirms).await {
                 return;
             }
-            let Some(o) = weak.upgrade() else { return };
+            if let Some(o) = weak.upgrade() {
+                o.trash(targets);
+            }
+        });
+    }
+
+    fn trash(self: &Rc<Self>, targets: Vec<PathBuf>) {
+        self.run_to_end(|o| async move {
             let mut removed = vec![];
             let mut error = None;
             for p in targets {

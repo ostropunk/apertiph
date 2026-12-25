@@ -88,6 +88,7 @@ impl Organiser {
             }
         });
         self.toast(toast);
+        self.notify_if_hidden(text);
         self.announce(text);
     }
 
@@ -164,8 +165,7 @@ impl Organiser {
     /// Moves files back where they were (renamed or moved), the library's records with them.
     /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
     fn unplace(self: &Rc<Self>, moved: Vec<(PathBuf, PathBuf)>, copies: Vec<PathBuf>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let back = gio::spawn_blocking(move || {
                 let mut back = Batch::default();
                 for (from, to) in moved {
@@ -185,7 +185,6 @@ impl Organiser {
                     removed.push(p.clone());
                 }
             }
-            let Some(o) = weak.upgrade() else { return };
             for (from, to) in &back.moved {
                 let _ = library::moved(&o.conn, from, to);
                 // Moved out of the library before: its record waits as missing.
@@ -203,15 +202,13 @@ impl Organiser {
 
     /// Pictures back from the trash, where they were.
     fn restore(self: &Rc<Self>, paths: Vec<PathBuf>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let work = paths.clone();
             let results = gio::spawn_blocking(move || {
                 work.iter().map(|p| restore_from(&trash_dirs(p), p)).collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
             let back: Vec<PathBuf> =
                 paths.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
             let _ = library::came_back(&o.conn, &back);

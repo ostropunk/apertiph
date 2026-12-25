@@ -103,7 +103,7 @@ the library: Snaps then is just a viewer.
   lossless WebP and BMP by saving their pixels rotated with their other data kept, lossy WebP and
   TIFF by their orientation tag; EXIF orientation is counted, set to normal after, and the EXIF
   thumbnail's link cut. Motion photos and MPF files are refused. The viewer rotates on screen at
-  once and writes after 0.7 s of rest (or when it moves on); thumbnails are made again.
+  once and writes after 0.7 s of rest (or when it moves on, or the window is closed); thumbnails are made again.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").
@@ -111,6 +111,8 @@ the library: Snaps then is just a viewer.
   attributes, written to the disk, read back and compared; only then the original goes. If it can't
   go (a write-protected card), both stay and Snaps says so. Stopped in the middle, there may be a
   file too many, never one missing or half written under a picture's name.
+- **Closing the window** never stops work on files: the window goes, Snaps ends when the work is
+  done, and the desktop's notification says how it went.
 - **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
   all name files by one pattern: plain text (prefix, suffix) around tokens, `{date}`
   (`{date:%Y%m%d}`: any strftime format), `{time}`, `{place}`, `{country}`, `{camera}`, `{name}` (the

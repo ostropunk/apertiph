@@ -19,8 +19,7 @@ impl Organiser {
         if by == 0 || files.is_empty() {
             return;
         }
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let work = files.clone();
             let results = gio::spawn_blocking(move || {
                 let cache = thumbs::Cache::default();
@@ -38,9 +37,7 @@ impl Organiser {
             .unwrap_or_else(|_| {
                 files.into_iter().map(|p| (p, Err(turn::Error::Picture(t!("error.stumbled"))))).collect()
             });
-            if let Some(o) = weak.upgrade() {
-                o.turned(results, by, viewer, undone);
-            }
+            o.turned(results, by, viewer, undone);
         });
     }
 

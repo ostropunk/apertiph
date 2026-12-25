@@ -8,6 +8,7 @@ mod send;
 mod tags;
 mod turning;
 mod undo;
+mod work;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -155,6 +156,9 @@ pub struct Organiser {
     /// makes room for them).
     toasts_up: Rc<Cell<usize>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
+    /// Pieces of work going on, and whether the window was closed during one (see `work`).
+    working: Cell<usize>,
+    closed: Cell<bool>,
 }
 
 fn count(n: usize) -> String {
@@ -175,6 +179,8 @@ impl Organiser {
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
+            working: Cell::new(0),
+            closed: Cell::new(false),
         })
     }
 
@@ -222,6 +228,7 @@ impl Organiser {
     /// Says something: a toast on screen, and the same words to a screen reader.
     pub fn tell(&self, text: &str) {
         self.toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
+        self.notify_if_hidden(text);
         self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
@@ -256,14 +263,13 @@ impl Organiser {
                 library::marks(&self.conn, p).ok().flatten().map(|m| (p.clone(), m.rating, m.tags))
             })
             .collect();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let failed = gio::spawn_blocking(move || {
                 marks.iter().filter_map(|(p, r, t)| crate::xmp::write(p, *r, t).err()).collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
+            let Some(e) = failed.first() else { return };
             let text = t!("marks.couldnt_write_sidecar", error = e);
             // Through `toast`, so the viewer's bar makes room for it too.
             o.toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build());
@@ -371,12 +377,9 @@ impl Organiser {
     /// outside the library unless `plan` says. `done` (from the command line or D-Bus) is told
     /// the end; without one, it's said in a toast.
     pub fn bring_in(self: &Rc<Self>, plan: Plan, done: Option<BringDone>) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let outcome = run_off_thread(plan.clone()).await;
-            if let Some(o) = weak.upgrade() {
-                o.settle(plan, outcome, done);
-            }
+            o.settle(plan, outcome, done);
         });
     }
 
@@ -384,6 +387,7 @@ impl Organiser {
     pub fn settle(self: &Rc<Self>, plan: Plan, outcome: Result<Outcome, String>, done: Option<BringDone>) {
         match &outcome {
             Ok(Outcome::Ask { outside, folder }) => {
+                self.window.present(); // (it may have been closed meanwhile)
                 return self.ask_how(plan, outside.clone(), folder.clone(), done);
             }
             Ok(Outcome::Done { roots_added, album_id, new, made, .. }) => {
