@@ -98,8 +98,8 @@ impl Organiser {
             }
             let _ = library::mark_missing(&o.conn, &removed);
             let text = match &error {
-                Some(e) => t!("files.trashed_error", pictures = count(removed.len()), error = e),
-                None => t!("files.trashed", pictures = count(removed.len())),
+                Some(e) => t!("files.trashed_error", pictures = which(&removed, removed.len()), error = e),
+                None => t!("files.trashed", pictures = which(&removed, removed.len())),
             };
             o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
             o.changed(Change::Files { moved: vec![], removed });

@@ -91,7 +91,8 @@ the library: Snaps then is just a viewer.
   many. Removing it from an album never touches the file. It shows in the grid's sort,
   like everything else.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
-  and in the viewer for the one shown. Each action says what it did in a short note at the bottom
+  (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
+  shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
   (also read out by a screen reader). One at a time: the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the

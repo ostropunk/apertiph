@@ -13,6 +13,7 @@ none_yet = "None yet"
 folders = { one = "{count} folder", other = "{count} folders" }
 folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} albums" }
+named = "“{name}”"
 pictures = { one = "{count} picture", other = "{count} pictures" }
 
 [menu]

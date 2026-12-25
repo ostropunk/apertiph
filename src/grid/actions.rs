@@ -112,11 +112,11 @@ impl LibraryView {
         self.page.insert_action_group("library", Some(&group));
         self.page.add_controller(crate::keys::page_keys("library."));
 
-        // The picture actions act on the grid's selection.
+        // The picture actions act on the pictures chosen in the grid, else on the one with the focus.
         let weak = Rc::downgrade(self);
         let weak2 = Rc::downgrade(self);
         let pic = self.organiser.actions(
-            move || weak.upgrade().map(|v| v.selected_paths()).unwrap_or_default(),
+            move || weak.upgrade().map(|v| v.target_paths()).unwrap_or_default(),
             move || match weak2.upgrade()?.current.borrow().0 {
                 View::Album(id) => Some(id),
                 _ => None,
@@ -207,6 +207,20 @@ impl LibraryView {
             .filter_map(|o| picture_of(&o))
             .map(|p| p.path)
             .collect()
+    }
+
+    /// The pictures an action is for: those chosen, else the one with the focus.
+    fn target_paths(&self) -> Vec<PathBuf> {
+        let chosen = self.selected_paths();
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        let focused = self.focused_item().and_then(|i| i.item()).and_then(|o| picture_of(&o));
+        if focused.is_some() {
+            // Its frame shows which one it is, also after a click (which hides the frame).
+            self.window.set_focus_visible(true);
+        }
+        focused.map(|p| p.path).into_iter().collect()
     }
 
     pub(super) fn add_root(&self, path: PathBuf) {

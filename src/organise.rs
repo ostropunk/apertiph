@@ -154,6 +154,14 @@ fn count(n: usize) -> String {
     tn!("count.pictures", n)
 }
 
+/// The pictures an action was done to: one by its name, more by their number (`n`).
+fn which(paths: &[PathBuf], n: usize) -> String {
+    match paths {
+        [one] => t!("count.named", name = name_of(one)),
+        _ => count(n),
+    }
+}
+
 /// A toast saying `text`, as it is (no markup: a screen reader would read `&apos;` aloud).
 fn toast(text: &str) -> adw::builders::ToastBuilder {
     adw::Toast::builder().use_markup(false).title(text)
@@ -317,8 +325,8 @@ impl Organiser {
                     let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
                     let r = library::set_rating(&o.conn, &t, n);
                     o.report(r, &t, step, |k| match n {
-                        0 => t!("marks.rating_removed", pictures = count(k)),
-                        _ => tn!("marks.rated", n, pictures = count(k)),
+                        0 => t!("marks.rating_removed", pictures = which(&t, k)),
+                        _ => tn!("marks.rated", n, pictures = which(&t, k)),
                     });
                 }),
             );
@@ -339,9 +347,9 @@ impl Organiser {
                 let r = library::set_favourite(&o.conn, &t, !all);
                 o.report(r, &t, step, |k| {
                     if all {
-                        t!("marks.no_longer_favourites", pictures = count(k))
+                        t!("marks.no_longer_favourites", pictures = which(&t, k))
                     } else {
-                        t!("marks.favourites", pictures = count(k))
+                        t!("marks.favourites", pictures = which(&t, k))
                     }
                 });
             }),
@@ -356,7 +364,7 @@ impl Organiser {
                 let places = library::album_places(&o.conn, id, &t).unwrap_or_default();
                 let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
                 let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = count(k)));
+                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = which(&t, k)));
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(t)));

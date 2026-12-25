@@ -12,6 +12,7 @@ none_yet = "Inga än"
 folders = { one = "{count} mapp", other = "{count} mappar" }
 folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} album" }
+named = "”{name}”"
 pictures = { one = "{count} bild", other = "{count} bilder" }
 
 [menu]

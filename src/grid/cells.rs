@@ -257,6 +257,16 @@ impl LibraryView {
         );
     }
 
+    /// The grid's picture (or folder) with the focus.
+    pub(super) fn focused_item(&self) -> Option<gtk::ListItem> {
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window)?;
+        let holds = |item: &gtk::ListItem| {
+            item.child().is_some_and(|c| c.is_ancestor(&focus) || c == focus || focus.is_ancestor(&c))
+        };
+        let found = self.cells.borrow().iter().filter_map(|c| c.upgrade()).find(holds);
+        found.filter(|_| focus.is_ancestor(&self.grid))
+    }
+
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
     pub(super) fn menu_from_keys(&self) -> bool {
         let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) else { return false };
@@ -279,8 +289,10 @@ impl LibraryView {
             );
             return true;
         }
+        // None chosen: the one with the focus is, as on a right click.
         if self.grid_sel.selection().is_empty() {
-            return false;
+            let Some(item) = self.focused_item() else { return false };
+            self.grid_sel.select_item(item.position(), true);
         }
         let misnamed = crate::organise::any_misnamed(&self.selected_paths());
         let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);
