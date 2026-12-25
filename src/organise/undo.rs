@@ -47,8 +47,11 @@ pub(super) enum Step {
     Trashed(Vec<PathBuf>),
 }
 
+/// Which change it is, from the first one made to the last.
+pub(super) type ChangeId = u64;
+
 pub(super) struct Done {
-    id: u64,
+    id: ChangeId,
     /// What was done, as the toast said it.
     text: String,
     step: Step,
@@ -57,30 +60,72 @@ pub(super) struct Done {
 #[derive(Default)]
 pub(super) struct History {
     done: RefCell<Vec<Done>>,
-    next: Cell<u64>,
+    next: Cell<ChangeId>,
+}
+
+impl History {
+    fn add(&self, text: &str, step: Step) -> ChangeId {
+        let id = self.next.get() + 1;
+        self.next.set(id);
+        let mut done = self.done.borrow_mut();
+        done.push(Done { id, text: text.to_string(), step });
+        if done.len() > KEEP {
+            done.remove(0);
+        }
+        id
+    }
+
+    /// The latest change, off the list.
+    fn take_latest(&self) -> Option<Done> {
+        self.done.borrow_mut().pop()
+    }
+
+    /// That change, off the list; None if it has been taken back.
+    fn take(&self, id: ChangeId) -> Option<Done> {
+        let mut done = self.done.borrow_mut();
+        let i = done.iter().position(|d| d.id == id)?;
+        Some(done.remove(i))
+    }
+
+    /// What was said of that change; None if it has been taken back.
+    pub(super) fn text_of(&self, id: ChangeId) -> Option<String> {
+        self.done.borrow().iter().find(|d| d.id == id).map(|d| d.text.clone())
+    }
 }
 
 impl Organiser {
     /// Says what was done, with Undo, and keeps it for Ctrl+Z.
-    pub(super) fn tell_done(self: &Rc<Self>, text: &str, step: Step) {
-        let h = &self.history;
-        let id = h.next.get() + 1;
-        h.next.set(id);
-        {
-            let mut done = h.done.borrow_mut();
-            done.push(Done { id, text: text.to_string(), step });
-            if done.len() > KEEP {
-                done.remove(0);
-            }
-        }
+    pub(super) fn tell_done(self: &Rc<Self>, text: &str, step: Step) -> ChangeId {
+        let id = self.history.add(text, step);
         let toast = toast(text).timeout(5).build();
-        self.offer_undo_of_latest(&toast);
+        self.offer_undo(&toast, id);
         self.toast(toast);
+        self.told_of.set(Some(id));
+        id
     }
 
-    /// Gives a toast the Undo of the latest change, if there is one.
-    pub(super) fn offer_undo_of_latest(self: &Rc<Self>, toast: &adw::Toast) {
-        let Some(id) = self.history.done.borrow().last().map(|d| d.id) else { return };
+    /// Says what went wrong with a change made a while ago: with that change's Undo, unless it has
+    /// been taken back. A toast about something newer stays, and this one comes after it.
+    pub(super) fn tell_trouble(self: &Rc<Self>, trouble: &str, of: Option<ChangeId>) {
+        let change = of.and_then(|id| Some((id, self.history.text_of(id)?)));
+        let text = match &change {
+            Some((_, what)) => t!("sentence.then", text = what, more = trouble),
+            None => trouble.to_string(),
+        };
+        let toast = toast(&text).timeout(5).build();
+        if let Some((id, _)) = change {
+            self.offer_undo(&toast, id);
+        }
+        if of.is_some() && self.told_of.get() == of {
+            self.toast(toast);
+            self.told_of.set(of);
+        } else {
+            self.toast_after(toast);
+        }
+    }
+
+    /// Gives a toast the Undo of the change it is about.
+    fn offer_undo(self: &Rc<Self>, toast: &adw::Toast, id: ChangeId) {
         toast.set_button_label(Some(&t!("undo.undo")));
         let weak = Rc::downgrade(self);
         toast.connect_button_clicked(move |_| {
@@ -92,21 +137,17 @@ impl Organiser {
 
     /// Ctrl+Z: takes back the latest change.
     pub fn undo_last(self: &Rc<Self>) {
-        let last = self.history.done.borrow_mut().pop();
-        match last {
+        match self.history.take_latest() {
             Some(d) => self.take_back(d),
             None => self.tell(&t!("undo.nothing")),
         }
     }
 
     /// A toast's Undo: takes back that change, if it hasn't been already.
-    fn undo_id(self: &Rc<Self>, id: u64) {
-        let found = {
-            let mut done = self.history.done.borrow_mut();
-            done.iter().position(|d| d.id == id).map(|i| done.remove(i))
-        };
-        if let Some(d) = found {
-            self.take_back(d);
+    fn undo_id(self: &Rc<Self>, id: ChangeId) {
+        match self.history.take(id) {
+            Some(d) => self.take_back(d),
+            None => self.tell(&t!("undo.nothing")),
         }
     }
 
@@ -117,7 +158,7 @@ impl Organiser {
             Ok(()) => {
                 o.tell(&undone);
                 o.changed(Change::Marks);
-                o.write_sidecars(paths, false);
+                o.write_sidecars(paths, None);
             }
             Err(e) => o.tell(&t!("undo.couldnt", error = e)),
         };
@@ -332,6 +373,33 @@ fn unescape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    /// Each id takes back its own change, whatever was made or taken back since.
+    #[test]
+    fn a_change_is_undone_by_its_own_id() {
+        let history = History::default();
+        let trashed = |name: &str| Step::Trashed(vec![PathBuf::from(name)]);
+        let first = history.add("first", trashed("1.jpg"));
+        let second = history.add("second", trashed("2.jpg"));
+        assert_eq!(history.text_of(first).as_deref(), Some("first"));
+        let taken = history.take(first).unwrap();
+        assert!(matches!(taken.step, Step::Trashed(p) if p == [PathBuf::from("1.jpg")]));
+        // Gone: not the one that is the latest now instead.
+        assert!(history.take(first).is_none() && history.text_of(first).is_none());
+        assert_eq!(history.take_latest().map(|d| d.id), Some(second));
+        assert!(history.take_latest().is_none());
+        // An id isn't used again.
+        assert!(history.add("third", trashed("3.jpg")) > second);
+    }
+
+    #[test]
+    fn the_oldest_changes_are_forgotten() {
+        let history = History::default();
+        let ids: Vec<ChangeId> =
+            (0..KEEP + 2).map(|i| history.add(&i.to_string(), Step::Trashed(vec![]))).collect();
+        assert!(history.text_of(ids[1]).is_none());
+        assert_eq!(history.text_of(ids[2]).as_deref(), Some("2"));
+    }
 
     #[test]
     fn unescapes_trash_paths() {

@@ -155,11 +155,15 @@ impl Organiser {
         (moved, error)
     }
 
-    /// Says how a change went: with Undo when something was done (`step`), else only the words.
-    pub(super) fn finish(self: &Rc<Self>, text: &str, step: Option<Step>) {
+    /// Says how a change went: with Undo when something was done (`step`), which it gives the id
+    /// of, else only the words.
+    pub(super) fn finish(self: &Rc<Self>, text: &str, step: Option<Step>) -> Option<undo::ChangeId> {
         match step {
-            Some(s) => self.tell_done(text, s),
-            None => self.tell(text),
+            Some(s) => Some(self.tell_done(text, s)),
+            None => {
+                self.tell(text);
+                None
+            }
         }
     }
 

@@ -98,7 +98,9 @@ impl Organiser {
                     undo::Step::Rotate { files: done.clone(), by },
                 );
             }
-            (false, None, None) => self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by }),
+            (false, None, None) => {
+                self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by });
+            }
             (true, None, _) => {}
         }
         self.changed(Change::Turned { done, failed, by, viewer });

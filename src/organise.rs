@@ -151,6 +151,8 @@ pub struct Organiser {
     /// makes room for them).
     toasts_up: Rc<RefCell<Vec<adw::Toast>>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
+    /// The change that the latest toast is about, if it is about one.
+    told_of: Cell<Option<undo::ChangeId>>,
 }
 
 fn count(n: usize) -> String {
@@ -184,6 +186,7 @@ impl Organiser {
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
+            told_of: Cell::new(None),
         })
     }
 
@@ -220,6 +223,7 @@ impl Organiser {
 
     /// A toast once those up have gone: for what nobody asked for, so it doesn't take away an Undo.
     fn toast_after(&self, toast: adw::Toast) {
+        self.told_of.set(None);
         let (up, on) = (self.toasts_up.clone(), self.on_toasts.clone());
         up.borrow_mut().push(toast.clone());
         if up.borrow().len() == 1 {
@@ -260,19 +264,17 @@ impl Organiser {
         match what {
             Ok(0) => self.tell(&t!("marks.not_in_library")),
             Ok(n) => {
-                let undo = step.is_some();
-                self.finish(&done(n), step);
+                let change = self.finish(&done(n), step);
                 self.changed(Change::Marks);
-                self.write_sidecars(paths, undo);
+                self.write_sidecars(paths, change);
             }
             Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
     }
 
     /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
-    /// thread; only a failure is told, in place of what was said of the change: `undo`, that has
-    /// an Undo, which stays).
-    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf], undo: bool) {
+    /// thread; only a failure is told, with the Undo of the change they are written for).
+    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf], change: Option<undo::ChangeId>) {
         if !crate::settings::sidecars() {
             return;
         }
@@ -290,12 +292,7 @@ impl Organiser {
             .await
             .unwrap_or_default();
             let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
-            let text = t!("marks.couldnt_write_sidecar", error = e);
-            let toast = toast(&text).timeout(5).build();
-            if undo {
-                o.offer_undo_of_latest(&toast);
-            }
-            o.toast(toast);
+            o.tell_trouble(&t!("marks.couldnt_write_sidecar", error = e), change);
         });
     }
 
