@@ -573,6 +573,25 @@ fn only_the_same_picture_gets_its_marks_back() {
     assert_eq!((rating(&p[0]), rating(&p[1]), rating(&p[2])), (0, 5, 5));
 }
 
+/// A picture that can't be read (of another user, on a bad cable) is in the library once it can:
+/// its folder, whose date is the same then, is looked into again.
+#[test]
+fn an_unreadable_picture_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, mut conn, p) = three("lib-unreadable");
+    let new = p[0].with_file_name("new.png");
+    picture(&new, 77);
+    let set_mode = |mode| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o000);
+    if std::fs::File::open(&new).is_ok() {
+        return; // root reads everything
+    }
+    assert_eq!(scan(&mut conn, true).unwrap(), ScanReport::default());
+    set_mode(0o644);
+    assert_eq!(scan(&mut conn, false).unwrap().added, 1);
+    assert!(!scan(&mut conn, false).unwrap().changed());
+}
+
 /// Unplugged for longer than anything is kept: with the disk back, the pictures show again with
 /// all that only the library knows. The same for a folder taken out of the library and added again.
 #[test]

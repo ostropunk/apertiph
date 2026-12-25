@@ -246,11 +246,16 @@ pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rus
     for l in looked {
         for file in l.found {
             debug_assert!(conn.is_autocommit(), "no lock on the library while a file is read");
-            // (One that can't be read is left for the next time its folder changes.)
-            if let Ok(fingerprint) = fingerprint(&file.path, file.size) {
-                let taken = taken(&file.path);
-                let misnamed = folder::repaired_name(&file.path).is_some();
-                batch.read.push(Contents { file, fingerprint, taken, misnamed });
+            match fingerprint(&file.path, file.size) {
+                Ok(fingerprint) => {
+                    let taken = taken(&file.path);
+                    let misnamed = folder::repaired_name(&file.path).is_some();
+                    batch.read.push(Contents { file, fingerprint, taken, misnamed });
+                }
+                // It can't be read now: every scan tries again.
+                Err(_) => {
+                    batch.unsettled.insert(file.folder);
+                }
             }
             if batch.read.len() >= BATCH_FILES || since.elapsed() > BATCH_TIME {
                 batch.write(conn, &mut report)?;
@@ -304,7 +309,8 @@ struct Batch {
     read: Vec<Contents>,
     /// Folders with all their pictures written, and their dates.
     whole: Vec<(String, i64)>,
-    /// Folders where a file changed since it was looked at: not seen yet, whatever their date.
+    /// Folders with a file that changed since it was looked at, or couldn't be read: not seen yet,
+    /// whatever their date.
     unsettled: HashSet<String>,
 }
 
