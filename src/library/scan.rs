@@ -342,36 +342,82 @@ impl Batch {
     }
 }
 
+/// The record of a picture that is missing.
+struct Gone {
+    id: i64,
+    has_marks: bool,
+    /// Its file may be where it was, though it isn't seen now.
+    may_be_back: bool,
+}
+
+/// The missing picture that a file with this fingerprint most likely is: one whose file is gone for
+/// good before one that may be back, one with marks before one without, then the latest gone.
+fn gone_picture(conn: &Connection, fingerprint: &str) -> rusqlite::Result<Option<Gone>> {
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT id, path, {} FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL
+         ORDER BY missing_since DESC, id DESC",
+        marks::HAS_MARKS
+    ))?;
+    let all: Vec<(i64, String, bool)> =
+        st.query_map([fingerprint], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let roots = roots(conn)?;
+    Ok(all
+        .into_iter()
+        .map(|(id, path, has_marks)| Gone {
+            id,
+            has_marks,
+            may_be_back: may_be_back(Path::new(&path), &roots),
+        })
+        .min_by_key(|gone| (gone.may_be_back, !gone.has_marks)))
+}
+
+/// Whether the file of a missing picture may be where it was: it is there (its folder was taken out
+/// of the library), or a disk is away: its library folder, or the last folder left on the way to
+/// it, is empty, can't be read, or is a link that leads nowhere.
+fn may_be_back(path: &Path, roots: &[PathBuf]) -> bool {
+    if path.is_relative() {
+        return false; // its path is another picture's now (`give_up_path`)
+    }
+    path.exists()
+        || roots.iter().any(|root| path.starts_with(root) && is_away(root))
+        || path.ancestors().skip(1).find(|dir| crate::fsx::name_taken(dir)).is_some_and(is_away)
+}
+
 fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusqlite::Result<()> {
     let Contents { file, fingerprint, taken, misnamed } = r;
     let Some(path) = text(&file.path) else { return Ok(()) };
+    // Whose marks it gets: the rules are in docs/design.md ("Whose marks a file gets").
     let here: Option<(i64, String, Option<i64>)> = tx
         .prepare_cached("SELECT id, fingerprint, missing_since FROM pictures WHERE path = ?1")?
         .query_row([path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
-    let mut same = None;
-    if let Some((id, known, missing_since)) = here {
-        let long_gone = missing_since.is_some_and(|t| t < now() - REWRITE_SECS);
-        if long_gone && known != fingerprint {
-            // Another picture with the name of one that is gone: not its marks.
-            marks::give_up_path(tx, path)?;
-        } else {
-            // Changed in place: the same picture, new contents.
-            same = Some(id);
+    let is_same_file = here.as_ref().is_some_and(|(_, known, _)| *known == fingerprint);
+    // Saved again under its name, with new contents.
+    let rewritten = here
+        .as_ref()
+        .filter(|(_, _, missing_since)| missing_since.is_none_or(|t| t >= now() - REWRITE_SECS))
+        .map(|(id, ..)| *id);
+    let gone = if is_same_file { None } else { gone_picture(tx, &fingerprint)? };
+    let has_moved = gone.as_ref().is_some_and(|g| !g.may_be_back && (g.has_marks || rewritten.is_none()));
+    let (record, marks_from) = match (&here, gone) {
+        (Some((id, ..)), _) if is_same_file => (Some(*id), None),
+        (_, Some(gone)) if has_moved => (Some(gone.id), None),
+        _ if rewritten.is_some() => (rewritten, None),
+        (_, gone) => (None, gone.map(|g| g.id)),
+    };
+    if let Some((id, ..)) = here {
+        if record == Some(id) {
             report.updated += 1;
+        } else {
+            marks::give_up_path(tx, path)?;
         }
     }
-    if same.is_none() {
-        same = tx
-            .prepare_cached(
-                "SELECT id FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL LIMIT 1",
-            )?
-            .query_row([&fingerprint], |r| r.get(0))
-            .optional()?;
-        report.moved += same.is_some() as usize;
-    }
+    report.moved += has_moved as usize;
     let (size, mtime) = (file.size as i64, file.mtime);
-    match same {
+    match record {
         Some(id) => {
             tx.prepare_cached(
                 "UPDATE pictures SET path = ?2, folder = ?3, size = ?4, mtime = ?5, taken = ?6,
@@ -393,6 +439,9 @@ fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusql
                 fingerprint,
                 file.arrived
             ])?;
+            if let Some(original) = marks_from {
+                marks::copy_marks(tx, original, tx.last_insert_rowid())?;
+            }
             report.added += 1;
             if misnamed {
                 report.misnamed.push(file.path);
@@ -406,12 +455,10 @@ fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusql
 /// (Whether one was deleted, or its disk is in a drawer, can't be told: a marked one is kept for as
 /// long as it takes.)
 fn forget_long_gone(conn: &Connection) -> rusqlite::Result<()> {
-    const THEM: &str = "FROM pictures WHERE missing_since < ?1 AND rating = 0 AND NOT favourite
-         AND NOT EXISTS (SELECT 1 FROM picture_tags WHERE picture = id)
-         AND NOT EXISTS (SELECT 1 FROM album_pictures WHERE picture = id)";
+    let them = format!("FROM pictures WHERE missing_since < ?1 AND NOT {}", marks::HAS_MARKS);
     let before = now() - KEEP_MISSING_SECS;
-    if conn.prepare(&format!("SELECT 1 {THEM} LIMIT 1"))?.exists([before])? {
-        conn.execute(&format!("DELETE {THEM}"), [before])?;
+    if conn.prepare(&format!("SELECT 1 {them} LIMIT 1"))?.exists([before])? {
+        conn.execute(&format!("DELETE {them}"), [before])?;
     }
     Ok(())
 }

@@ -573,6 +573,118 @@ fn only_the_same_picture_gets_its_marks_back() {
     assert_eq!((rating(&p[0]), rating(&p[1]), rating(&p[2])), (0, 5, 5));
 }
 
+/// A new picture with the name of one that Snaps has just put in the trash has none of its marks.
+#[test]
+fn a_picture_trashed_in_snaps_isnt_rewritten() {
+    let (_d, mut conn, p) = three("lib-trashed-name");
+    set_rating(&conn, &p[..1], 5).unwrap();
+    std::fs::remove_file(&p[0]).unwrap();
+    mark_missing(&conn, &p[..1]).unwrap();
+    picture(&p[0], 50);
+    scan(&mut conn, true).unwrap();
+    assert_eq!(marks(&conn, &p[0]).unwrap().unwrap(), Marks::default());
+}
+
+/// Outside Snaps, a marked picture gets the name of another marked one, just deleted: it keeps its
+/// own marks. One without marks is taken for the other, saved again by way of a second file.
+#[test]
+fn a_marked_picture_keeps_its_marks_under_anothers_name() {
+    for (rating, expected) in [(2, 2), (0, 5)] {
+        let (_d, mut conn, p) = three("lib-others-name");
+        set_rating(&conn, &p[..1], rating).unwrap();
+        set_rating(&conn, &p[1..2], 5).unwrap();
+        std::fs::remove_file(&p[1]).unwrap();
+        scan(&mut conn, true).unwrap();
+        std::fs::rename(&p[0], &p[1]).unwrap();
+        scan(&mut conn, true).unwrap();
+        assert_eq!(marks(&conn, &p[1]).unwrap().unwrap().rating, expected);
+    }
+}
+
+/// Of two pictures the same, both gone, the one with marks is found again, though the other went
+/// last.
+#[test]
+fn a_record_with_marks_goes_before_one_without() {
+    for marked_first in [true, false] {
+        let (_d, mut conn, p) = three("lib-marked-first");
+        let contents = std::fs::read(&p[0]).unwrap();
+        std::fs::write(&p[1], &contents).unwrap();
+        scan(&mut conn, true).unwrap();
+        let (marked, unmarked) = if marked_first { (&p[0], &p[1]) } else { (&p[1], &p[0]) };
+        set_favourite(&conn, std::slice::from_ref(marked), true).unwrap();
+        for gone in [marked, unmarked] {
+            conn.execute("UPDATE pictures SET missing_since = missing_since - 100", []).unwrap();
+            std::fs::remove_file(gone).unwrap();
+            scan(&mut conn, true).unwrap();
+        }
+        let found = p[0].with_file_name("found.png");
+        std::fs::write(&found, &contents).unwrap();
+        scan(&mut conn, true).unwrap();
+        assert!(marks(&conn, &found).unwrap().unwrap().favourite, "{marked_first}");
+    }
+}
+
+/// A copy of a picture whose disk is away gets its marks, and so does the picture when it is back:
+/// a folder of the library unplugged (empty, not there, or a link that leads nowhere), or taken out of it.
+#[test]
+fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
+    for case in ["empty", "gone", "link", "taken out"] {
+        let (d, mut conn, root) = setup("lib-copy-while-away");
+        let (disk, away) = (root.join("disk"), d.path().join("away"));
+        let original = disk.join("2024/a.png");
+        picture(&original, 1);
+        picture(&root.join("other.png"), 2);
+        if ["gone", "link"].contains(&case) {
+            add_root(&conn, &disk).unwrap(); // (a scan follows links only for the library's folders)
+        }
+        if case == "link" {
+            std::fs::rename(&disk, d.path().join("mounted")).unwrap();
+            std::os::unix::fs::symlink(d.path().join("mounted"), &disk).unwrap();
+        }
+        scan(&mut conn, true).unwrap();
+        let given = std::slice::from_ref(&original);
+        set_rating(&conn, given, 4).unwrap();
+        set_favourite(&conn, given, true).unwrap();
+        add_tag(&conn, given, "Cat").unwrap();
+        let album = create_album(&conn, "Trip").unwrap().unwrap();
+        add_to_album(&conn, album, given).unwrap();
+        let before = marks(&conn, &original).unwrap().unwrap();
+        let bytes = std::fs::read(&original).unwrap();
+        let elsewhere = d.path().join("Elsewhere");
+        match case {
+            "empty" => {
+                std::fs::rename(&disk, &away).unwrap();
+                std::fs::create_dir(&disk).unwrap();
+            }
+            "gone" => std::fs::rename(&disk, &away).unwrap(),
+            "link" => std::fs::rename(d.path().join("mounted"), &away).unwrap(),
+            _ => {
+                std::fs::create_dir(&elsewhere).unwrap();
+                add_root(&conn, &elsewhere).unwrap();
+                remove_root(&conn, &root).unwrap();
+                remove_root(&conn, &disk).unwrap();
+            }
+        }
+        scan(&mut conn, true).unwrap();
+        let copy = if case == "taken out" { elsewhere.join("copy.png") } else { root.join("copy.png") };
+        std::fs::write(&copy, bytes).unwrap();
+        scan(&mut conn, true).unwrap();
+        assert_eq!(marks(&conn, &copy).unwrap().unwrap(), before, "the copy: {case}");
+        match case {
+            "empty" => {
+                std::fs::remove_dir(&disk).unwrap();
+                std::fs::rename(&away, &disk).unwrap();
+            }
+            "gone" => std::fs::rename(&away, &disk).unwrap(),
+            "link" => std::fs::rename(&away, d.path().join("mounted")).unwrap(),
+            _ => add_root(&conn, &root).unwrap(),
+        }
+        scan(&mut conn, true).unwrap();
+        assert!(known(&conn, &original).unwrap() && known(&conn, &copy).unwrap(), "{case}");
+        assert_eq!(marks(&conn, &original).unwrap().unwrap(), before, "the original: {case}");
+    }
+}
+
 /// A picture that can't be read (of another user, on a bad cable) is in the library once it can:
 /// its folder, whose date is the same then, is looked into again.
 #[test]

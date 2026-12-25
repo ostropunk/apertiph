@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
-use super::{begin, now, text};
+use super::{REWRITE_SECS, begin, now, text};
 
 /// The library's record of a picture, if it holds one.
 fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
@@ -18,6 +18,26 @@ fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
 
 fn ids(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>> {
     paths.iter().filter_map(|p| id_of(conn, p).transpose()).collect()
+}
+
+/// Whether a row of `pictures` has something that only the library knows, in SQL.
+pub(super) const HAS_MARKS: &str = "(rating > 0 OR favourite
+     OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = pictures.id)
+     OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = pictures.id))";
+
+/// Gives the picture `to` the rating, the tags and the places in albums that `from` has.
+pub(super) fn copy_marks(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    for sql in [
+        "UPDATE pictures SET (rating, favourite) = (SELECT rating, favourite FROM pictures WHERE id = ?1)
+         WHERE id = ?2",
+        "INSERT OR IGNORE INTO picture_tags (picture, tag)
+         SELECT ?2, tag FROM picture_tags WHERE picture = ?1",
+        "INSERT OR IGNORE INTO album_pictures (album, picture, position)
+         SELECT album, ?2, position FROM album_pictures WHERE picture = ?1",
+    ] {
+        conn.execute(sql, [from, to])?;
+    }
+    Ok(())
 }
 
 /// Runs `sql` for each picture of `paths` the library holds (its id `?1`, then `args`), in one
@@ -359,9 +379,10 @@ pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> 
     tx.commit()
 }
 
-/// Snaps put pictures in the trash: missing from now (their marks kept a while, in case they
-/// come back from the trash).
+/// Snaps put pictures in the trash, or moved them out of the library: missing (their marks kept, in
+/// case they come back). They count as gone for longer than [`REWRITE_SECS`]: no program is about to
+/// save them again, so what gets one's name next is another picture.
 pub fn mark_missing(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
     let sql = "UPDATE pictures SET missing_since = ?2 WHERE id = ?1";
-    each_picture(conn, paths, sql, params![now()]).map(|_| ())
+    each_picture(conn, paths, sql, params![now() - REWRITE_SECS - 1]).map(|_| ())
 }
