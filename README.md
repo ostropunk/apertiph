@@ -25,7 +25,8 @@ a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
 use the picture menu (☰ or F10; or right-click a picture, long-press it, or press Menu or
-Shift+F10) or its keys. With none chosen, the keys act on the picture with the focus. Ratings, favourites, tags and albums live in the
+Shift+F10) or its keys. With none chosen, the keys act on the picture with the focus;
+when the picture they are for has left the list, or is out of sight, Snaps says so first. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Rotate, copy, move, rename and trash do change files, and only
 when you ask. + makes a new album; **Make Album from Folder…** (a right click or the Menu key on a
 folder in the sidebar or the grid, or ☰ with the folder shown) makes one holding that folder's

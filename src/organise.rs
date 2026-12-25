@@ -136,7 +136,8 @@ pub fn open_menu() -> gio::Menu {
     open
 }
 
-type Targets = Box<dyn Fn() -> Vec<PathBuf>>;
+/// The pictures an action is for, or what to say instead of doing it.
+pub type Targets = Result<Vec<PathBuf>, String>;
 type Listener = Box<dyn Fn(&Change)>;
 type ToastFn = Box<dyn Fn(bool)>;
 type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
@@ -305,21 +306,18 @@ impl Organiser {
     /// `album` gives, for "Remove from This Album").
     pub fn actions(
         self: &Rc<Self>,
-        targets: impl Fn() -> Vec<PathBuf> + 'static,
+        targets: impl Fn() -> Targets + 'static,
         album: impl Fn() -> Option<i64> + 'static,
     ) -> gio::SimpleActionGroup {
         let group = gio::SimpleActionGroup::new();
-        let targets: Rc<Targets> = Rc::new(Box::new(targets));
+        let targets: Rc<dyn Fn() -> Targets> = Rc::new(targets);
         let album: Rc<dyn Fn() -> Option<i64>> = Rc::new(album);
         let add = |name: &str, f: Action| {
             let targets = targets.clone();
-            group.add_action(&ui::action(name, self, move |o| {
-                let t = targets();
-                if t.is_empty() {
-                    o.tell(&t!("marks.choose_first"));
-                    return;
-                }
-                f(o, t);
+            group.add_action(&ui::action(name, self, move |o| match targets() {
+                Ok(t) if t.is_empty() => o.tell(&t!("marks.choose_first")),
+                Ok(t) => f(o, t),
+                Err(why) => o.tell(&why),
             }));
         };
         for n in 0..=5u8 {

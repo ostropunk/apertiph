@@ -183,7 +183,6 @@ impl LibraryView {
             // A sub-folder's tile: into the folder, as from the sidebar.
             if let Some(folder) = v.pictures.item(pos).and_then(|o| folder_of(&o)) {
                 let name = name_of(&folder.path);
-                v.grid_sel.unselect_all();
                 v.show_view(View::Folder(folder.path), name);
                 return;
             }
@@ -292,6 +291,34 @@ impl LibraryView {
         found.filter(|_| focus.is_ancestor(&self.grid))
     }
 
+    /// The path of the picture or folder with the focus.
+    pub(super) fn focused_path(&self) -> Option<PathBuf> {
+        let shown = Shown::of(&self.focused_item()?.item()?)?;
+        Some(shown.path().to_path_buf())
+    }
+
+    /// Where in the grid a picture or folder is.
+    pub(super) fn place_in_grid(&self, path: &Path) -> Option<u32> {
+        let is_it = |o: glib::Object| Shown::of(&o).is_some_and(|s| s.path() == path);
+        (0..self.pictures.n_items()).find(|&i| self.pictures.item(i).is_some_and(is_it))
+    }
+
+    /// Whether at least half of a picture can be seen (or as much as the grid has room for).
+    pub(super) fn is_in_sight(&self, path: &Path) -> bool {
+        let cells = self.cells.borrow();
+        let is_it =
+            |item: &gtk::ListItem| item.item().and_then(|o| picture_of(&o)).is_some_and(|p| p.path == path);
+        let Some(cell) = cells.iter().filter_map(|c| c.upgrade()).find(is_it).and_then(|i| i.child()) else {
+            return false;
+        };
+        let Some(bounds) = cell.compute_bounds(&self.grid).filter(|_| cell.is_mapped()) else {
+            return false;
+        };
+        let height = self.grid.height() as f32;
+        let seen = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
+        seen >= bounds.height().min(height) / 2.0
+    }
+
     /// The picture menu from the keyboard (Menu, Shift+F10), over the cell with the focus.
     pub(super) fn menu_from_keys(&self) -> bool {
         let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) else { return false };
@@ -310,11 +337,18 @@ impl LibraryView {
             return true;
         }
         // None chosen: the one with the focus is, as on a right click.
-        if self.grid_sel.selection().is_empty() {
+        let paths = match self.target_paths() {
+            Ok(paths) => paths,
+            Err(why) => {
+                self.organiser.tell(&why);
+                return true;
+            }
+        };
+        if self.chosen_pictures() == 0 {
             let Some(item) = self.focused_item() else { return false };
             self.grid_sel.select_item(item.position(), true);
         }
-        let misnamed = crate::organise::any_misnamed(&self.selected_paths());
+        let misnamed = crate::organise::any_misnamed(&paths);
         let menu = crate::organise::picture_menu(self.in_album(), true, misnamed);
         self.menu_over(&focus, &menu, w / 2.0, h / 2.0);
         true

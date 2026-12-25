@@ -98,6 +98,13 @@ the library: Snaps then is just a viewer.
   (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
   shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
   (also read out by a screen reader). One at a time: the latest takes the place of the one before.
+- **An action is only for pictures the user chose or moved to, and sees.** The choice and the focus
+  stay with their pictures when the list changes (new files, another order or place, Undo). When
+  such a picture isn't in the list any more, no other takes its place: the action is not done and
+  Snaps says "Choose a picture first" until the user has chosen or moved; if the picture comes back,
+  so does its choice. With only a part of the choice left, or the picture out of sight (it is
+  scrolled to), it says so and does it when repeated; likewise for a key pressed just as a slideshow
+  went on.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it

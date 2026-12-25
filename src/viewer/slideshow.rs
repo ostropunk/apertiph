@@ -87,6 +87,7 @@ impl Viewer {
             v.last_step.set(1);
             v.index.set((v.index.get() + 1) % n);
             v.show_current();
+            v.went_on_at.set(Some(Instant::now()));
         });
         *self.slideshow_timer.borrow_mut() = Some(id);
         self.update_play();

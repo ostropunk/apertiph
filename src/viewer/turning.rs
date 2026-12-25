@@ -44,7 +44,11 @@ impl Viewer {
     }
 
     fn turn(self: &Rc<Self>, by: u32) {
-        let Some(path) = self.current() else { return };
+        let path = match self.target_paths() {
+            Ok(paths) => paths.into_iter().next(),
+            Err(why) => return self.organiser.tell(&why),
+        };
+        let Some(path) = path else { return };
         if self.canvas.image_size().is_none() {
             return;
         }

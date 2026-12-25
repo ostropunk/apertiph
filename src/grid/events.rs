@@ -184,6 +184,7 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             match change {
                 Change::Roots(roots) => v.roots_added(roots),
+                Change::Files { moved, .. } => v.target.borrow_mut().files_renamed(moved),
                 Change::Turned { done, .. } => v.thumbs_changed(done),
                 _ => {}
             }
@@ -193,7 +194,7 @@ impl LibraryView {
 }
 
 /// The sidebar row with the keyboard focus.
-fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
+pub(super) fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
     let focus = list.root()?.focus()?;
     row_of(&focus, list)
 }
@@ -228,6 +229,6 @@ fn row_of(widget: &gtk::Widget, list: &gtk::ListView) -> Option<gtk::TreeListRow
 }
 
 /// Moves the focus to a sidebar row (without choosing it).
-fn focus_row(list: &gtk::ListView, pos: u32) {
+pub(super) fn focus_row(list: &gtk::ListView, pos: u32) {
     list.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
 }

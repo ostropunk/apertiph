@@ -31,6 +31,9 @@ use crate::turn_log::{TurnLog, Turns};
 use crate::{decode, folder, info, keys, library, ui, zoom};
 use rusqlite::Connection;
 
+/// A key pressed sooner than this after a slideshow went on was meant for the picture before.
+const SEEN_AFTER: Duration = Duration::from_millis(500);
+
 /// Told the picture on screen.
 type CurrentFn = Box<dyn Fn(Option<&Path>)>;
 
@@ -98,6 +101,8 @@ pub struct Viewer {
     /// The running slideshow: seconds per picture, and its timer (None while paused).
     slideshow: Cell<Option<u32>>,
     slideshow_timer: RefCell<Option<glib::SourceId>>,
+    /// When the slideshow last went on by itself.
+    went_on_at: Cell<Option<Instant>>,
     /// Told the picture on screen whenever it changes (None: none).
     on_current: RefCell<Vec<CurrentFn>>,
     /// Turning the picture on screen (see `turning`).
@@ -167,6 +172,7 @@ impl Viewer {
             wheel: Cell::new(0.0),
             slideshow: Cell::new(None),
             slideshow_timer: RefCell::default(),
+            went_on_at: Cell::new(None),
             on_current: RefCell::default(),
             turns: turning::TurnsOnScreen::default(),
             overlay,
@@ -521,7 +527,7 @@ impl Viewer {
         let weak = Rc::downgrade(self);
         let pic = self
             .organiser
-            .actions(move || weak.upgrade().and_then(|v| v.current()).into_iter().collect(), || None);
+            .actions(move || weak.upgrade().map_or_else(|| Ok(vec![]), |v| v.target_paths()), || None);
         self.override_turn_actions(&pic);
         self.page.insert_action_group("pic", Some(&pic));
         self.page.add_controller(keys::page_keys("pic."));
@@ -537,6 +543,16 @@ impl Viewer {
                 }
             }
         });
+    }
+
+    /// The picture an action is for. Err: what to say instead of doing it, when a slideshow has
+    /// just gone on to another one than the user saw.
+    fn target_paths(&self) -> Result<Vec<PathBuf>, String> {
+        let Some(path) = self.current() else { return Ok(vec![]) };
+        if self.went_on_at.take().is_some_and(|t| t.elapsed() < SEEN_AFTER) {
+            return Err(t!("slideshow.just_went_on", name = name_of(&path)));
+        }
+        Ok(vec![path])
     }
 
     /// Snaps moved, renamed or trashed files: the list follows.
