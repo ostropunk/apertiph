@@ -5,6 +5,7 @@ use super::*;
 use crate::testutil::TempDir;
 use image::{ImageFormat, Rgba, RgbaImage};
 use rusqlite::{OptionalExtension, params};
+use std::collections::HashSet;
 
 fn picture(path: &Path, seed: u8) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -546,4 +547,89 @@ fn library_in_memory_works() {
     let conn = open_in_memory().unwrap();
     assert!(roots(&conn).unwrap().is_empty());
     assert_eq!(create_album(&conn, "Trip").unwrap(), Some(1));
+}
+
+/// A picture that can't be read (of another user, on a bad cable) is in the library once it can:
+/// its folder, whose date is the same then, is looked into again.
+#[test]
+fn an_unreadable_picture_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, mut conn, p) = three("lib-unreadable");
+    let new = p[0].with_file_name("new.png");
+    picture(&new, 77);
+    let set_mode = |mode| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o000);
+    if std::fs::File::open(&new).is_ok() {
+        return; // root reads everything
+    }
+    assert_eq!(scan(&mut conn, true).unwrap(), ScanReport::default());
+    set_mode(0o644);
+    assert_eq!(scan(&mut conn, false).unwrap().added, 1);
+    assert!(!scan(&mut conn, false).unwrap().changed());
+}
+
+/// A picture saved anew between being read and being written to the library: the next scan has it as
+/// it is, though the folder's date says that nothing changed.
+#[test]
+fn a_picture_that_changes_during_a_scan_is_read_again() {
+    let (d, mut conn, p) = three("lib-changing");
+    let db = d.path().join("lib/library.db");
+    let new = p[0].with_file_name("new.png");
+    picture(&new, 90);
+    // The scan reads the picture, then waits for the library.
+    let lock = lock_for(&db, 900);
+    let scanning = {
+        let db = db.clone();
+        std::thread::spawn(move || scan_with(&open(&db).unwrap(), true, &HashSet::new()).unwrap())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    RgbaImage::from_pixel(40, 40, Rgba([1, 2, 3, 255])).save(&new).unwrap();
+    lock.join().unwrap();
+    assert_eq!(scanning.join().unwrap(), ScanReport::default());
+    assert_eq!(scan(&mut conn, false).unwrap().added, 1);
+    let known: String = conn
+        .query_row("SELECT fingerprint FROM pictures WHERE path = ?1", [new.to_string_lossy()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(known, fingerprint(&new, std::fs::metadata(&new).unwrap().len()).unwrap());
+}
+
+/// Locks the library from another connection for a while.
+fn lock_for(db: &Path, ms: u64) -> std::thread::JoinHandle<()> {
+    let (locked, wait) = std::sync::mpsc::channel();
+    let other = open(db).unwrap();
+    let t = std::thread::spawn(move || {
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    wait.recv().unwrap();
+    t
+}
+
+/// While something else writes (a scan, an import): every change waits its turn and none fails.
+#[test]
+fn changes_wait_for_the_lock() {
+    let (d, mut conn, p) = three("lib-lock");
+    let db = d.path().join("lib/library.db");
+    let album = create_album(&conn, "Trip").unwrap().unwrap();
+    type Change<'a> = &'a dyn Fn(&Connection) -> rusqlite::Result<()>;
+    let changes: [(&str, Change); 7] = [
+        ("rating", &|c| set_rating(c, &p, 3).map(drop)),
+        ("tag", &|c| add_tag(c, &p, "Cat").map(drop)),
+        ("album", &|c| add_to_album(c, album, &p).map(drop)),
+        ("back in the album", &|c| put_back_in_album(c, album, &[(p[0].clone(), 1)])),
+        ("moved", &|c| moved(c, &p[0], &p[0])),
+        ("missing", &|c| mark_missing(c, &p).and_then(|()| came_back(c, &p))),
+        ("folder", &|c| remove_root(c, Path::new("/nowhere"))),
+    ];
+    for (name, change) in changes {
+        let lock = lock_for(&db, 150);
+        change(&conn).unwrap_or_else(|e| panic!("{name}: {e}"));
+        lock.join().unwrap();
+    }
+    picture(&p[0].with_file_name("new.png"), 40);
+    let lock = lock_for(&db, 150);
+    assert_eq!(scan(&mut conn, true).unwrap().added, 1);
+    lock.join().unwrap();
 }

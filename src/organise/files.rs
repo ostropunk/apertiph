@@ -57,10 +57,10 @@ impl Organiser {
                 match r {
                     Ok(()) if moving => {
                         if roots.iter().any(|r| to.starts_with(r)) {
-                            let _ = library::moved(&o.conn, &from, &to);
+                            log_if_failed(library::moved(&o.conn, &from, &to));
                         } else {
                             // Out of the library: its marks are kept a while, in case it comes back.
-                            let _ = library::mark_missing(&o.conn, std::slice::from_ref(&from));
+                            log_if_failed(library::mark_missing(&o.conn, std::slice::from_ref(&from)));
                         }
                         moved.push((from, to));
                     }
@@ -101,7 +101,7 @@ impl Organiser {
             }
             let (removed, error) = in_a_blink_or_later(move || trash(targets)).await.unwrap_or_default();
             let Some(o) = weak.upgrade() else { return };
-            let _ = library::mark_missing(&o.conn, &removed);
+            log_if_failed(library::mark_missing(&o.conn, &removed));
             let text = match &error {
                 Some(e) => t!("files.trashed_error", pictures = which(&removed, removed.len()), error = e),
                 None => t!("files.trashed", pictures = which(&removed, removed.len())),
@@ -152,7 +152,7 @@ impl Organiser {
         for (from, to) in plan {
             match fsx::move_file(&from, &to) {
                 Ok(()) => {
-                    let _ = library::moved(&self.conn, &from, &to);
+                    log_if_failed(library::moved(&self.conn, &from, &to));
                     moved.push((from, to));
                 }
                 Err(e) => {

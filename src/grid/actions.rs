@@ -179,7 +179,7 @@ impl LibraryView {
                 return;
             }
             let Some(v) = weak.upgrade() else { return };
-            let _ = library::delete_album(&v.conn, id);
+            crate::organise::log_if_failed(library::delete_album(&v.conn, id));
             if v.current.borrow().0 == View::Album(id) {
                 v.go_to_place(View::All, t!("place.all"));
             }

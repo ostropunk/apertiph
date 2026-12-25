@@ -11,6 +11,7 @@ use super::*;
 const KEEP: usize = 50;
 
 /// A change, with what it takes to put things back.
+#[derive(Clone)]
 pub(super) enum Step {
     Rotate {
         files: Vec<PathBuf>,
@@ -55,6 +56,7 @@ pub(super) enum Step {
 /// Which change it is, from the first one made to the last.
 pub(super) type ChangeId = u64;
 
+#[derive(Clone)]
 pub(super) struct Done {
     id: ChangeId,
     /// What was done, as the toast said it.
@@ -90,6 +92,13 @@ impl History {
         let mut done = self.done.borrow_mut();
         let i = done.iter().position(|d| d.id == id)?;
         Some(done.remove(i))
+    }
+
+    /// A change that couldn't be taken back, where it was on the list: to try again.
+    fn put_back(&self, change: Done) {
+        let mut done = self.done.borrow_mut();
+        let i = done.partition_point(|d| d.id < change.id);
+        done.insert(i, change);
     }
 
     /// What was said of that change; None if it has been taken back.
@@ -156,7 +165,9 @@ impl Organiser {
         }
     }
 
+    /// If the library can't be written (another program has it locked), the change stays on the list.
     fn take_back(self: &Rc<Self>, d: Done) {
+        let again = d.clone();
         let undone = t!("undo.undone", text = d.text);
         let conn = &self.conn;
         let changed = |r: rusqlite::Result<()>, paths: &[PathBuf]| match &r {
@@ -164,7 +175,10 @@ impl Organiser {
                 self.tell(&undone);
                 self.changed(Change::Undone { moved: vec![], paths: paths.to_vec(), from_trash: false });
             }
-            Err(e) => self.tell(&t!("undo.couldnt", error = e)),
+            Err(e) => {
+                self.history.put_back(again.clone());
+                self.tell(&t!("undo.couldnt", error = e));
+            }
         };
         // What the sidecars have too.
         let marks = |r: rusqlite::Result<()>, paths: &[PathBuf]| {
@@ -214,6 +228,8 @@ impl Organiser {
             Step::Edited { path, before } => {
                 if self.set_edits(&path, before.as_ref()) {
                     self.tell(&undone);
+                } else if library::known(conn, &path).unwrap_or(true) {
+                    self.history.put_back(again.clone());
                 }
             }
         }
@@ -244,9 +260,9 @@ impl Organiser {
             for ((from, to), r) in back.into_iter().zip(results) {
                 match r {
                     Ok(()) => {
-                        let _ = library::moved(&o.conn, &from, &to);
+                        log_if_failed(library::moved(&o.conn, &from, &to));
                         // Moved out of the library before: its record waits as missing.
-                        let _ = library::came_back(&o.conn, std::slice::from_ref(&to));
+                        log_if_failed(library::came_back(&o.conn, std::slice::from_ref(&to)));
                         moved.push((from, to));
                     }
                     Err(e) => error = Some(e),
@@ -272,7 +288,7 @@ impl Organiser {
                 }
             }
             let Some(o) = weak.upgrade() else { return };
-            let _ = library::mark_missing(&o.conn, &removed);
+            log_if_failed(library::mark_missing(&o.conn, &removed));
             o.tell(&t!("undo.copies_in_trash", text = undone));
             o.changed(Change::Files { moved: vec![], removed });
         });
@@ -291,7 +307,7 @@ impl Organiser {
             let Some(o) = weak.upgrade() else { return };
             let back: Vec<PathBuf> =
                 paths.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
-            let _ = library::came_back(&o.conn, &back);
+            log_if_failed(library::came_back(&o.conn, &back));
             match results.into_iter().find_map(|r| r.err()) {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
@@ -428,6 +444,62 @@ mod tests {
             o.tell_done("second", Step::Trashed(vec![]));
             o.tell_trouble("trouble", Some(first));
             assert_eq!(up(), ["second", with_trouble.as_str()]);
+        });
+    }
+
+    /// Another program has the library locked: Undo says so, and can be asked for again. What only
+    /// follows the files is in the log.
+    #[test]
+    fn window_undo_that_failed_can_be_tried_again() {
+        crate::testutil::in_a_window(async |app| {
+            let d = TempDir::new("undo-locked");
+            let path = d.path().canonicalize().unwrap().join("a.png");
+            image::RgbImage::new(8, 8).save(&path).unwrap();
+            let db = d.path().join("lib/library.db");
+            let conn = library::open(&db).unwrap();
+            library::add_root(&conn, path.parent().unwrap()).unwrap();
+            library::scan_with(&conn, true, &Default::default()).unwrap();
+            let other = library::open(&db).unwrap();
+            conn.pragma_update(None, "busy_timeout", 10).unwrap();
+            let toasts = adw::ToastOverlay::new();
+            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
+            let o = Organiser::new(Rc::new(conn), &window, &toasts);
+            let paths = vec![path.clone()];
+            let rating = || library::marks(&o.conn, &path).unwrap().unwrap().rating;
+            let svg = crate::edits::Edits::new((8, 8)).to_svg(None);
+            let edits = library::SavedEdits { svg, fingerprint: String::new() };
+            library::set_rating(&o.conn, &paths, 4).unwrap();
+            o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
+            assert!(o.keep_edits(&path, Some(edits)));
+            o.tell_done("in the trash", Step::Trashed(vec![]));
+
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            let edited = o.history.done.borrow()[1].id;
+            o.undo_id(edited);
+            let ids = || o.history.done.borrow().iter().map(|d| d.id).collect::<Vec<_>>();
+            assert_eq!(ids(), [1, 2, 3], "where it was");
+            o.history.take_latest();
+            o.undo_last();
+            o.undo_id(1);
+            assert_eq!((ids(), rating()), (vec![1, 2], 4));
+            let logged = Rc::new(Cell::new(0));
+            let count = logged.clone();
+            let handler =
+                glib::log_set_handler(Some("snaps"), glib::LogLevels::LEVEL_WARNING, false, false, {
+                    let count = glib::thread_guard::ThreadGuard::new(count);
+                    move |_, _, _| count.get_ref().set(count.get_ref().get() + 1)
+                });
+            let to = path.with_file_name("b.png");
+            let (moved, error) = o.rename_files(vec![(path.clone(), to.clone())]);
+            assert!(moved.len() == 1 && error.is_none() && logged.get() == 1);
+            glib::log_remove_handler(Some("snaps"), handler);
+            std::fs::rename(&to, &path).unwrap();
+
+            other.execute_batch("COMMIT").unwrap();
+            o.undo_last();
+            assert!(library::edits(&o.conn, &path).unwrap().is_none());
+            o.undo_last();
+            assert_eq!((ids().len(), rating()), (0, 0));
         });
     }
 

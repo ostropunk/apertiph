@@ -28,7 +28,7 @@ pub use views::*;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// How long a picture that disappeared is remembered, in case it comes back from a move.
 pub const KEEP_MISSING_SECS: i64 = 30 * 24 * 3600;
@@ -65,6 +65,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     schema::bring_up_to_date(&conn)?;
     Ok(conn)
+}
+
+/// Starts a change of several steps. It waits its turn if another connection is writing: a
+/// transaction that only asks for the lock at its first write, after reading, fails at once then.
+pub fn begin(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
 
 /// An empty library kept in memory, for when the file can't be opened.

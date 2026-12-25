@@ -209,6 +209,14 @@ fn toast(text: &str) -> adw::builders::ToastBuilder {
     adw::Toast::builder().use_markup(false).title(text)
 }
 
+/// For what the library is told of files that were moved or removed: if that fails, the next scan finds
+/// out by itself, so only the log says it.
+pub fn log_if_failed<T>(change: rusqlite::Result<T>) {
+    if let Err(e) = change {
+        glib::g_warning!("snaps", "the library wasn't brought up to date: {e}");
+    }
+}
+
 impl Organiser {
     pub fn new(
         conn: Rc<Connection>,

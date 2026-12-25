@@ -565,9 +565,9 @@ impl Organiser {
                     .collect();
                 // Into the library now (not when the scanner gets to them), and the album.
                 let arrived: Vec<PathBuf> = results.iter().flatten().map(|(_, to)| to.clone()).collect();
-                let album_id = library::open(&library::default_path()).ok().and_then(|mut conn| {
+                let album_id = library::open(&library::default_path()).ok().and_then(|conn| {
                     let force = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
-                    let _ = library::scan_with(&mut conn, false, &force);
+                    log_if_failed(library::scan_with(&conn, false, &force));
                     let name = album?;
                     let id = match library::album_named(&conn, &name).ok()? {
                         Some(a) => a.id,
