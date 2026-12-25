@@ -619,15 +619,7 @@ fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
             decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image
         }
     };
-    let mut img = image::DynamicImage::ImageRgba8(image);
-    if img.width().max(img.height()) > size {
-        img = img.resize(size, size, image::imageops::FilterType::Lanczos3);
-    }
-    let file = std::fs::File::create_new(to).map_err(|e| e.to_string())?;
-    let mut out = std::io::BufWriter::new(file);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
-        .encode_image(&img.to_rgb8())
-        .map_err(|e| e.to_string())
+    edits::save_new_smaller(&image, size, to)
 }
 
 impl Naming {
@@ -842,6 +834,43 @@ impl Naming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{TempDir, with_room_for};
+
+    fn without_edits(path: &Path) -> WithEdits {
+        WithEdits { path: path.to_path_buf(), edits: Ok(None) }
+    }
+
+    /// Exporting to a full disk: an error, and nothing half written is left, whichever way the picture
+    /// goes out.
+    #[test]
+    fn a_full_disk_leaves_no_part_of_an_export() {
+        with_room_for(20_000, "organise::naming::tests::a_full_disk_leaves_no_part_of_an_export", || {
+            let d = TempDir::new("export-full");
+            let (from, out) = (d.path().join("a.jpg"), d.path().join("out"));
+            // Noise, which takes much room at a good quality.
+            let mut noise = 1u32;
+            let picture = image::RgbImage::from_fn(300, 300, |_, _| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                image::Rgb([(noise >> 24) as u8, (noise >> 16) as u8, (noise >> 8) as u8])
+            });
+            let mut small = vec![];
+            picture
+                .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut small, 10))
+                .unwrap();
+            std::fs::write(&from, small).unwrap();
+            let mut edits = edits::Edits::new((300, 300));
+            edits.set_crop(edits::Area { x: 0, y: 0, w: 299, h: 299 });
+            let svg = edits.to_svg(None);
+            let saved = library::SavedEdits { svg, fingerprint: library::fingerprint_now(&from) };
+            let with_edits = WithEdits { path: from.clone(), edits: Ok(Some(saved)) };
+            assert!(export_one(&without_edits(&from), &out.join("smaller.jpg"), 1000).is_err());
+            assert!(export_one(&with_edits, &out.join("edited.png"), 0).is_err());
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+            // There is room for a small one.
+            export_one(&without_edits(&from), &out.join("smaller.jpg"), 60).unwrap();
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+        });
+    }
 
     #[test]
     fn reads_dates() {
@@ -854,7 +883,7 @@ mod tests {
 
     #[test]
     fn finds_pictures_under() {
-        let d = crate::testutil::TempDir::new("under");
+        let d = TempDir::new("under");
         std::fs::create_dir_all(d.path().join("DCIM/100CANON")).unwrap();
         std::fs::create_dir_all(d.path().join(".thumbs")).unwrap();
         for n in ["DCIM/100CANON/IMG_2.JPG", "DCIM/100CANON/IMG_1.JPG", ".thumbs/t.jpg", "notes.txt", "a.png"]

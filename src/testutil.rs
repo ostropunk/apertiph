@@ -34,6 +34,27 @@ impl Drop for TempDir {
     }
 }
 
+/// Runs a test where no file can be larger than `bytes`, as on a disk that is nearly full: in a process
+/// of its own, as that goes for all of it. `name`: the test's, with its modules.
+pub fn with_room_for(bytes: u64, name: &str, test: impl FnOnce()) {
+    const IS_THERE: &str = "SNAPS_TEST_LITTLE_SPACE";
+    if std::env::var_os(IS_THERE).is_none() {
+        let mut own = std::process::Command::new(std::env::current_exe().unwrap());
+        let out = own.args(["--exact", name]).env(IS_THERE, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    // SAFETY: plain calls, before the test does anything. A write that is too much is an error then,
+    // not the end of the process.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+    }
+    test();
+}
+
 /// The picture turned by `quarters` quarter turns clockwise.
 pub fn turned(img: &RgbaImage, quarters: u32) -> RgbaImage {
     match quarters % 4 {

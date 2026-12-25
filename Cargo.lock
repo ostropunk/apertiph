@@ -1876,6 +1876,7 @@ dependencies = [
  "image",
  "kamadak-exif",
  "libadwaita",
+ "libc",
  "libheif-rs",
  "librsvg-rebind",
  "md-5",

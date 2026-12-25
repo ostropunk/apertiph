@@ -22,7 +22,7 @@ mod touch;
 
 pub use crop::CropShape;
 pub use finished::{copy_ending, finished_picture};
-pub use save::{can_save, save, save_new};
+pub use save::{can_save, save, save_new, save_new_smaller};
 pub use touch::{even, inside};
 
 use gtk::cairo;
