@@ -124,8 +124,10 @@ the library: Snaps then is just a viewer.
   - With only a part of the choice left, or none of it in sight (it is scrolled to, and shown if the
     sidebar covers it), Snaps says so and does it when the key is pressed again; likewise for a key
     pressed just as a slideshow went on.
-  - A key held down counts once for Delete and for what presses a button, so that no more goes than
-    was asked for.
+  - A key held down counts once for Delete, for what presses a button, and for every action that
+    changes a picture, so that no more is done than was asked for. A question or a menu isn't
+    answered by a press that began before it came up. Held keys that only show things go on: Space,
+    Page Down and the arrows through the viewer's pictures.
 - **One message at a time:** the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the

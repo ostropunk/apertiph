@@ -227,7 +227,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
   `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which
   shows nothing on the desktop: what an action is for while the list changes, Delete and Undo, large
-  text and little room, the slideshow, messages.
+  text and little room, the slideshow, messages. With `cage` and `wtype` installed it also runs those that press real
+  keys (`keys_…`), in a Wayland session without a screen.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

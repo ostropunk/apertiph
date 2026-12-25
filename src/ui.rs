@@ -12,7 +12,16 @@ pub fn action<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static
     action
 }
 
-/// The same for an action made already (one kept, to switch it on and off).
+/// The same for one that changes pictures, or asks to: a key held down does it once.
+pub fn action_once<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) -> gio::SimpleAction {
+    action(name, this, move |this| {
+        if !crate::keys::is_repeating() {
+            f(this);
+        }
+    })
+}
+
+/// `action` for one made already (one kept, to switch it on and off).
 pub fn on_activate<T: 'static>(action: &gio::SimpleAction, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) {
     let weak = Rc::downgrade(this);
     action.connect_activate(move |_, _| {

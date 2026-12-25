@@ -319,7 +319,7 @@ impl Organiser {
         let album: Rc<dyn Fn() -> Option<i64>> = Rc::new(album);
         let add = |name: &str, f: Action| {
             let targets = targets.clone();
-            group.add_action(&ui::action(name, self, move |o| match targets() {
+            group.add_action(&ui::action_once(name, self, move |o| match targets() {
                 Ok(t) if t.is_empty() => o.tell(&t!("marks.choose_first")),
                 Ok(t) => f(o, t),
                 Err(why) => o.tell(&why),
@@ -391,7 +391,7 @@ impl Organiser {
         add("turn-right", Box::new(|o, t| o.turn(t, 1, None)));
         add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
         // Undo needs no picture chosen: it takes back the latest change.
-        group.add_action(&ui::action("undo", self, |o| o.undo_last()));
+        group.add_action(&ui::action_once("undo", self, |o| o.undo_last()));
         if crate::settings::share_command().is_none() {
             if let Some(a) = group.lookup_action("send-to").and_downcast::<gio::SimpleAction>() {
                 a.set_enabled(false);

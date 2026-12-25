@@ -6,6 +6,8 @@ mod build;
 mod cells;
 mod events;
 mod focus;
+#[cfg(test)]
+mod key_tests;
 mod list_change;
 mod places;
 mod target;
