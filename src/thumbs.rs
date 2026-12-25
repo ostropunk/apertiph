@@ -135,7 +135,7 @@ fn is_valid(thumb: &Path, uri: &str, mtime: u64) -> bool {
 
 /// Decodes the picture and shrinks it to fit `size` (never enlarged).
 pub fn make(path: &Path, size: Size) -> Result<RgbaImage, String> {
-    let img = decode::decode(path)?.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image;
+    let img = decode::decode_first(path)?;
     let (w, h) = img.dimensions();
     let max = size.pixels();
     if w <= max && h <= max {

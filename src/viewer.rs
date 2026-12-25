@@ -34,6 +34,8 @@ type CurrentFn = Box<dyn Fn(Option<&Path>)>;
 
 struct Loaded {
     frames: Vec<(gdk::Texture, u32)>,
+    /// An animation too big to keep: only its first frame is here, the rest is read as it plays.
+    long: bool,
     info: Info,
 }
 

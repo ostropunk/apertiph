@@ -368,6 +368,7 @@ name_not_utf8 = "the file name isn't UTF-8"
 no_frames = "the picture has no frames"
 no_preview = "no preview in the file: {error}"
 preview_form = "the preview is in a form Snaps can't read"
+too_large = "it is too large to show: {width} × {height} pixels"
 
 [thumbs]
 cant_read = "can't read this picture"

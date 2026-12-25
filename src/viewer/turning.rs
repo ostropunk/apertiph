@@ -176,7 +176,7 @@ impl Viewer {
                 after = name;
             }
         }
-        let l = Rc::new(Loaded { frames: l.frames.clone(), info });
+        let l = Rc::new(Loaded { frames: l.frames.clone(), long: l.long, info });
         cache.insert(path, Entry::Ready(l));
         drop(cache);
         self.refresh_info();

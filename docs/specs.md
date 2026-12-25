@@ -93,6 +93,23 @@ How the parts are written:
 - The core's errors are typed (`rusqlite::Error`, `bring::Error`); the window turns them into
   sentences in a toast, the command line and D-Bus send them back as text.
 
+## Limits
+
+What a picture would take in memory is counted from its header before any of it is decoded
+(`decode.rs`), as every file in a folder that is shown gets a thumbnail:
+
+| Limit | Is | Because |
+|---|---|---|
+| a picture's pixels, 4 bytes each | 1 GiB (268 megapixels) | the biggest cameras give 151, phones 200 |
+| its decoder, pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
+| a frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
+| an animation kept whole | 256 MiB of frames | a longer one plays too: its frames are read, one ahead, while it plays |
+| pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait |
+| a neighbour kept ready in the viewer | 512 MiB (134 megapixels) | a bigger one is read when it is shown |
+
+A picture over a limit says so in the viewer and has the plain icon in the grid. Turning a file
+has the same limits, but for TIFF, where only the tag changes.
+
 ## The library file
 
 SQLite, schema version 2 (`PRAGMA user_version`; older files are brought up to date on opening):

@@ -2,11 +2,14 @@
 
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::metadata::Orientation;
-use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{
+    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage,
+};
 
 pub struct Frame {
     pub image: RgbaImage,
@@ -19,9 +22,16 @@ pub struct Decoded {
     pub frames: Vec<Frame>,
     /// The format's name ("JPEG", "HEIC", "RAW (NEF)"…).
     pub format: Option<&'static str>,
+    /// An animation too big to keep: `frames` has the first, and `play` gives them all.
+    pub long: bool,
 }
 
 impl Decoded {
+    /// What its pixels take in memory.
+    pub fn bytes(&self) -> u64 {
+        self.frames.iter().map(|f| f.image.as_raw().len() as u64).sum()
+    }
+
     pub fn size(&self) -> (u32, u32) {
         self.frames.first().map(|f| f.image.dimensions()).unwrap_or((0, 0))
     }
@@ -35,58 +45,212 @@ fn open(path: &Path) -> Result<BufReader<File>, String> {
     File::open(path).map(BufReader::new).map_err(err)
 }
 
-/// Reads the whole picture: every frame of an animation, a still picture turned the way its
-/// camera says (EXIF orientation).
-pub fn decode(path: &Path) -> Result<Decoded, String> {
-    // Those the image crate doesn't read: HEIC/AVIF (libheif), camera RAW (its preview, LibRaw).
-    let still = |image, format| Decoded { frames: vec![Frame { image, delay_ms: 0 }], format: Some(format) };
-    if let Some(kind) = crate::heif::kind(path) {
-        return crate::heif::decode(path).map(|img| still(img, kind));
+// --- limits --------------------------------------------------------------------------------
+//
+// A few bytes can claim to be a picture of any size, and a thumbnail is made of every file in a
+// folder that is shown: nobody has to open it. So what a picture would take in memory is counted
+// first, from what its header says.
+
+const MIB: u64 = 1024 * 1024;
+
+/// The most a picture's pixels may take, at 4 bytes each: 268 megapixels. (The biggest cameras
+/// give 151 megapixels, phones 200.)
+const MAX_PIXELS: u64 = 1024 * MIB;
+/// The most its decoder may take, for pixels as the file has them (151 megapixels of 16-bit RGB
+/// are 870 MiB).
+const MAX_DECODER: u64 = 2048 * MIB;
+/// The most a frame of an animation may take: 67 megapixels, eight 4K screens.
+const MAX_FRAME: u64 = 256 * MIB;
+/// An animation up to this size is kept whole; of a longer one the frames are read while it plays.
+const MAX_KEPT_FRAMES: u64 = 256 * MIB;
+/// What all pictures being decoded at once may take together. The others wait.
+const MAX_AT_ONCE: u64 = 2048 * MIB;
+/// What a frame takes besides its pixels, about.
+const FRAME_EXTRA: u64 = 4096;
+
+/// What pictures being decoded take now, by what they claim.
+static TAKEN: Mutex<u64> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// Memory for decoding one picture, for as long as it is held.
+pub struct Room(u64);
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
+        FREED.notify_all();
     }
-    if crate::raw::is_raw(path) {
-        return crate::raw::decode(path).map(|img| still(img, raw_name(path)));
+}
+
+fn pixel_bytes(w: u32, h: u32) -> u64 {
+    (w as u64 * h as u64).saturating_mul(4)
+}
+
+fn too_large(w: u32, h: u32) -> String {
+    t!("decode.too_large", width = w, height = h)
+}
+
+/// Waits until there is room for a picture of this size, `decoder` the bytes its decoder needs
+/// besides. An error for one that is too large at any time.
+pub fn room_for(w: u32, h: u32, decoder: u64) -> Result<Room, String> {
+    if pixel_bytes(w, h) > MAX_PIXELS || decoder > MAX_DECODER {
+        return Err(too_large(w, h));
     }
-    let reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
-    let image_format = reader.format();
-    let format = image_format.map(format_name);
-    let frames = match image_format {
-        Some(ImageFormat::Gif) => Some(GifDecoder::new(open(path)?).map_err(err)?.into_frames()),
+    let bytes = pixel_bytes(w, h) + decoder;
+    let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    // One alone always goes.
+    while *taken > 0 && *taken + bytes > MAX_AT_ONCE {
+        taken = FREED.wait(taken).unwrap_or_else(|e| e.into_inner());
+    }
+    *taken += bytes;
+    Ok(Room(bytes))
+}
+
+/// The same limits for a decoder of the image crate, which counts what it takes itself.
+fn limits(max: u64) -> Limits {
+    let mut l = Limits::no_limits();
+    l.max_alloc = Some(max);
+    l
+}
+
+/// The decoder for a still picture, by the file's contents.
+fn still_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
+    let mut reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
+    reader.limits(limits(MAX_DECODER));
+    reader.into_decoder().map_err(err)
+}
+
+/// Room for turning the picture at `path`.
+pub fn room_for_file(path: &Path) -> Result<Room, String> {
+    let decoder = still_decoder(path)?;
+    let (w, h) = decoder.dimensions();
+    room_for(w, h, decoder.total_bytes())
+}
+
+// --- decoding ------------------------------------------------------------------------------
+
+struct Animation {
+    /// Of every frame.
+    size: (u32, u32),
+    frames: Frames<'static>,
+}
+
+/// None for a still picture.
+fn animation(path: &Path, format: Option<ImageFormat>) -> Result<Option<Animation>, String> {
+    // A frame is made of the one before and what changed: three buffers at most.
+    let limits = limits(3 * MAX_FRAME);
+    let (size, frames) = match format {
+        Some(ImageFormat::Gif) => {
+            let mut d = GifDecoder::new(open(path)?).map_err(err)?;
+            d.set_limits(limits).map_err(err)?;
+            (d.dimensions(), d.into_frames())
+        }
         Some(ImageFormat::Png) => {
-            let d = PngDecoder::new(open(path)?).map_err(err)?;
-            if d.is_apng().map_err(err)? { Some(d.apng().map_err(err)?.into_frames()) } else { None }
+            let d = PngDecoder::with_limits(open(path)?, limits).map_err(err)?;
+            if !d.is_apng().map_err(err)? {
+                return Ok(None);
+            }
+            (d.dimensions(), d.apng().map_err(err)?.into_frames())
         }
         Some(ImageFormat::WebP) => {
             let d = WebPDecoder::new(open(path)?).map_err(err)?;
-            if d.has_animation() { Some(d.into_frames()) } else { None }
+            if !d.has_animation() {
+                return Ok(None);
+            }
+            (d.dimensions(), d.into_frames())
         }
-        _ => None,
+        _ => return Ok(None),
     };
-    if let Some(frames) = frames {
-        let frames = frames
-            .collect_frames()
-            .map_err(err)?
-            .into_iter()
-            .map(|f| {
-                let (n, d) = f.delay().numer_denom_ms();
-                let ms = n.checked_div(d).unwrap_or(0);
-                // Like browsers: a delay under 20 ms means "as fast as possible" and is slowed down.
-                let delay_ms = if ms < 20 { 100 } else { ms };
-                Frame { image: f.into_buffer(), delay_ms }
-            })
-            .collect::<Vec<_>>();
-        if frames.is_empty() {
-            return Err(t!("decode.no_frames"));
-        }
-        let still = frames.len() == 1;
-        let frames =
-            if still { frames.into_iter().map(|f| Frame { delay_ms: 0, ..f }).collect() } else { frames };
-        return Ok(Decoded { frames, format });
+    if pixel_bytes(size.0, size.1) > MAX_FRAME {
+        return Err(too_large(size.0, size.1));
     }
-    let mut decoder = reader.into_decoder().map_err(err)?;
+    Ok(Some(Animation { size, frames }))
+}
+
+fn frame(f: image::Frame) -> Frame {
+    let (n, d) = f.delay().numer_denom_ms();
+    let ms = n.checked_div(d).unwrap_or(0);
+    // Like browsers: a delay under 20 ms means "as fast as possible" and is slowed down.
+    let delay_ms = if ms < 20 { 100 } else { ms };
+    Frame { image: f.into_buffer(), delay_ms }
+}
+
+/// Reads the whole picture: every frame of an animation (of a long one the first, see
+/// [`Decoded::long`]), a still picture turned the way its camera says (EXIF orientation).
+pub fn decode(path: &Path) -> Result<Decoded, String> {
+    read(path, MAX_KEPT_FRAMES)
+}
+
+/// Reads the picture, of an animation only the first frame.
+pub fn decode_first(path: &Path) -> Result<RgbaImage, String> {
+    read(path, 0)?.frames.into_iter().next().map(|f| f.image).ok_or_else(|| t!("decode.no_frames"))
+}
+
+/// `keep`: the most an animation's frames may take; if they take more, the first is given.
+fn read(path: &Path, keep: u64) -> Result<Decoded, String> {
+    // Those the image crate doesn't read: HEIC/AVIF (libheif), camera RAW (its preview, LibRaw).
+    let still = |image, format| Decoded { frames: vec![Frame { image, delay_ms: 0 }], format, long: false };
+    if let Some(kind) = crate::heif::kind(path) {
+        return crate::heif::decode(path).map(|img| still(img, Some(kind)));
+    }
+    if crate::raw::is_raw(path) {
+        return crate::raw::decode(path).map(|img| still(img, Some(raw_name(path))));
+    }
+    let image_format = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?.format();
+    let format = image_format.map(format_name);
+    if let Some(Animation { size: (w, h), frames: all }) = animation(path, image_format)? {
+        let each = pixel_bytes(w, h) + FRAME_EXTRA;
+        let _room = room_for(w, h, keep.max(2 * each))?;
+        let mut frames: Vec<Frame> = vec![];
+        let mut long = false;
+        for f in all {
+            if !frames.is_empty() && (frames.len() as u64 + 1) * each > keep {
+                long = true;
+                frames.truncate(1);
+                break;
+            }
+            frames.push(frame(f.map_err(err)?));
+        }
+        match frames.as_mut_slice() {
+            [] => return Err(t!("decode.no_frames")),
+            [only] if !long => only.delay_ms = 0,
+            _ => {}
+        }
+        return Ok(Decoded { frames, format, long });
+    }
+    let mut decoder = still_decoder(path)?;
+    let (w, h) = decoder.dimensions();
+    let _room = room_for(w, h, decoder.total_bytes())?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
     img.apply_orientation(orientation);
-    Ok(Decoded { frames: vec![Frame { image: img.into_rgba8(), delay_ms: 0 }], format })
+    Ok(still(img.into_rgba8(), format))
+}
+
+/// Plays a long animation, over and over: each frame when it is asked for, one more read ahead.
+/// The reading (on a thread of its own) ends when the receiver is dropped.
+pub fn play(path: PathBuf) -> async_channel::Receiver<Frame> {
+    let (tx, rx) = async_channel::bounded(1);
+    let pass = move || -> Result<bool, String> {
+        let format = crate::folder::format_by_content(&path);
+        let mut any = false;
+        for f in animation(&path, format)?.into_iter().flat_map(|a| a.frames) {
+            // A file cut off in the middle plays as far as it goes.
+            let Ok(f) = f else { break };
+            if tx.send_blocking(frame(f)).is_err() {
+                return Ok(false);
+            }
+            any = true;
+        }
+        Ok(any)
+    };
+    let reading = std::thread::Builder::new()
+        .name("snaps-animation".into())
+        .spawn(move || while pass().unwrap_or(false) {});
+    if let Err(e) = reading {
+        gtk::glib::g_warning!("snaps", "no thread for an animation: {e}");
+    }
+    rx
 }
 
 /// The format's name by the file's name, else its first bytes ("HEIC", "RAW (NEF)", "GIF"…), or None.
@@ -281,5 +445,83 @@ pub(crate) mod tests {
         std::fs::write(&p, b"\x89PNG\r\n\x1a\nnot really").unwrap();
         assert!(decode(&p).is_err());
         assert!(decode(&d.path().join("missing.png")).is_err());
+    }
+
+    /// A small file that claims `size`: a whole JPEG with its size changed.
+    fn jpeg_claiming(path: &Path, w: u16, h: u16) {
+        let mut jpeg = vec![];
+        image::RgbImage::new(8, 8).write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        let sof = jpeg.windows(2).position(|b| b == [0xFF, 0xC0]).unwrap();
+        jpeg[sof + 5..sof + 7].copy_from_slice(&h.to_be_bytes());
+        jpeg[sof + 7..sof + 9].copy_from_slice(&w.to_be_bytes());
+        std::fs::write(path, jpeg).unwrap();
+    }
+
+    /// A GIF of `frames` frames that each change one pixel of a `w` × `h` picture.
+    fn long_gif(path: &Path, w: u16, h: u16, frames: u8) {
+        let mut d = b"GIF89a".to_vec();
+        d.extend(w.to_le_bytes());
+        d.extend(h.to_le_bytes());
+        d.extend([0xF0, 0, 0, 0, 0, 0, 255, 255, 255]); // two colours
+        for n in 0..frames {
+            d.extend([0x21, 0xF9, 4, 4, 5, 0, 0, 0]); // stays; 50 ms
+            d.push(0x2C);
+            d.extend((n as u16).to_le_bytes());
+            d.extend([0, 0, 1, 0, 1, 0, 0]);
+            d.extend([2, 2, 0x4C, 1, 0]); // one pixel of colour 1
+        }
+        d.push(0x3B);
+        std::fs::write(path, d).unwrap();
+    }
+
+    /// What a file claims isn't believed: no memory is taken for it, and the error says the size.
+    #[test]
+    fn a_picture_that_claims_too_much_is_refused() {
+        let d = TempDir::new("claims");
+        let (jpeg, ppm, gif) = (d.path().join("a.jpg"), d.path().join("a.ppm"), d.path().join("a.gif"));
+        jpeg_claiming(&jpeg, 40_000, 40_000);
+        std::fs::write(&ppm, b"P6 65000 65000 255\n123").unwrap();
+        long_gif(&gif, 60_000, 60_000, 2);
+        for p in [&jpeg, &ppm, &gif] {
+            for e in [decode(p).err(), decode_first(p).err(), room_for_file(p).err()] {
+                let e = e.unwrap_or_else(|| panic!("{} was read", p.display()));
+                assert!(e.contains("000 × "), "{e}");
+            }
+            assert!(crate::thumbs::make(p, crate::thumbs::Size::Large).is_err());
+        }
+        assert!(matches!(crate::turn::turn_file(&jpeg, 1), Err(crate::turn::Error::Picture(_))));
+    }
+
+    /// The limits leave room for what cameras make: 151 megapixels, 16 bits a colour.
+    #[test]
+    fn a_big_cameras_picture_fits() {
+        assert!(room_for(14_204, 10_652, 14_204 * 10_652 * 6).is_ok());
+        assert!(room_for(16_320, 12_240, 16_320 * 12_240 * 3).is_ok());
+        let d = TempDir::new("big");
+        let p = d.path().join("a.png");
+        image::GrayImage::new(12_000, 8_500).save(&p).unwrap();
+        assert_eq!(decode(&p).unwrap().size(), (12_000, 8_500));
+    }
+
+    /// A long animation isn't kept whole, and still plays, to its end and from its start again.
+    #[test]
+    fn a_long_animation_is_read_while_it_plays() {
+        let d = TempDir::new("long");
+        let p = d.path().join("a.gif");
+        long_gif(&p, 500, 500, 40); // 38 MiB of frames
+        let out = read(&p, 10 * MIB).unwrap();
+        assert!(out.long && out.bytes() <= 10 * MIB, "{} bytes", out.bytes());
+        assert_eq!(out.frames.len(), 1);
+        assert_eq!(decode_first(&p).unwrap().dimensions(), (500, 500));
+        let frames = play(p);
+        for n in 0..45u32 {
+            let f = frames.recv_blocking().unwrap();
+            assert_eq!(f.delay_ms, 50);
+            let lit = f.image.pixels().take(50).filter(|p| p[0] == 255).count() as u32;
+            assert_eq!(lit, n % 40 + 1, "frame {n}");
+        }
+        // A short one is kept.
+        let out = decode(&d.path().join("a.gif")).unwrap();
+        assert_eq!((out.frames.len(), out.long), (40, false));
     }
 }

@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// The most a picture beside the one shown may take to be kept ready: 134 megapixels.
+const MAX_NEIGHBOUR: u64 = 512 * 1024 * 1024;
+
+fn texture(image: image::RgbaImage) -> gdk::Texture {
+    let (w, h) = image.dimensions();
+    let bytes = glib::Bytes::from_owned(image.into_raw());
+    gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, w as usize * 4).upcast()
+}
+
 impl Viewer {
     /// Pictures worth keeping decoded: the one shown and its neighbours.
     pub(super) fn wanted(&self) -> Vec<PathBuf> {
@@ -45,7 +54,10 @@ impl Viewer {
                 return;
             }
             let entry = match res {
+                // A neighbour this big is read when it is shown, not kept ready.
+                Ok((Ok(d), _)) if d.bytes() > MAX_NEIGHBOUR && v.current().as_ref() != Some(&path) => return,
                 Ok((Ok(d), mut info)) => {
+                    let long = d.long;
                     let (w, h) = d.size();
                     info.insert_after("size", "dimensions", format!("{w} × {h}"));
                     if let Some(f) = d.format {
@@ -54,23 +66,8 @@ impl Viewer {
                     if d.frames.len() > 1 {
                         info.insert_after("format", "frames", d.frames.len().to_string());
                     }
-                    let frames = d
-                        .frames
-                        .into_iter()
-                        .map(|f| {
-                            let (w, h) = f.image.dimensions();
-                            let bytes = glib::Bytes::from_owned(f.image.into_raw());
-                            let tex = gdk::MemoryTexture::new(
-                                w as i32,
-                                h as i32,
-                                gdk::MemoryFormat::R8g8b8a8,
-                                &bytes,
-                                w as usize * 4,
-                            );
-                            (tex.upcast::<gdk::Texture>(), f.delay_ms)
-                        })
-                        .collect();
-                    Entry::Ready(Rc::new(Loaded { frames, info }))
+                    let frames = d.frames.into_iter().map(|f| (texture(f.image), f.delay_ms)).collect();
+                    Entry::Ready(Rc::new(Loaded { frames, long, info }))
                 }
                 Ok((Err(e), info)) => Entry::Failed(e, info),
                 Err(_) => Entry::Failed(t!("viewer.decoder_stopped"), Info::default()),
@@ -110,7 +107,9 @@ impl Viewer {
                 }
                 self.set_info(Some(&l.info));
                 self.update_zoom_label();
-                if l.frames.len() > 1 {
+                if l.long {
+                    self.play(self.shown.get(), path);
+                } else if l.frames.len() > 1 {
                     self.animate(self.shown.get(), l, 0);
                 }
             }
@@ -134,6 +133,20 @@ impl Viewer {
             let next = (frame + 1) % l.frames.len();
             v.canvas.set_texture(Some(&l.frames[next].0));
             v.animate(shown, l, next);
+        });
+    }
+
+    /// Plays a long animation, its frames read as they are needed, until another picture shows.
+    fn play(self: &Rc<Self>, shown: u64, path: &Path) {
+        let frames = decode::play(path.to_path_buf());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(f) = frames.recv().await {
+                let Some(v) = weak.upgrade().filter(|v| v.shown.get() == shown) else { return };
+                v.canvas.set_texture(Some(&texture(f.image)));
+                drop(v);
+                glib::timeout_future(Duration::from_millis(f.delay_ms as u64)).await;
+            }
         });
     }
 }

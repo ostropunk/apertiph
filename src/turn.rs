@@ -73,6 +73,13 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
     }
     let data = fs::read(&path)?;
     let format = image::guess_format(&data).map_err(picture_err)?;
+    // (Of a TIFF only the tag is changed: any size goes.)
+    let _room = match format {
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Bmp => {
+            Some(crate::decode::room_for_file(&path).map_err(Error::Picture)?)
+        }
+        _ => None,
+    };
     let (out, how) = match format {
         ImageFormat::Jpeg => jpeg(&data, quarters)?,
         ImageFormat::Png => png(&data, quarters)?,

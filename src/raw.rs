@@ -178,6 +178,8 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
         Preview::Jpeg(bytes) => {
             let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
                 .map_err(|e| e.to_string())?;
+            let (w, h) = dec.dimensions();
+            let _room = crate::decode::room_for(w, h, dec.total_bytes())?;
             let own = dec.orientation().ok().filter(|o| *o != image::metadata::Orientation::NoTransforms);
             let mut img = DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
             if let Some(o) = own.or_else(|| raw_orientation(path)) {
@@ -186,6 +188,7 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
             img
         }
         Preview::Rgb { width, height, data } => {
+            let _room = crate::decode::room_for(width, height, data.len() as u64)?;
             let rgb =
                 image::RgbImage::from_raw(width, height, data).ok_or_else(|| t!("decode.broken_preview"))?;
             let mut img = DynamicImage::ImageRgb8(rgb);

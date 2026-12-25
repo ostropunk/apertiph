@@ -36,6 +36,11 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
     let name = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
     let ctx = HeifContext::read_from_file(name).map_err(err)?;
     let handle = ctx.primary_image_handle().map_err(err)?;
+    let _room = crate::decode::room_for(
+        handle.width(),
+        handle.height(),
+        handle.width() as u64 * handle.height() as u64 * 4,
+    )?;
     let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(err)?;
     let planes = img.planes();
     let p = planes.interleaved.ok_or_else(|| t!("turn.no_data"))?;

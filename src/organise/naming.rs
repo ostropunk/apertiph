@@ -512,9 +512,7 @@ fn export_one(from: &Path, to: &Path, size: u32) -> Result<(), String> {
     if size == 0 {
         return fsx::copy_new(from, to).map_err(|e| e.to_string());
     }
-    let decoded = crate::decode::decode(from)?;
-    let first = decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?;
-    let mut img = image::DynamicImage::ImageRgba8(first.image);
+    let mut img = image::DynamicImage::ImageRgba8(crate::decode::decode_first(from)?);
     if img.width().max(img.height()) > size {
         img = img.resize(size, size, image::imageops::FilterType::Lanczos3);
     }

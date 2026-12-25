@@ -367,6 +367,7 @@ name_not_utf8 = "filnamnet är inte UTF-8"
 no_frames = "bilden har inga bildrutor"
 no_preview = "ingen förhandsvisning i filen: {error}"
 preview_form = "förhandsvisningen har en form Snaps inte kan läsa"
+too_large = "den är för stor att visa: {width} × {height} bildpunkter"
 
 [thumbs]
 cant_read = "kan inte läsa bilden"
