@@ -116,7 +116,7 @@ fn update(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xml::E
     let mut reader = Reader::from_str(xml);
     let mut writer = Writer::new(Vec::new());
     let mut first = true; // the first rdf:Description gets ours
-    let mut in_desc = 0usize; // depth inside an rdf:Description
+    let mut in_desc = 0usize; // depth inside an rdf:Description of the picture (they can be nested)
     let mut skip = 0usize; // depth inside an element being dropped
     loop {
         let ev = reader.read_event()?;
@@ -130,11 +130,11 @@ fn update(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xml::E
             continue;
         }
         match ev {
-            Event::Start(e) if is(e.name().as_ref(), b"rdf:Description") => {
+            Event::Start(e) if in_desc == 0 && is(e.name().as_ref(), b"rdf:Description") => {
                 writer.write_event(Event::Start(description(&e, first.then_some(rating))?))?;
                 in_desc = 1;
             }
-            Event::Empty(e) if is(e.name().as_ref(), b"rdf:Description") => {
+            Event::Empty(e) if in_desc == 0 && is(e.name().as_ref(), b"rdf:Description") => {
                 let start = description(&e, first.then_some(rating))?;
                 let end = BytesEnd::new("rdf:Description");
                 writer.write_event(Event::Start(start))?;
@@ -326,6 +326,20 @@ mod tests {
         }
         assert!(!out.contains(">old<"), "{out}");
         assert_eq!(out.matches("xmp:Rating").count(), 1, "{out}");
+    }
+
+    /// Lightroom's: a Look has a Description of its own, with a name and tags that aren't the picture's.
+    #[test]
+    fn a_nested_description_is_left_alone() {
+        let look = r#"<crs:Look><rdf:Description crs:Name="Vivid" xmp:Rating="1"><crs:Group><rdf:Alt><rdf:li>Profiles</rdf:li></rdf:Alt></crs:Group><dc:subject><rdf:Bag><rdf:li>of the look</rdf:li></rdf:Bag></dc:subject></rdf:Description></crs:Look><crs:Other><rdf:Description crs:Name="Empty"/></crs:Other>"#;
+        let x = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="2">{look}<dc:subject><rdf:Bag><rdf:li>old</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#
+        );
+        let out = update(&x, 5, &["new".into()]).unwrap();
+        assert!(out.contains(look), "{out}");
+        assert!(!out.contains(">old<"), "{out}");
+        let after = out.split(look).nth(1).unwrap();
+        assert!(after.contains("<rdf:li>new</rdf:li>") && out.contains(r#"xmp:Rating="5""#), "{out}");
     }
 
     /// exiftool's style: the rating as an element, an empty Description elsewhere.
