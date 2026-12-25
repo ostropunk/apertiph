@@ -41,11 +41,11 @@ impl Opened {
         // Its pictures are there, and on screen.
         for _ in 0..100 {
             glib::timeout_future(Duration::from_millis(100)).await;
-            if view.is_in_sight(&paths[5]) {
+            if view.pictures_in_sight().contains(&paths[5]) {
                 break;
             }
         }
-        assert!(view.is_in_sight(&paths[5]), "the pictures are on screen");
+        assert!(view.pictures_in_sight().contains(&paths[5]), "the pictures are on screen");
         view.take_focus();
         glib::timeout_future(A_MOMENT).await;
         Opened { window, view, paths }

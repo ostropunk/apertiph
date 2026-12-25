@@ -25,8 +25,9 @@ pub(super) enum ActionFor {
     /// Nothing yet: none of the `count` pictures it is for is in sight. This one is to be scrolled
     /// to.
     ScrollTo { path: PathBuf, count: usize },
-    /// Nothing yet: only `left` of the `chosen` pictures are in the list.
-    PartLeft { left: usize, chosen: usize },
+    /// Nothing yet: only `left` of the `chosen` pictures are in the list. If none of them is in sight,
+    /// this one is to be scrolled to.
+    PartLeft { left: usize, chosen: usize, scroll_to: Option<PathBuf> },
     /// Nothing: this one picture is chosen, and the focus is on another.
     FocusElsewhere { chosen: PathBuf, focused: PathBuf },
     /// Nothing: there is no picture that the user chose or moved to.
@@ -40,8 +41,8 @@ pub(super) struct InGrid<'a> {
     /// The picture or folder with the focus; None with the focus elsewhere.
     pub focused: Option<&'a Path>,
     pub is_folder_focused: bool,
-    /// Whether a picture can be seen.
-    pub is_in_sight: &'a dyn Fn(&Path) -> bool,
+    /// The pictures that can be seen.
+    pub in_sight: &'a HashSet<PathBuf>,
 }
 
 /// A picture or a sub-folder in the grid's list.
@@ -78,7 +79,7 @@ pub(super) struct Target {
     /// Files renamed or moved since the list was made: from, to.
     renamed: Vec<HashMap<PathBuf, PathBuf>>,
     /// The pictures that the user's own Delete took away since the list was made.
-    deleted: Vec<PathBuf>,
+    deleted: HashSet<PathBuf>,
     brought_back: Option<BroughtBack>,
 }
 
@@ -123,7 +124,7 @@ impl Target {
 
     /// The user's own Delete put these in the trash, all it was asked to.
     pub fn user_deleted(&mut self, paths: &[PathBuf]) {
-        self.deleted.extend_from_slice(paths);
+        self.deleted.extend(paths.iter().cloned());
     }
 
     /// Undo brought these back, from the trash or into the place shown.
@@ -170,7 +171,7 @@ impl Target {
         old: &[PathBuf],
         chosen: Vec<PathBuf>,
         new: &[Listed],
-        deleted: &[PathBuf],
+        deleted: &HashSet<PathBuf>,
     ) -> HashSet<PathBuf> {
         let in_new: HashSet<&Path> = new.iter().map(|l| l.path).collect();
         let has = |p: &PathBuf| in_new.contains(p.as_path());
@@ -235,18 +236,26 @@ impl Target {
     /// What an action is to do now. Told once that something is in the way, the user can do it by
     /// repeating it.
     pub fn action_for(&mut self, now: InGrid) -> ActionFor {
-        let InGrid { chosen, focused, is_folder_focused, is_in_sight } = now;
+        let InGrid { chosen, focused, is_folder_focused, in_sight } = now;
         if !chosen.is_empty() {
+            // The one to scroll to, if there is none to be seen.
+            let out_of_sight = || {
+                if chosen.iter().any(|p| in_sight.contains(p)) {
+                    return None;
+                }
+                let focused = focused.and_then(|f| chosen.iter().find(|p| p.as_path() == f));
+                Some(focused.unwrap_or(&chosen[0]).clone())
+            };
             if !self.gone.is_empty() {
                 let gone = std::mem::take(&mut self.gone).len();
-                return ActionFor::PartLeft { left: chosen.len(), chosen: chosen.len() + gone };
+                // Both at once: repeated, it is done.
+                let scroll_to = out_of_sight();
+                return ActionFor::PartLeft { left: chosen.len(), chosen: chosen.len() + gone, scroll_to };
             }
             if let ([one], Some(focused)) = (&chosen[..], focused.filter(|f| *f != chosen[0])) {
                 return ActionFor::FocusElsewhere { chosen: one.clone(), focused: focused.to_path_buf() };
             }
-            if !chosen.iter().any(|p| is_in_sight(p)) {
-                let focused = focused.and_then(|f| chosen.iter().find(|p| p.as_path() == f));
-                let path = focused.unwrap_or(&chosen[0]).clone();
+            if let Some(path) = out_of_sight() {
                 return ActionFor::ScrollTo { path, count: chosen.len() };
             }
             return ActionFor::These(chosen);
@@ -259,7 +268,7 @@ impl Target {
                     && self.focus() == Some(path) =>
             {
                 let path = path.to_path_buf();
-                if is_in_sight(&path) {
+                if in_sight.contains(&path) {
                     ActionFor::These(vec![path])
                 } else {
                     ActionFor::ScrollTo { path, count: 1 }
@@ -365,12 +374,13 @@ mod tests {
         }
 
         fn action(&mut self) -> ActionFor {
-            let out = &self.out_of_sight;
+            let is_seen = |p: &&PathBuf| !self.out_of_sight.contains(p);
+            let in_sight = self.list.iter().filter(is_seen).cloned().collect();
             self.target.action_for(InGrid {
                 chosen: self.chosen.clone(),
                 focused: self.focus.as_deref(),
                 is_folder_focused: self.focus.as_deref().is_some_and(is_folder),
-                is_in_sight: &|p| !out.iter().any(|o| o == p),
+                in_sight: &in_sight,
             })
         }
     }
@@ -476,13 +486,52 @@ mod tests {
         g.has("c d", "c");
         g.list_is("a d");
         g.has("d", "d");
-        assert_eq!(g.action(), ActionFor::PartLeft { left: 1, chosen: 3 });
+        assert_eq!(g.action(), ActionFor::PartLeft { left: 1, chosen: 3, scroll_to: None });
         assert_eq!(g.action(), these("d"));
         // A new choice is a whole one.
         g.choose("a d", "a");
         g.list_is("a");
         g.go_to("a");
         assert_eq!(g.action(), these("a"));
+    }
+
+    #[test]
+    fn a_part_out_of_sight_is_told_once() {
+        let mut g = Grid::of("a b c d");
+        g.choose("a b c", "b");
+        g.list_is("b c d");
+        g.out_of_sight = paths("b c");
+        let scroll_to = Some("b".into());
+        assert_eq!(g.action(), ActionFor::PartLeft { left: 2, chosen: 3, scroll_to });
+        // It was scrolled to.
+        g.out_of_sight.clear();
+        assert_eq!(g.action(), these("b c"));
+    }
+
+    /// The user went on before the list came without the pictures deleted: they stay where they are.
+    #[test]
+    fn after_a_delete_the_next_isnt_chosen_if_the_user_has_moved() {
+        let mut g = Grid::of("a b c d e");
+        g.go_to("b");
+        g.target.user_deleted(&paths("b"));
+        g.move_focus_to("e");
+        g.list_is("a c d e");
+        g.has("", "e");
+    }
+
+    #[test]
+    fn many_pictures_take_no_time() {
+        let names = |range: std::ops::Range<usize>| -> Vec<PathBuf> {
+            range.map(|i| format!("/pictures/of/somewhere/p{i:05}.jpg").into()).collect()
+        };
+        let (all, gone, left) = (names(0..40_000), names(0..20_000), names(20_000..40_000));
+        let mut target = Target::default();
+        target.user_chose(None, Some(&all[30_000]));
+        target.user_deleted(&gone);
+        let start = std::time::Instant::now();
+        target.list_changes(&listed(&all), gone, &listed(&left));
+        // (A twentieth of it, and minutes if each is looked for among all the others.)
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]
@@ -601,7 +650,7 @@ mod tests {
         // (`user_deleted` isn't told of it.)
         g.list_is("a c d");
         g.has("c", "c");
-        assert_eq!(g.action(), ActionFor::PartLeft { left: 1, chosen: 2 });
+        assert_eq!(g.action(), ActionFor::PartLeft { left: 1, chosen: 2, scroll_to: None });
     }
 
     /// Delete, Right, Delete, Undo, Undo: the choice and the focus were on two pictures.

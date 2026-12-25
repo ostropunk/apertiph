@@ -54,11 +54,11 @@ fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
         let _keyboard = Keyboard::new();
         for _ in 0..100 {
             glib::timeout_future(Duration::from_millis(100)).await;
-            if window.library.is_in_sight(&paths[5]) && window.window.is_active() {
+            if window.library.pictures_in_sight().contains(&paths[5]) && window.window.is_active() {
                 break;
             }
         }
-        assert!(window.library.is_in_sight(&paths[5]), "the pictures are on screen");
+        assert!(window.library.pictures_in_sight().contains(&paths[5]), "the pictures are on screen");
         assert!(window.window.is_active(), "the window has the keyboard");
         glib::timeout_future(A_MOMENT).await;
         let keys = AtTheKeys { window, paths };

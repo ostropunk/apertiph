@@ -322,20 +322,20 @@ impl LibraryView {
         (0..self.pictures.n_items()).find(|&i| self.pictures.item(i).is_some_and(is_it))
     }
 
-    /// Whether at least half of a picture can be seen (or as much as the grid has room for).
-    pub(super) fn is_in_sight(&self, path: &Path) -> bool {
-        let cells = self.cells.borrow();
-        let is_it =
-            |item: &gtk::ListItem| item.item().and_then(|o| picture_of(&o)).is_some_and(|p| p.path == path);
-        let Some(cell) = cells.iter().filter_map(|c| c.upgrade()).find(is_it).and_then(|i| i.child()) else {
-            return false;
-        };
-        let Some(bounds) = cell.compute_bounds(&self.grid).filter(|_| cell.is_mapped()) else {
-            return false;
-        };
+    /// The pictures of which at least half can be seen (or as much as the grid has room for).
+    pub(super) fn pictures_in_sight(&self) -> HashSet<PathBuf> {
         let height = self.grid.height() as f32;
-        let seen = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
-        seen >= bounds.height().min(height) / 2.0
+        let is_in_sight = |cell: gtk::Widget| {
+            let Some(bounds) = cell.compute_bounds(&self.grid).filter(|_| cell.is_mapped()) else {
+                return false;
+            };
+            let seen = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
+            seen >= bounds.height().min(height) / 2.0
+        };
+        let cells = self.cells.borrow();
+        let in_sight =
+            cells.iter().filter_map(|c| c.upgrade()).filter(|i| i.child().is_some_and(is_in_sight));
+        in_sight.filter_map(|i| i.item()).filter_map(|o| picture_of(&o)).map(|p| p.path).collect()
     }
 
     // --- actions -------------------------------------------------------------------------
@@ -351,7 +351,7 @@ impl LibraryView {
             chosen,
             focused: focused.as_ref().map(Shown::path),
             is_folder_focused: matches!(focused, Some(Shown::Folder(_))),
-            is_in_sight: &|p| self.is_in_sight(p),
+            in_sight: &self.pictures_in_sight(),
         });
         match action {
             ActionFor::These(paths) => {
@@ -362,23 +362,33 @@ impl LibraryView {
                 Ok(paths)
             }
             ActionFor::ScrollTo { path, count } => {
-                self.split.set_show_content(true);
-                if let Some(place) = self.place_in_grid(&path) {
-                    self.grid.grab_focus();
-                    self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
-                }
-                self.window.set_focus_visible(true);
+                self.bring_into_sight(&path);
                 Err(match count {
                     1 => t!("marks.wasnt_in_sight", name = name_of(&path)),
                     _ => tn!("marks.none_in_sight", count),
                 })
             }
-            ActionFor::PartLeft { left, chosen } => Err(tn!("marks.part_left", left, chosen = chosen)),
+            ActionFor::PartLeft { left, chosen, scroll_to } => {
+                if let Some(path) = scroll_to {
+                    self.bring_into_sight(&path);
+                }
+                Err(tn!("marks.part_left", left, chosen = chosen))
+            }
             ActionFor::FocusElsewhere { chosen, focused } => {
                 Err(t!("marks.focus_elsewhere", chosen = name_of(&chosen), focused = name_of(&focused)))
             }
             ActionFor::Nothing => Err(t!("marks.choose_first")),
         }
+    }
+
+    /// Scrolls to a picture, which gets the focus; the sidebar gives way if it covers the grid.
+    fn bring_into_sight(&self, path: &Path) {
+        self.split.set_show_content(true);
+        if let Some(place) = self.place_in_grid(path) {
+            self.grid.grab_focus();
+            self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
+        }
+        self.window.set_focus_visible(true);
     }
 
     // --- the page ------------------------------------------------------------------------

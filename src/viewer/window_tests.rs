@@ -1,6 +1,7 @@
 //! What the viewer's tests in a window share (see `testutil::in_a_window`).
 
 use super::*;
+use crate::testutil::{TempDir, in_a_window};
 
 /// A viewer showing the first of `count` pictures made in `folder`.
 pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Viewer>, Vec<PathBuf>) {
@@ -24,4 +25,30 @@ pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Vi
         glib::timeout_future(Duration::from_millis(20)).await;
     }
     (viewer, files)
+}
+
+/// Thousands of files renamed or deleted, with the list still open: each is looked up, not looked for.
+#[test]
+fn window_viewer_many_files_change_in_no_time() {
+    let folder = TempDir::new("many");
+    in_a_window(async move |app| {
+        let (v, shown) = open(app, folder.path(), 1).await;
+        let named = |name: &str, i: usize| PathBuf::from(format!("/pictures/of/somewhere/{name}{i:05}.jpg"));
+        let many = |name: &'static str| (0..20_000).map(move |i| named(name, i));
+        v.files.borrow_mut().extend(many("a"));
+        let start = Instant::now();
+        let moved: Vec<(PathBuf, PathBuf)> = many("a").zip(many("b")).take(10_000).collect();
+        v.files_changed(&moved, &[]);
+        assert_eq!(v.files.borrow()[1], named("b", 0));
+        // The one shown goes along with its new name, and the one before it goes.
+        v.index.set(5);
+        v.files_changed(&[(named("b", 4), named("c", 4))], &[named("b", 0)]);
+        assert_eq!((v.index.get(), v.current()), (4, Some(named("c", 4))));
+        v.files_changed(&[], &many("b").take(10_000).collect::<Vec<_>>());
+        // (Of the first ten thousand the renamed one is left.)
+        assert_eq!(v.files.borrow().len(), 1 + 1 + 10_000);
+        assert_eq!(v.files.borrow()[0], shown[0]);
+        eprintln!("{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    });
 }

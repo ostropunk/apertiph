@@ -17,7 +17,7 @@ mod zooming;
 pub use slideshow::slideshow_menu;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -568,21 +568,23 @@ impl Viewer {
     /// Snaps moved, renamed or trashed files: the list follows.
     fn files_changed(self: &Rc<Self>, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf]) {
         let current = self.current();
+        // (Of many, each is looked up, not looked for.)
+        let moved: HashMap<&PathBuf, &PathBuf> = moved.iter().map(|(from, to)| (from, to)).collect();
+        let removed: HashSet<&PathBuf> = removed.iter().collect();
         let mut files = self.files.borrow_mut();
-        for (from, to) in moved {
-            for f in files.iter_mut().filter(|f| *f == from) {
-                *f = to.clone();
+        for f in files.iter_mut() {
+            if let Some(to) = moved.get(f) {
+                *f = to.to_path_buf();
             }
         }
         let before = files.len();
         files.retain(|f| !removed.contains(f));
         let gone_current = current.as_ref().is_some_and(|c| removed.contains(c));
         // Keep the place: the picture after a trashed one takes its index.
+        let current_now = current.as_ref().map(|c| moved.get(c).copied().unwrap_or(c));
         let index = files
             .iter()
-            .position(|f| {
-                current.as_ref().is_some_and(|c| c == f || moved.iter().any(|(a, b)| a == c && b == f))
-            })
+            .position(|f| Some(f) == current_now)
             .unwrap_or(self.index.get().min(files.len().saturating_sub(1)));
         let changed = before != files.len() || !moved.is_empty();
         drop(files);
@@ -590,8 +592,8 @@ impl Viewer {
             return;
         }
         self.index.set(index);
-        self.cache.borrow_mut().retain(|k, _| !removed.contains(k) && !moved.iter().any(|(a, _)| a == k));
-        if gone_current || moved.iter().any(|(a, _)| Some(a) == current.as_ref()) {
+        self.cache.borrow_mut().retain(|k, _| !removed.contains(k) && !moved.contains_key(k));
+        if gone_current || current.as_ref().is_some_and(|c| moved.contains_key(c)) {
             if self.files.borrow().is_empty() {
                 self.nav.pop();
             } else if self.nav.visible_page().as_ref() == Some(&self.page) {
