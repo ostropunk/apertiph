@@ -7,8 +7,8 @@ use super::target::{ActionFor, Choice, InGrid, Listed};
 use super::*;
 use crate::fsx::name_of;
 
-/// A frame is made within this (µs).
-const FRAME_TAKES: i64 = 200_000;
+/// GTK may move the focus until this many frames have begun after a change of the list.
+const FRAMES_TO_SETTLE: u32 = 3;
 
 /// A new layout is waited for no longer than this.
 const MOST_FRAMES: u32 = 30;
@@ -27,8 +27,8 @@ enum Side {
 pub(super) struct Watch {
     /// The grid's list is changing: GTK moves the focus and the choice, not the user.
     is_list_changing: Cell<bool>,
-    /// The window's frame when it last changed: GTK may move the focus until the next is made.
-    list_changed_at: Cell<i64>,
+    /// How many frames it still takes to settle.
+    frames_to_settle: Cell<u32>,
     /// The next list is of another place.
     is_place_new: Cell<bool>,
     /// The user changed the choice, or the focus came to where it may not belong: `settle` sees
@@ -208,22 +208,28 @@ impl LibraryView {
         if self.focused_item().is_some() || is_place_new || is_choice_moved || is_focus_lost {
             self.focus_target();
         }
-        self.watch.list_changed_at.set(self.frame());
+        self.wait_for_list_to_settle();
         self.watch.is_list_changing.set(false);
         self.refresh_marks();
         self.update_controls();
     }
 
-    /// The number of the window's latest frame.
-    fn frame(&self) -> i64 {
-        self.window.frame_clock().map_or(0, |c| c.frame_counter())
+    fn wait_for_list_to_settle(&self) {
+        if self.watch.frames_to_settle.replace(FRAMES_TO_SETTLE) > 0 {
+            return;
+        }
+        let weak = self.itself.clone();
+        self.window.add_tick_callback(move |_, _| {
+            let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let left = v.watch.frames_to_settle.get() - 1;
+            v.watch.frames_to_settle.set(left);
+            if left > 0 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        });
     }
 
     /// GTK may be moving the focus after a change of the list.
-    fn has_list_just_changed(&self) -> bool {
-        let frames = self.frame() - self.watch.list_changed_at.get();
-        let since = self.window.frame_clock().map_or(0, |c| glib::monotonic_time() - c.frame_time());
-        frames <= 0 || frames <= 2 && since < FRAME_TAKES
+    pub(super) fn has_list_just_changed(&self) -> bool {
+        self.watch.frames_to_settle.get() > 0
     }
 
     // --- the focus -----------------------------------------------------------------------

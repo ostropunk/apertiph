@@ -343,3 +343,33 @@ fn keys_that_open_a_menu_choose_its_picture() {
         }
     });
 }
+
+/// Undo pressed in its message: the message goes, and the keys go on in the grid.
+#[test]
+fn keys_go_on_after_a_message() {
+    at_the_keys(async |k| {
+        k.choose(3).await;
+        k.press("Delete").await;
+        k.press("Return").await;
+        assert_eq!(k.gone(), [3]);
+        let is_undo = |w: &gtk::Widget| {
+            let button = w.downcast_ref::<gtk::Button>().filter(|b| b.is_mapped());
+            button.is_some_and(|b| b.label().as_deref() == Some(&t!("undo.undo")))
+        };
+        find(k.window.window.upcast_ref(), &is_undo).expect("a button Undo").grab_focus();
+        glib::timeout_future(A_MOMENT).await;
+        k.hold("Return").await;
+        assert!(k.gone().is_empty() && !k.window.viewer.showing());
+        k.wtype("-M ctrl -k 3 -m ctrl").await;
+        assert_eq!(library::marks(&k.view().conn, &k.paths[3]).unwrap().unwrap().rating, 3);
+        k.press("Right").await;
+        assert_eq!(k.view().selected_paths(), [k.paths[4].clone()]);
+        // Another message takes that one's place: the focus is back at once, not when it has faded.
+        k.wtype("-M ctrl -k 2 -m ctrl").await;
+        find(k.window.window.upcast_ref(), &is_undo).expect("a button Undo").grab_focus();
+        glib::timeout_future(A_MOMENT).await;
+        k.window.organiser.tell("Something else");
+        glib::timeout_future(Duration::from_millis(100)).await;
+        assert!(k.focus().is_some_and(|f| f.is_ancestor(&k.view().page)));
+    });
+}
