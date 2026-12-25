@@ -104,7 +104,7 @@ What a picture would take in memory is counted from its header before any of it 
 | its decoder, pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
 | a frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
 | an animation kept whole | 256 MiB of frames | a longer one plays too: its frames are read, one ahead, while it plays |
-| pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait |
+| pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait, first come, first served; the pictures the user waits for (the viewer's, one being rotated) go before thumbnails and exports, each of which lets fewer than 64 pass |
 | a neighbour kept ready in the viewer | 512 MiB (134 megapixels) | a bigger one is read when it is shown |
 
 A picture over a limit says so in the viewer and has the plain icon in the grid. Turning a file

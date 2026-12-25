@@ -1,5 +1,6 @@
 //! Turning a picture file into pixels, on a worker thread.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -63,22 +64,88 @@ const MAX_DECODER: u64 = 2048 * MIB;
 const MAX_FRAME: u64 = 256 * MIB;
 /// An animation up to this size is kept whole; of a longer one the frames are read while it plays.
 const MAX_KEPT_FRAMES: u64 = 256 * MIB;
-/// What all pictures being decoded at once may take together. The others wait.
+/// What all pictures being decoded at once may take together. The others wait, first come, first
+/// served.
 const MAX_AT_ONCE: u64 = 2048 * MIB;
 /// What a frame takes besides its pixels, about.
 const FRAME_EXTRA: u64 = 4096;
 
-/// What pictures being decoded take now, by what they claim.
-static TAKEN: Mutex<u64> = Mutex::new(0);
-static FREED: Condvar = Condvar::new();
+/// A picture in the background lets fewer than this many later ones that the user waits for go
+/// before it. (Not any number: then it could wait for ever.)
+const HEAD_START: u64 = 64;
+
+/// Whether the user looks at an empty place until the picture is read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Priority {
+    /// The viewer's pictures, and one being rotated.
+    UserWaits,
+    /// Thumbnails and exports.
+    Background,
+}
+
+/// The memory that all pictures being decoded share.
+struct SharedMemory {
+    queue: Mutex<MemoryQueue>,
+    changed: Condvar,
+}
+
+struct MemoryQueue {
+    /// What the pictures being decoded now take, in bytes, by what they claim.
+    taken: u64,
+    /// How many have asked so far.
+    asked: u64,
+    /// Those that wait, the next one first: where each stands, and its own number.
+    waiting: BTreeSet<(u64, u64)>,
+}
+
+static MEMORY: SharedMemory = SharedMemory::new();
 
 /// Memory for decoding one picture, for as long as it is held.
-pub struct Room(u64);
+pub struct Room {
+    memory: &'static SharedMemory,
+    bytes: u64,
+}
 
 impl Drop for Room {
     fn drop(&mut self) {
-        *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
-        FREED.notify_all();
+        self.memory.lock().taken -= self.bytes;
+        self.memory.changed.notify_all();
+    }
+}
+
+impl SharedMemory {
+    const fn new() -> SharedMemory {
+        let queue = MemoryQueue { taken: 0, asked: 0, waiting: BTreeSet::new() };
+        SharedMemory { queue: Mutex::new(queue), changed: Condvar::new() }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryQueue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits for its turn, and then until `bytes` are free.
+    fn wait_for(&'static self, bytes: u64, priority: Priority) -> Room {
+        let mut queue = self.lock();
+        queue.asked += 1;
+        let number = queue.asked;
+        let place = match priority {
+            Priority::UserWaits => number,
+            Priority::Background => number + HEAD_START,
+        };
+        queue.waiting.insert((place, number));
+        // One alone always goes. Only the first in the queue may: a small picture that slipped past
+        // a big one each time would keep the big one waiting for ever.
+        while queue.waiting.first() != Some(&(place, number))
+            || (queue.taken > 0 && queue.taken + bytes > MAX_AT_ONCE)
+        {
+            queue = self.changed.wait(queue).unwrap_or_else(|e| e.into_inner());
+        }
+        queue.waiting.remove(&(place, number));
+        queue.taken += bytes;
+        drop(queue);
+        // There may be room for the next one too.
+        self.changed.notify_all();
+        Room { memory: self, bytes }
     }
 }
 
@@ -92,18 +159,11 @@ fn too_large(w: u32, h: u32) -> String {
 
 /// Waits until there is room for a picture of this size, `decoder` the bytes its decoder needs
 /// besides. An error for one that is too large at any time.
-pub fn room_for(w: u32, h: u32, decoder: u64) -> Result<Room, String> {
+pub fn room_for(w: u32, h: u32, decoder: u64, priority: Priority) -> Result<Room, String> {
     if pixel_bytes(w, h) > MAX_PIXELS || decoder > MAX_DECODER {
         return Err(too_large(w, h));
     }
-    let bytes = pixel_bytes(w, h) + decoder;
-    let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
-    // One alone always goes.
-    while *taken > 0 && *taken + bytes > MAX_AT_ONCE {
-        taken = FREED.wait(taken).unwrap_or_else(|e| e.into_inner());
-    }
-    *taken += bytes;
-    Ok(Room(bytes))
+    Ok(MEMORY.wait_for(pixel_bytes(w, h) + decoder, priority))
 }
 
 /// The same limits for a decoder of the image crate, which counts what it takes itself.
@@ -124,7 +184,7 @@ fn still_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
 pub fn room_for_file(path: &Path) -> Result<Room, String> {
     let decoder = still_decoder(path)?;
     let (w, h) = decoder.dimensions();
-    room_for(w, h, decoder.total_bytes())
+    room_for(w, h, decoder.total_bytes(), Priority::UserWaits)
 }
 
 // --- decoding ------------------------------------------------------------------------------
@@ -178,29 +238,34 @@ fn frame(f: image::Frame) -> Frame {
 /// Reads the whole picture: every frame of an animation (of a long one the first, see
 /// [`Decoded::long`]), a still picture turned the way its camera says (EXIF orientation).
 pub fn decode(path: &Path) -> Result<Decoded, String> {
-    read(path, MAX_KEPT_FRAMES)
+    read(path, MAX_KEPT_FRAMES, Priority::UserWaits)
 }
 
 /// Reads the picture, of an animation only the first frame.
 pub fn decode_first(path: &Path) -> Result<RgbaImage, String> {
-    read(path, 0)?.frames.into_iter().next().map(|f| f.image).ok_or_else(|| t!("decode.no_frames"))
+    read(path, 0, Priority::Background)?
+        .frames
+        .into_iter()
+        .next()
+        .map(|f| f.image)
+        .ok_or_else(|| t!("decode.no_frames"))
 }
 
 /// `keep`: the most an animation's frames may take; if they take more, the first is given.
-fn read(path: &Path, keep: u64) -> Result<Decoded, String> {
+fn read(path: &Path, keep: u64, priority: Priority) -> Result<Decoded, String> {
     // Those the image crate doesn't read: HEIC/AVIF (libheif), camera RAW (its preview, LibRaw).
     let still = |image, format| Decoded { frames: vec![Frame { image, delay_ms: 0 }], format, long: false };
     if let Some(kind) = crate::heif::kind(path) {
-        return crate::heif::decode(path).map(|img| still(img, Some(kind)));
+        return crate::heif::decode(path, priority).map(|img| still(img, Some(kind)));
     }
     if crate::raw::is_raw(path) {
-        return crate::raw::decode(path).map(|img| still(img, Some(raw_name(path))));
+        return crate::raw::decode(path, priority).map(|img| still(img, Some(raw_name(path))));
     }
     let image_format = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?.format();
     let format = image_format.map(format_name);
     if let Some(Animation { size: (w, h), frames: all }) = animation(path, image_format)? {
         let each = pixel_bytes(w, h) + FRAME_EXTRA;
-        let _room = room_for(w, h, keep.max(2 * each))?;
+        let _room = room_for(w, h, keep.max(2 * each), priority)?;
         let mut frames: Vec<Frame> = vec![];
         let mut long = false;
         for f in all {
@@ -220,7 +285,7 @@ fn read(path: &Path, keep: u64) -> Result<Decoded, String> {
     }
     let mut decoder = still_decoder(path)?;
     let (w, h) = decoder.dimensions();
-    let _room = room_for(w, h, decoder.total_bytes())?;
+    let _room = room_for(w, h, decoder.total_bytes(), priority)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
     img.apply_orientation(orientation);
@@ -324,6 +389,60 @@ pub(crate) mod tests {
 
     fn blueish(p: &Rgba<u8>) -> bool {
         p[2] > 180 && p[0] < 80
+    }
+
+    /// Asks for `bytes` on a thread of its own, and waits until that stands in the queue. Its number
+    /// goes to `served` when it gets them.
+    fn ask(
+        memory: &'static SharedMemory,
+        served: &std::sync::mpsc::Sender<usize>,
+        number: usize,
+        bytes: u64,
+        priority: Priority,
+    ) {
+        let (served, waiting_before) = (served.clone(), memory.lock().waiting.len());
+        std::thread::spawn(move || {
+            let _room = memory.wait_for(bytes, priority);
+            served.send(number).unwrap();
+        });
+        while memory.lock().waiting.len() == waiting_before {
+            std::thread::yield_now();
+        }
+    }
+
+    fn new_memory() -> &'static SharedMemory {
+        Box::leak(Box::new(SharedMemory::new()))
+    }
+
+    /// First come, first served, though a small one would fit beside those being decoded; and what
+    /// the user waits for goes before the background.
+    #[test]
+    fn waiting_pictures_are_served_in_order() {
+        let (memory, (served, order)) = (new_memory(), std::sync::mpsc::channel());
+        let first = memory.wait_for(MAX_AT_ONCE / 2, Priority::Background);
+        ask(memory, &served, 1, MAX_AT_ONCE, Priority::Background);
+        ask(memory, &served, 2, 1, Priority::Background);
+        ask(memory, &served, 3, MAX_AT_ONCE, Priority::UserWaits);
+        let early = order.recv_timeout(std::time::Duration::from_millis(200));
+        assert!(early.is_err(), "{early:?} didn't wait");
+        drop((first, served));
+        assert_eq!(order.iter().collect::<Vec<_>>(), [3, 1, 2]);
+        assert_eq!(memory.lock().taken, 0);
+    }
+
+    /// However many the user goes through, the background gets its turn.
+    #[test]
+    fn no_picture_waits_for_ever() {
+        let (memory, (served, order)) = (new_memory(), std::sync::mpsc::channel());
+        let first = memory.wait_for(MAX_AT_ONCE, Priority::Background);
+        ask(memory, &served, 0, MAX_AT_ONCE, Priority::Background);
+        let ahead = HEAD_START as usize;
+        for number in 1..=ahead + 5 {
+            ask(memory, &served, number, MAX_AT_ONCE, Priority::UserWaits);
+        }
+        drop((first, served));
+        let order: Vec<usize> = order.iter().collect();
+        assert_eq!(order.iter().position(|&number| number == 0), Some(ahead - 1), "{order:?}");
     }
 
     #[test]
@@ -495,8 +614,8 @@ pub(crate) mod tests {
     /// The limits leave room for what cameras make: 151 megapixels, 16 bits a colour.
     #[test]
     fn a_big_cameras_picture_fits() {
-        assert!(room_for(14_204, 10_652, 14_204 * 10_652 * 6).is_ok());
-        assert!(room_for(16_320, 12_240, 16_320 * 12_240 * 3).is_ok());
+        assert!(room_for(14_204, 10_652, 14_204 * 10_652 * 6, Priority::Background).is_ok());
+        assert!(room_for(16_320, 12_240, 16_320 * 12_240 * 3, Priority::Background).is_ok());
         let d = TempDir::new("big");
         let p = d.path().join("a.png");
         image::GrayImage::new(12_000, 8_500).save(&p).unwrap();
@@ -509,7 +628,7 @@ pub(crate) mod tests {
         let d = TempDir::new("long");
         let p = d.path().join("a.gif");
         long_gif(&p, 500, 500, 40); // 38 MiB of frames
-        let out = read(&p, 10 * MIB).unwrap();
+        let out = read(&p, 10 * MIB, Priority::Background).unwrap();
         assert!(out.long && out.bytes() <= 10 * MIB, "{} bytes", out.bytes());
         assert_eq!(out.frames.len(), 1);
         assert_eq!(decode_first(&p).unwrap().dimensions(), (500, 500));

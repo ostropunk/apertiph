@@ -7,6 +7,8 @@ use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder, RgbaImage};
 
+use crate::decode::Priority;
+
 /// File name endings of camera RAW files.
 pub const EXTENSIONS: &[&str] = &[
     "3fr", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "iiq", "kdc", "mef", "mos", "mrw", "nef", "nrw",
@@ -173,13 +175,13 @@ fn raw_orientation(path: &Path) -> Option<image::metadata::Orientation> {
 }
 
 /// The camera's preview of the RAW file, the right way up.
-pub fn decode(path: &Path) -> Result<RgbaImage, String> {
+pub fn decode(path: &Path, priority: Priority) -> Result<RgbaImage, String> {
     let img = match preview(path)? {
         Preview::Jpeg(bytes) => {
             let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
                 .map_err(|e| e.to_string())?;
             let (w, h) = dec.dimensions();
-            let _room = crate::decode::room_for(w, h, dec.total_bytes())?;
+            let _room = crate::decode::room_for(w, h, dec.total_bytes(), priority)?;
             let own = dec.orientation().ok().filter(|o| *o != image::metadata::Orientation::NoTransforms);
             let mut img = DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
             if let Some(o) = own.or_else(|| raw_orientation(path)) {
@@ -188,7 +190,7 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
             img
         }
         Preview::Rgb { width, height, data } => {
-            let _room = crate::decode::room_for(width, height, data.len() as u64)?;
+            let _room = crate::decode::room_for(width, height, data.len() as u64, priority)?;
             let rgb =
                 image::RgbImage::from_raw(width, height, data).ok_or_else(|| t!("decode.broken_preview"))?;
             let mut img = DynamicImage::ImageRgb8(rgb);
@@ -217,7 +219,7 @@ mod tests {
         let mut n = 0;
         for f in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| is_raw(p)) {
             let t = std::time::Instant::now();
-            let img = decode(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let img = decode(&f, Priority::Background).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
             let (w, h) = img.dimensions();
             eprintln!("{}: {w} × {h} in {:?}", f.display(), t.elapsed());
             assert!(w.max(h) >= 1000, "{}: a small preview", f.display());

@@ -6,6 +6,8 @@ use std::path::Path;
 use image::RgbaImage;
 use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
+use crate::decode::Priority;
+
 /// The brands of HEIF files with still pictures in them (ISO/IEC 23008-12, AV1 Image File Format).
 const BRANDS: &[&[u8; 4]] =
     &[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"];
@@ -28,7 +30,7 @@ pub fn kind(path: &Path) -> Option<&'static str> {
 }
 
 /// The file's main picture, the right way up.
-pub fn decode(path: &Path) -> Result<RgbaImage, String> {
+pub fn decode(path: &Path, priority: Priority) -> Result<RgbaImage, String> {
     let err = |e: libheif_rs::HeifError| e.to_string();
     let name = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
     let ctx = HeifContext::read_from_file(name).map_err(err)?;
@@ -37,6 +39,7 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
         handle.width(),
         handle.height(),
         handle.width() as u64 * handle.height() as u64 * 4,
+        priority,
     )?;
     let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(err)?;
     let planes = img.planes();
@@ -91,7 +94,7 @@ pub(crate) mod tests {
                 continue;
             }
             assert_eq!(kind(&p), Some(kind_want));
-            let out = decode(&p).unwrap();
+            let out = decode(&p, Priority::Background).unwrap();
             assert_eq!(out.dimensions(), (64, 32));
             let (l, r) = (out.get_pixel(4, 16), out.get_pixel(60, 16));
             assert!(l[0] > 180 && l[2] < 80 && r[2] > 180 && r[0] < 80, "{kind_want}: {l:?} {r:?}");
