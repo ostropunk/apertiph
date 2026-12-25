@@ -340,3 +340,58 @@ fn window_grid_in_little_room() {
         o.window.destroy();
     });
 }
+
+/// A folder is added, and the user goes on working while it is read: the choice stays.
+#[test]
+fn window_grid_choice_made_during_a_scan_stays() {
+    let folder = TempDir::new("grid");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let (first, second) = (path.join("first"), path.join("second"));
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        for i in 0..5 {
+            image::RgbImage::new(30, 20).save(second.join(format!("q{i}.png"))).unwrap();
+        }
+        let o = Opened::new(app, &first, 1200).await;
+        let (view, paths) = (&o.view, &o.paths);
+        // From a sub-folder's place, so that it is another one that comes.
+        let has_second = || library::folder_node(&view.conn, &second).unwrap().is_some_and(|n| n.count == 5);
+        view.set_sort(library::Sort { by: library::SortBy::Name, reverse: true });
+        view.show_view(View::Recent, "Recent".into());
+        glib::timeout_future(A_MOMENT).await;
+        view.add_root(second.clone());
+        assert_eq!(view.current.borrow().0, View::All);
+        view.grid_sel.select_item(view.place_in_grid(&paths[37]).unwrap(), true);
+        for _ in 0..100 {
+            glib::timeout_future(Duration::from_millis(100)).await;
+            if has_second() && view.pictures.n_items() == 45 {
+                break;
+            }
+        }
+        assert_eq!(view.pictures.n_items(), 45, "the new ones are there");
+        glib::timeout_future(A_MOMENT).await;
+        o.assert_all_on(&paths[37]);
+
+        // Removed: the place shown goes, and in the one that comes instead nothing is acted on.
+        view.show_folder(&second).unwrap();
+        glib::timeout_future(A_MOMENT).await;
+        o.choose(2);
+        view.confirm_remove();
+        glib::timeout_future(A_MOMENT).await;
+        o.press(&t!("library.remove")).await;
+        for _ in 0..50 {
+            glib::timeout_future(Duration::from_millis(100)).await;
+            if view.pictures.n_items() == 40 {
+                break;
+            }
+        }
+        assert_eq!(view.current.borrow().0, View::Folder(first.clone()));
+        assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));
+        o.choose(7);
+        glib::timeout_future(A_MOMENT).await;
+        let seventh = view.selected_paths();
+        o.assert_all_on(&seventh[0]);
+        o.window.destroy();
+    });
+}

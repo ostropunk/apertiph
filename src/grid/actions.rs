@@ -217,8 +217,10 @@ impl LibraryView {
     }
 
     pub(super) fn add_root(&self, path: PathBuf) {
-        // Afterwards, all pictures: the new ones among them.
+        // All pictures: the new ones come among them as they are found. The place shows at once, so
+        // that what the user chooses meanwhile is chosen in it.
         self.go_to_place(View::All, t!("place.all"));
+        self.refresh();
         self.scanner.send(Command::AddRoot(path));
     }
 
@@ -301,7 +303,7 @@ impl LibraryView {
                 return;
             }
             let Some(v) = weak.upgrade() else { return };
-            v.go_to_place(View::All, t!("place.all"));
+            // (Another place shows once it is gone: see `refresh`.)
             v.scanner.send(Command::RemoveRoot(node.path));
         });
     }
