@@ -491,22 +491,23 @@ impl LibraryView {
         // where it is scrolled to, and what is selected) alone.
         let same = old.len() == items.len() && old.iter().zip(&items).all(|(o, it)| o.as_ref() == Some(it));
         if !same {
-            // Marks changed in place: swap only the changed items, so the selection stays.
+            // Marks changed in place: only the changed items, so the selection and the focus stay.
             let same_things = old.len() == items.len()
                 && old.iter().zip(&items).all(|(o, it)| o.as_ref().is_some_and(|o| o.same_thing(it)));
             if same_things {
-                let selected: Vec<u32> = {
-                    let sel = self.grid_sel.selection();
-                    (0..sel.size()).map(|i| sel.nth(i as u32)).collect()
-                };
                 for (i, (o, it)) in old.iter().zip(&items).enumerate() {
-                    if o.as_ref() != Some(it) {
-                        self.pictures.splice(i as u32, 1, &[it.clone().object()]);
+                    if o.as_ref() == Some(it) {
+                        continue;
+                    }
+                    let i = i as u32;
+                    match (it, self.pictures.item(i).and_downcast::<glib::BoxedAnyObject>()) {
+                        // In its item, without telling the list: that costs the more, the more
+                        // there are (seconds for 5,000 pictures).
+                        (Shown::Picture(p), Some(item)) => drop(item.replace(p.clone())),
+                        _ => self.pictures.splice(i, 1, &[it.clone().object()]),
                     }
                 }
-                for i in selected {
-                    self.grid_sel.select_item(i, false);
-                }
+                self.refresh_marks();
             } else {
                 let objects: Vec<glib::BoxedAnyObject> = items.iter().cloned().map(Shown::object).collect();
                 self.pictures.splice(0, self.pictures.n_items(), &objects);

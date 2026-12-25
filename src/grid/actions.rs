@@ -201,8 +201,13 @@ impl LibraryView {
     }
 
     pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
+        self.first_selected(u64::MAX)
+    }
+
+    /// The first `n` of the pictures chosen.
+    fn first_selected(&self, n: u64) -> Vec<PathBuf> {
         let sel = self.grid_sel.selection();
-        (0..sel.size())
+        (0..sel.size().min(n))
             .filter_map(|i| self.pictures.item(sel.nth(i as u32)))
             .filter_map(|o| picture_of(&o))
             .map(|p| p.path)
@@ -329,7 +334,8 @@ impl LibraryView {
             }
             _ => None,
         };
-        let misnamed = chosen && crate::organise::any_misnamed(&self.selected_paths());
+        let misnamed =
+            chosen && crate::organise::any_misnamed(&self.first_selected(crate::organise::LOOKED_AT as u64));
         let state = MenuState { chosen, misnamed, in_album: self.in_album(), pictures, folder };
         if *self.menu_state.borrow() != state {
             self.menu_button.set_menu_model(Some(&build::content_menu(&state)));

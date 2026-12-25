@@ -3,6 +3,16 @@
 use super::*;
 use crate::fsx::name_of;
 
+fn small_icon(name: &str) -> gtk::Image {
+    gtk::Image::builder().icon_name(name).pixel_size(12).build()
+}
+
+fn clear(marks: &gtk::Box) {
+    while let Some(c) = marks.first_child() {
+        marks.remove(&c);
+    }
+}
+
 impl LibraryView {
     pub(super) fn setup_grid_factory(self: &Rc<Self>, factory: &gtk::SignalListItemFactory) {
         let weak = Rc::downgrade(self);
@@ -112,10 +122,6 @@ impl LibraryView {
             let Some(obj) = item.item() else { return };
             let b = item.child().and_downcast::<gtk::Box>().unwrap();
             let (picture, tiles, label, marks) = parts(&b);
-            while let Some(c) = marks.first_child() {
-                marks.remove(&c);
-            }
-            let icon = |name: &str| gtk::Image::builder().icon_name(name).pixel_size(12).build();
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
             item.set_selectable(folder_of(&obj).is_none());
             if let Some(folder) = folder_of(&obj) {
@@ -124,7 +130,8 @@ impl LibraryView {
                 tiles.set_visible(true);
                 let name = name_of(&folder.path);
                 label.set_label(&name);
-                marks.append(&icon("snaps-folder-symbolic"));
+                clear(&marks);
+                marks.append(&small_icon("snaps-folder-symbolic"));
                 item.set_accessible_label(&t!(
                     "cell.folder_spoken",
                     name = name,
@@ -144,13 +151,7 @@ impl LibraryView {
             let name = name_of(&pic.path);
             label.set_label(&name);
             picture.set_alternative_text(Some(&name));
-            if pic.favourite {
-                marks.append(&icon("snaps-heart-symbolic"));
-            }
-            for _ in 0..pic.rating {
-                marks.append(&icon("snaps-star-symbolic"));
-            }
-            item.set_accessible_label(&v.spoken(&pic));
+            v.show_marks(item, &marks, &pic);
             v.show_thumb(&picture, &pic.path, item.position());
         });
         let weak = Rc::downgrade(self);
@@ -196,6 +197,27 @@ impl LibraryView {
                 f(files, pos as usize);
             }
         });
+    }
+
+    /// A picture's heart and stars, on screen and spoken.
+    fn show_marks(&self, item: &gtk::ListItem, marks: &gtk::Box, pic: &Picture) {
+        clear(marks);
+        if pic.favourite {
+            marks.append(&small_icon("snaps-heart-symbolic"));
+        }
+        for _ in 0..pic.rating {
+            marks.append(&small_icon("snaps-star-symbolic"));
+        }
+        item.set_accessible_label(&self.spoken(pic));
+    }
+
+    /// The cells of pictures whose marks changed in place show them.
+    pub(super) fn refresh_marks(&self) {
+        for item in self.cells.borrow().iter().filter_map(|c| c.upgrade()) {
+            let Some(pic) = item.item().and_then(|o| picture_of(&o)) else { continue };
+            let Some(b) = item.child().and_downcast::<gtk::Box>() else { continue };
+            self.show_marks(&item, &parts(&b).3, &pic);
+        }
     }
 
     /// What a screen reader says of a picture in the grid.

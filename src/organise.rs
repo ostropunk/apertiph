@@ -118,9 +118,12 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
     popover
 }
 
-/// Whether any of these pictures lacks its file ending (the first 200 looked at).
+/// How many pictures `any_misnamed` looks at.
+pub const LOOKED_AT: usize = 200;
+
+/// Whether any of these pictures lacks its file ending (the first `LOOKED_AT` looked at).
 pub fn any_misnamed(paths: &[PathBuf]) -> bool {
-    paths.iter().take(200).any(|p| crate::folder::repaired_name(p).is_some())
+    paths.iter().take(LOOKED_AT).any(|p| crate::folder::repaired_name(p).is_some())
 }
 
 /// The menu's Open items, for both pages' menus.
