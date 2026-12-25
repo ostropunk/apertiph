@@ -73,7 +73,7 @@ its first picture. Pictures can also be dropped onto the window.
 | 0 | fit to the window |
 | 1 | show at 100% |
 | arrows (zoomed in) | move the picture |
-| p | pause an animated picture, or play it |
+| p | pause an animation, or play it |
 | f, F11 | full screen (Escape leaves) |
 | i | information about the picture |
 | Ctrl+o / Ctrl+Shift+o | open a picture / a folder (also in ☰) |

@@ -52,7 +52,7 @@ One picture, filling the window.
 - Slideshow (F5, also from the grid: its pictures, from the chosen one): full screen, round and
   round, 3/5/10/30 s (the menu's Slideshow Interval, remembered). Space pauses, Escape or F5 stops,
   arrows step and start the count again.
-- An animated picture plays when it shows; `p` or its button in the bar pauses it. With reduced
+- An animation plays when it shows; `p` or its button in the bar pauses it. With reduced
   motion (or no animations) chosen in the system, it stands still until it is started.
 
 ### The grid
