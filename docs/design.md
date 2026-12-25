@@ -296,7 +296,7 @@ imported by file management, then put in the album if one was named.
   - the last 7 are kept, and one a month for the 6 months before them; and the last 3 made before
     an upgrade, and before going back;
   - `snaps backups` lists them, `snaps restore BACKUP` goes back to one; the library there was is kept as
-    a backup too.
+    a backup too (a damaged one, which SQLite can't copy, as its files are; the last 3).
   - A library file that is damaged, or gone while there are backups, is said to be so at the start, with the
     offer to go back to the newest good backup. Snaps never starts silently with an empty one.
 - **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a

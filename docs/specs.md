@@ -38,7 +38,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `librsvg-rebind` | 0.3 | MIT | the system's librsvg from Rust |
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
-| `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
+| `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`add_to_album::Error`) |
 | `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
@@ -99,7 +99,7 @@ How the parts are written:
   `await`, not before.)
 - The pages hear about changes through the organiser's `Change` events (marks, moved or trashed
   files, folders added); the window connects the rest (`connect_open`, `connect_current`).
-- The core's errors are typed (`rusqlite::Error`, `bring::Error`); the window turns them into
+- The core's errors are typed (`rusqlite::Error`, `add_to_album::Error`); the window turns them into
   sentences in a toast, the command line and D-Bus send them back as text.
 
 ## Limits
