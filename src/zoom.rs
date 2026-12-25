@@ -48,9 +48,24 @@ pub fn percent(scale: f64) -> String {
     format!("{}%", (scale * 100.0).round())
 }
 
+/// Whether a texture `texture` pixels wide is enough for a picture shown `shown` wide, on a screen
+/// with `per_unit` pixels to each. (A pixel less than one for one can't be seen.)
+pub fn is_enough(texture: u32, shown: f64, per_unit: f64) -> bool {
+    texture as f64 + 1.0 >= shown * per_unit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_screen_needs_more_pixels() {
+        assert!(is_enough(1920, 1920.0, 1.0));
+        assert!(is_enough(1920, 1920.4, 1.0));
+        assert!(!is_enough(1920, 2560.0, 1.0));
+        assert!(!is_enough(1920, 1920.0, 2.0));
+        assert!(is_enough(3840, 1920.0, 2.0));
+    }
 
     #[test]
     fn fit_never_enlarges() {

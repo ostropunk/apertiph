@@ -121,6 +121,22 @@ impl Canvas {
         imp.texture.borrow().as_ref().is_some_and(|t| t.width() as u32 == imp.size.get().0)
     }
 
+    /// Whether the texture has as many pixels as the view shows now. A smaller one was made for the
+    /// screens there were then: a larger one may have come since.
+    pub fn has_enough_pixels(&self) -> bool {
+        let (Some(tex), Some((w, h))) = (self.imp().texture.borrow().clone(), self.image_size()) else {
+            return true;
+        };
+        if self.width() == 0 || self.height() == 0 {
+            return true; // Not on screen yet.
+        }
+        let scale =
+            self.zoom().unwrap_or_else(|| zoom::fit_scale(w, h, self.width() as f64, self.height() as f64));
+        let per_unit = self.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
+        self.has_every_pixel()
+            || zoom::is_enough(tex.width() as u32, self.imp().size.get().0 as f64 * scale, per_unit)
+    }
+
     pub fn zoom(&self) -> Option<f64> {
         self.imp().zoom.get()
     }

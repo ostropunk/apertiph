@@ -92,7 +92,8 @@ impl Viewer {
         let Some(path) = self.current() else { return false };
         let only_fitted =
             matches!(self.cache.borrow().get(&path), Some(Entry::Ready(l)) if l.frames.is_empty());
-        only_fitted && (self.zoomed() || self.looked_at.get() == self.shown.get())
+        only_fitted
+            && (self.zoomed() || !self.canvas.has_enough_pixels() || self.looked_at.get() == self.shown.get())
     }
 
     /// A picture that has been read.
@@ -206,10 +207,10 @@ impl Viewer {
         }
     }
 
-    /// The canvas gets the picture with every pixel, if the zoom shows them and they are there;
-    /// else they are read.
+    /// The canvas gets the picture with every pixel, if the zoom (or a larger screen than when it was
+    /// read) shows them and they are there; else they are read.
     pub(super) fn show_every_pixel(self: &Rc<Self>) {
-        if !self.zoomed() || self.canvas.has_every_pixel() {
+        if self.canvas.has_every_pixel() || !self.zoomed() && self.canvas.has_enough_pixels() {
             return;
         }
         let Some(path) = self.current() else { return };
@@ -221,6 +222,20 @@ impl Viewer {
             Some(texture) => self.canvas.set_texture(Some(&texture)),
             None => self.load_next(),
         }
+    }
+
+    /// The view grew, perhaps onto a larger screen: the picture stays sharp. (Once the layout is
+    /// done, which this may be in the middle of.)
+    pub(super) fn show_enough_pixels(self: &Rc<Self>) {
+        if self.canvas.has_enough_pixels() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(v) = weak.upgrade() {
+                v.show_every_pixel();
+            }
+        });
     }
 
     /// The shown picture has been looked at for a moment: its every pixel is read, ready for

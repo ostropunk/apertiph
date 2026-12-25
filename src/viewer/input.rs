@@ -227,8 +227,15 @@ impl Viewer {
                     v.pending_scroll.set((x, y));
                 }
                 v.update_zoom_label();
+                v.show_enough_pixels();
             });
         }
+        let weak = Rc::downgrade(self);
+        self.canvas.connect_scale_factor_notify(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_enough_pixels();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         self.window.connect_fullscreened_notify(move |w| {
