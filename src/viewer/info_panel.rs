@@ -3,7 +3,14 @@
 use super::*;
 
 impl Viewer {
+    /// What the panel says, if it is open (when it opens: `refresh_info`).
     pub(super) fn set_info(&self, info: Option<&Info>) {
+        if self.split.shows_sidebar() {
+            self.fill_panel(info);
+        }
+    }
+
+    fn fill_panel(&self, info: Option<&Info>) {
         while let Some(c) = self.info_box.first_child() {
             self.info_box.remove(&c);
         }
@@ -51,9 +58,9 @@ impl Viewer {
         self.info_box.append(&group);
     }
 
-    /// The info panel again (marks may have changed).
+    /// The info panel again (it opened, or marks may have changed).
     pub(super) fn refresh_info(&self) {
-        let Some(path) = self.current() else { return };
+        let Some(path) = self.current() else { return self.set_info(None) };
         let info = match self.cache.borrow().get(&path) {
             Some(Entry::Ready(l)) => l.info.clone(),
             Some(Entry::Failed(_, info)) => info.clone(),

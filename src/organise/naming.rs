@@ -61,6 +61,8 @@ struct Naming {
     size: adw::ComboRow,
     /// Counts the times the pictures were read: an older reading that ends later is dropped.
     reading: Cell<u64>,
+    /// Runs while one types (see `show_typed`).
+    typing: RefCell<Option<glib::SourceId>>,
 }
 
 /// What is wrong with a field: a row under it with a warning sign and the words, shown only then.
@@ -99,6 +101,10 @@ impl Fault {
         text.update_property(&[Property::Description(fault.unwrap_or_default())]);
     }
 }
+
+/// With more pictures than this, their new names are shown once the typing rests this long.
+const MANY: usize = 200;
+const TYPING_RESTS: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long the typing rests before a fault is read out.
 const FAULT_READ_AFTER: std::time::Duration = std::time::Duration::from_millis(1000);
@@ -366,13 +372,14 @@ impl Organiser {
             moving,
             size: size.clone(),
             reading: Cell::new(0),
+            typing: RefCell::default(),
         });
 
         for e in [&pattern, &date, &place] {
             let n = Rc::downgrade(&n);
             e.connect_changed(move |_| {
                 if let Some(n) = n.upgrade() {
-                    n.show();
+                    n.show_typed();
                 }
             });
         }
@@ -711,6 +718,24 @@ impl Naming {
     }
 
     /// The preview and whether the button works, as the dialog says now.
+    /// As `show`, once the typing rests: with many pictures, all the names at each key pressed
+    /// would hold it up.
+    fn show_typed(self: &Rc<Self>) {
+        if self.pictures.borrow().as_ref().is_none_or(|p| p.len() <= MANY) {
+            return self.show();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(TYPING_RESTS, move || {
+            if let Some(n) = weak.upgrade() {
+                n.typing.take();
+                n.show();
+            }
+        });
+        if let Some(id) = self.typing.replace(Some(id)) {
+            id.remove();
+        }
+    }
+
     fn show(self: &Rc<Self>) {
         for r in self.rows.borrow_mut().drain(..) {
             self.preview.remove(&r);

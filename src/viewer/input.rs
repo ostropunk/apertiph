@@ -196,6 +196,13 @@ impl Viewer {
         });
         self.scroller.add_controller(click);
 
+        let weak = Rc::downgrade(self);
+        self.split.connect_show_sidebar_notify(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.refresh_info();
+            }
+        });
+
         // Scroll positions set before the canvas has grown are applied once it has.
         for horizontal in [true, false] {
             let adj = if horizontal { self.scroller.hadjustment() } else { self.scroller.vadjustment() };
