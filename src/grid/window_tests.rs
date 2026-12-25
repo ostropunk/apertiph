@@ -739,3 +739,52 @@ fn window_grid_focus_leaves_a_place_that_is_empty() {
         assert!(focus.is_ancestor(&view.page), "where the page's keys work: {focus:?}");
     });
 }
+
+/// Every item of a picture's menu is in sight when it opens, the last one too: that is the trash.
+#[test]
+fn window_grid_menu_is_whole() {
+    with_the_grid(async |o| {
+        o.open_menu_on(&o.paths[3]);
+        o.a_moment().await;
+        let is_scroller = |w: &gtk::Widget| {
+            w.is_mapped()
+                && w.is::<gtk::ScrolledWindow>()
+                && w.ancestor(gtk::PopoverMenu::static_type()).is_some()
+        };
+        let menu = find(o.view.grid.upcast_ref(), &is_scroller).and_downcast::<gtk::ScrolledWindow>();
+        let all = menu.expect("an open menu").vadjustment();
+        assert!(
+            all.upper() > 200.0 && all.upper() <= all.page_size() + 0.5,
+            "{} of {}",
+            all.page_size(),
+            all.upper()
+        );
+        o.close_menu().await;
+    });
+}
+
+/// With text twice as large in a narrow window, no word of a question, its buttons or a title is cut.
+#[test]
+fn window_grid_dialogs_are_whole_with_large_text() {
+    with_the_grid(async |o| {
+        // (More than twice: a monospaced font is wider than the one here.)
+        gtk::Settings::default().unwrap().set_gtk_xft_dpi(5 * 96 * 1024 / 2);
+        o.window.set_default_size(440, 740);
+        o.choose(3);
+        o.a_moment().await;
+        for action in ["trash", "add-to-album", "tags"] {
+            o.choose(3);
+            o.a_moment().await;
+            o.act(action);
+            o.a_moment().await;
+            let dialog = o.window.visible_dialog().expect("a dialog");
+            let is_cut = |w: &gtk::Widget| {
+                w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.layout().is_ellipsized())
+            };
+            let cut = find(dialog.upcast_ref(), &is_cut).and_downcast::<gtk::Label>();
+            assert_eq!(cut.map(|l| l.label()), None, "{action}");
+            dialog.force_close();
+            o.a_moment().await;
+        }
+    });
+}

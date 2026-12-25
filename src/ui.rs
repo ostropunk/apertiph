@@ -147,6 +147,39 @@ pub fn menu_button(menu: &gio::Menu) -> gtk::MenuButton {
     b
 }
 
+/// `f` for the widget and everything in it.
+fn for_all_in(widget: &gtk::Widget, f: &dyn Fn(&gtk::Widget)) {
+    f(widget);
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        for_all_in(&c, f);
+        child = c.next_sibling();
+    }
+}
+
+/// With little room, the buttons of a question have their words on several lines: libadwaita would cut
+/// them short, and what is about to happen is said there. (They are in it once it's shown.)
+pub fn whole_buttons(question: &adw::AlertDialog) {
+    question.connect_map(|q| {
+        for_all_in(q.upcast_ref(), &|w| {
+            let label = w.downcast_ref::<gtk::Button>().and_then(|b| b.child()).and_downcast::<gtk::Label>();
+            if let Some(label) = label {
+                label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+                label.set_wrap(true);
+                label.set_justify(gtk::Justification::Center);
+            }
+        });
+    });
+}
+
+/// The header of a dialog; its title goes on in a new line rather than being cut short.
+pub fn dialog_header(title: &str) -> adw::HeaderBar {
+    let label = gtk::Label::builder().label(title).wrap(true).justify(gtk::Justification::Center).build();
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.add_css_class("title");
+    adw::HeaderBar::builder().title_widget(&label).build()
+}
+
 /// What Return does in `confirm`.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Return {
@@ -167,5 +200,6 @@ pub async fn confirm(
     dialog.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some(if ret == Return::Confirms { "yes" } else { "cancel" }));
     dialog.set_close_response("cancel");
+    whole_buttons(&dialog);
     dialog.choose_future(Some(parent)).await == "yes"
 }

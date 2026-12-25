@@ -62,6 +62,7 @@ impl Organiser {
         // (Return held or pressed for something else decides nothing.)
         dialog.set_default_response(Some("not-now"));
         dialog.set_close_response("not-now");
+        ui::whole_buttons(&dialog);
         let work: Box<dyn FnOnce() -> Result<Replaced, backup::Error> + Send> =
             match (dialog.choose_future(Some(&self.window)).await.as_str(), latest) {
                 ("backup", Some(b)) => Box::new(move || backup::restore(&library::default_path(), &b.name())),

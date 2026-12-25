@@ -735,6 +735,7 @@ impl Editor {
             dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
             dialog.set_default_response(Some("keep"));
         }
+        ui::whole_buttons(&dialog);
         let e = self.clone();
         glib::spawn_future_local(async move {
             let answer = dialog.choose_future(Some(&e.window)).await;

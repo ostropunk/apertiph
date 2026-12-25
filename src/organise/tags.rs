@@ -66,7 +66,7 @@ impl Organiser {
         page.add(&on);
         page.add(&other);
         let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.add_top_bar(&ui::dialog_header(&title));
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
 

@@ -9,8 +9,8 @@ impl Organiser {
     pub fn album_dialog(self: &Rc<Self>, files: Vec<PathBuf>, done: Option<AddDone>) {
         // `done` is used once: by the album picked, or by closing the dialog.
         let done = Rc::new(RefCell::new(done));
-        let dialog =
-            adw::Dialog::builder().title(tn!("albums.add_title", files.len())).content_width(420).build();
+        let title = tn!("albums.add_title", files.len());
+        let dialog = adw::Dialog::builder().title(&title).content_width(420).build();
         let entry = adw::EntryRow::builder().title(t!("albums.new_album")).show_apply_button(true).build();
         let page = adw::PreferencesPage::new();
         let new_group = adw::PreferencesGroup::new();
@@ -46,7 +46,7 @@ impl Organiser {
         }
         page.add(&list);
         let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.add_top_bar(&ui::dialog_header(&title));
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
         {
@@ -90,6 +90,7 @@ impl Organiser {
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("save"));
         dialog.set_close_response("cancel");
+        ui::whole_buttons(&dialog);
         let o = self.clone();
         glib::spawn_future_local(async move {
             let folder = match dialog.choose_future(Some(&o.window)).await.as_str() {
@@ -248,6 +249,7 @@ impl Organiser {
         dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("ok"));
         dialog.set_close_response("cancel");
+        ui::whole_buttons(&dialog);
         let e = entry.clone();
         dialog.connect_response(None, move |_, r| {
             if r == "ok" {
