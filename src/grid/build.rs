@@ -26,6 +26,7 @@ pub(super) struct Widgets {
     pub switcher: adw::ViewSwitcher,
     pub tab_bar: adw::ViewSwitcherBar,
     pub side_page: adw::NavigationPage,
+    pub split: adw::NavigationSplitView,
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
     pub many: gtk::Revealer,
@@ -45,6 +46,12 @@ const CSS: &str = "
 /// buttons that come with a choice: the names beside the icons, or under them.
 const NAMES_BESIDE_ICONS: f64 = 980.0;
 const TABS_AT_TOP: f64 = 890.0;
+/// The same for the header bar's Rename… and Export…, which are in its menu too.
+const RENAME_IN_HEADER: f64 = 620.0;
+/// The room (sp) the sidebar and the grid need side by side; in less, one shows at a time.
+const SIDE_BY_SIDE: f64 = 720.0;
+/// The least room (pixels) the page asks for: a column of pictures, and the header bar's buttons.
+const LEAST_WIDTH: i32 = 440;
 
 fn load_css() {
     let Some(display) = gtk::gdk::Display::default() else { return };
@@ -166,8 +173,16 @@ pub(super) fn widgets() -> Widgets {
     // Without room for them there, along the bottom.
     let tab_bar = adw::ViewSwitcherBar::builder().stack(&tabs).build();
     tab_hints(tab_bar.upcast_ref());
-    let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
     side_header.set_title_widget(Some(&title));
+    // Without the sidebar beside it, the grid's own header bar names what is shown.
+    let content_title = adw::WindowTitle::builder().visible(false).build();
+    for text in ["title", "subtitle"] {
+        title.bind_property(text, &content_title, text).sync_create().build();
+    }
+    let middle = gtk::Box::builder().build();
+    middle.append(&switcher);
+    middle.append(&content_title);
+    let content_header = adw::HeaderBar::builder().title_widget(&middle).build();
     let menu_button = ui::menu_button(&content_menu(&MenuState::default()));
     content_header.pack_end(&menu_button);
     // Rotating the chosen pictures: fades in once a picture is chosen.
@@ -202,8 +217,11 @@ pub(super) fn widgets() -> Widgets {
     content_toolbar.add_bottom_bar(&tab_bar);
     // The tabs' names are never cut short: in less room (or with larger text: sp) the names go
     // under the icons, then the tabs to the bottom.
-    let sized =
-        adw::BreakpointBin::builder().child(&content_toolbar).width_request(300).height_request(200).build();
+    let sized = adw::BreakpointBin::builder()
+        .child(&content_toolbar)
+        .width_request(LEAST_WIDTH)
+        .height_request(200)
+        .build();
     let narrower_than = |sp: f64| {
         let length = adw::BreakpointConditionLengthType::MaxWidth;
         adw::Breakpoint::new(adw::BreakpointCondition::new_length(length, sp, adw::LengthUnit::Sp))
@@ -211,10 +229,15 @@ pub(super) fn widgets() -> Widgets {
     let names_under = narrower_than(NAMES_BESIDE_ICONS);
     names_under.add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
     let at_bottom = narrower_than(TABS_AT_TOP);
-    at_bottom.add_setter(&switcher, "visible", Some(&false.to_value()));
-    at_bottom.add_setter(&tab_bar, "reveal", Some(&true.to_value()));
-    sized.add_breakpoint(names_under);
-    sized.add_breakpoint(at_bottom); // (the last that applies wins)
+    let few_buttons = narrower_than(RENAME_IN_HEADER);
+    for narrow in [&at_bottom, &few_buttons] {
+        narrow.add_setter(&switcher, "visible", Some(&false.to_value()));
+        narrow.add_setter(&tab_bar, "reveal", Some(&true.to_value()));
+    }
+    few_buttons.add_setter(&many, "visible", Some(&false.to_value()));
+    for breakpoint in [names_under, at_bottom, few_buttons] {
+        sized.add_breakpoint(breakpoint); // (the last that applies wins)
+    }
     let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&sized).build();
 
     let split = adw::NavigationSplitView::builder()
@@ -224,8 +247,15 @@ pub(super) fn widgets() -> Widgets {
         .max_sidebar_width(320.0)
         .show_content(true)
         .build();
+    // In still less room the sidebar and the grid take turns: the grid with a Back button.
+    let sides =
+        adw::BreakpointBin::builder().child(&split).width_request(LEAST_WIDTH).height_request(200).build();
+    let one_at_a_time = narrower_than(SIDE_BY_SIDE);
+    one_at_a_time.add_setter(&split, "collapsed", Some(&true.to_value()));
+    one_at_a_time.add_setter(&content_title, "visible", Some(&true.to_value()));
+    sides.add_breakpoint(one_at_a_time);
     let page =
-        adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&split).build();
+        adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&sides).build();
 
     Widgets {
         page,
@@ -249,6 +279,7 @@ pub(super) fn widgets() -> Widgets {
         switcher,
         tab_bar,
         side_page,
+        split,
         menu_button,
         rotate,
         many,

@@ -71,7 +71,7 @@ impl Viewer {
                 }
                 if v.split.shows_sidebar() {
                     v.split.set_show_sidebar(false);
-                    v.canvas.grab_focus();
+                    v.focus_page();
                     return glib::Propagation::Stop;
                 }
                 v.nav.pop();

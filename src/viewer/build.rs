@@ -40,6 +40,11 @@ pub(super) struct MenuState {
     pub many: bool,
 }
 
+/// The room (sp) the information needs beside the picture.
+const INFO_BESIDE: f64 = 480.0;
+/// The least room (pixels) the page asks for, as the library's.
+const LEAST_WIDTH: i32 = 440;
+
 /// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
 /// slideshow with more than one, and the rest.
 pub(super) fn menu(state: MenuState) -> gio::Menu {
@@ -148,8 +153,20 @@ pub(super) fn widgets() -> Widgets {
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&split));
 
-    let page =
-        adw::NavigationPage::builder().title(t!("viewer.picture")).tag("viewer").child(&toolbar).build();
+    // With little room (or large text) the information lies over the picture, not beside it.
+    let sized =
+        adw::BreakpointBin::builder().child(&toolbar).width_request(LEAST_WIDTH).height_request(200).build();
+    let over = adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        INFO_BESIDE,
+        adw::LengthUnit::Sp,
+    );
+    let over = adw::Breakpoint::new(over);
+    over.add_setter(&split, "collapsed", Some(&true.to_value()));
+    over.add_setter(&split, "min-sidebar-width", Some(&200.0.to_value()));
+    sized.add_breakpoint(over);
+
+    let page = adw::NavigationPage::builder().title(t!("viewer.picture")).tag("viewer").child(&sized).build();
     let actions = gio::SimpleActionGroup::new();
     page.insert_action_group("viewer", Some(&actions));
     page.add_controller(keys::page_keys("viewer."));

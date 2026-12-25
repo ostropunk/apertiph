@@ -81,6 +81,14 @@ impl LibraryView {
         };
         let c = changed.clone();
         self.stack.connect_visible_child_notify(move |_| c());
+        let c = changed.clone();
+        self.split.connect_collapsed_notify(move |_| c());
+        // Between the sidebar and the grid, when only one of them shows: the focus goes along.
+        let weak = Rc::downgrade(self);
+        self.split.connect_show_content_notify(move |split| {
+            let Some(v) = weak.upgrade().filter(|_| split.is_collapsed()) else { return };
+            glib::idle_add_local_once(move || v.focus_grid());
+        });
         self.new_album.connect_visible_notify(move |_| changed());
         // As many columns as fit, and no more: GTK keeps about 32 rows of `max-columns` cells
         // alive, and with room for 30 columns a folder's every picture got a cell at once.
@@ -108,14 +116,29 @@ impl LibraryView {
                 v.loader.scrolled_to(at as u32);
             });
         }
-        // Expanding a heading with Return (it can't be chosen itself).
+        // Return expands a heading (it can't be chosen itself); on a place, or with a click, it goes
+        // on to the place's pictures when the sidebar shows alone.
+        let split = self.split.clone();
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let list = self.sidebar_list.clone();
+        click.connect_released(move |_, _, x, y| {
+            let row = list.pick(x, y, gtk::PickFlags::DEFAULT).and_then(|w| row_of(&w, &list));
+            if row.and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some()) {
+                split.set_show_content(true);
+            }
+        });
+        self.sidebar_list.add_controller(click);
+        let split = self.split.clone();
         self.sidebar_list.connect_activate(move |list, pos| {
             let row = list.model().and_then(|m| m.item(pos)).and_downcast::<gtk::TreeListRow>();
             if let Some(row) = row.filter(|r| r.is_expandable()) {
                 if place_of(row.upcast_ref()).is_some_and(|p| p.view().is_none()) {
                     row.set_expanded(!row.is_expanded());
+                    return;
                 }
             }
+            split.set_show_content(true);
         });
         // Right opens a folder (or goes into it, open already), Left closes it (or goes up to
         // the one it's in); plus and minus open and close.

@@ -134,6 +134,8 @@ pub struct LibraryView {
     switcher: adw::ViewSwitcher,
     tab_bar: adw::ViewSwitcherBar,
     side_page: adw::NavigationPage,
+    /// The sidebar and the grid: side by side, or in little room one at a time ("collapsed").
+    split: adw::NavigationSplitView,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
     /// The library changed while the viewer covered the page (see `library_changed`).
     outdated: Cell<bool>,
@@ -184,6 +186,7 @@ impl LibraryView {
             switcher,
             tab_bar,
             side_page,
+            split,
             menu_button,
             rotate,
             many,
@@ -237,6 +240,7 @@ impl LibraryView {
             switcher,
             tab_bar,
             side_page,
+            split,
             last_view: RefCell::default(),
             menu_button,
             rotate,
@@ -675,6 +679,7 @@ impl LibraryView {
     /// button, the sidebar, or the tabs.
     pub fn focus_grid(&self) {
         match self.stack.visible_child_name().as_deref() {
+            _ if self.split.is_collapsed() && !self.split.shows_content() => self.sidebar_list.grab_focus(),
             Some("grid") => self.grid.grab_focus(),
             Some("welcome") => self.welcome_button.grab_focus(),
             _ if self.new_album.get_visible() => self.new_album.grab_focus(),

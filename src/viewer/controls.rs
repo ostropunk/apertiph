@@ -15,7 +15,7 @@ const NEAR: f32 = 48.0;
 
 /// The bar's widgets and its state.
 pub(super) struct Controls {
-    pub bar: gtk::Box,
+    pub bar: adw::WrapBox,
     pub play: gtk::Button,
     pub stop: gtk::Button,
     /// Stepping (previous, next) and rotating: only when they can.
@@ -50,8 +50,14 @@ pub(super) struct Controls {
 /// Builds the bar over `content`, with `more` (zoom, full screen, information, the menu) after
 /// stepping and rotating. Gives the overlay the page shows.
 pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (gtk::Overlay, Controls) {
-    let bar = gtk::Box::builder()
-        .spacing(4)
+    // In a narrow window its buttons go on in a second row.
+    let bar = adw::WrapBox::builder()
+        .child_spacing(4)
+        .line_spacing(4)
+        .align(0.5)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .margin_start(6)
+        .margin_end(6)
         .css_classes(["toolbar", "osd"])
         .halign(gtk::Align::Center)
         .valign(gtk::Align::End)
@@ -59,7 +65,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         .opacity(0.0)
         .can_target(false)
         .build();
-    bar.update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
+    bar.upcast_ref::<gtk::Widget>()
+        .update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
     let button = ui::icon_button;
     let play = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
     let stop = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
@@ -399,7 +406,7 @@ impl Viewer {
 }
 
 /// A line shows only between two groups that each have something showing.
-fn tidy_lines(bar: &gtk::Box) {
+fn tidy_lines(bar: &adw::WrapBox) {
     let mut children = vec![];
     let mut c = bar.first_child();
     while let Some(w) = c {
