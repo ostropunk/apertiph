@@ -279,6 +279,10 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   exports what is cropped, tiles the edit page with large text, and holds Return and Ctrl+Z down;
   `tests/asking-shots.sh target/release/snaps DIR OUT` turns the settings in ☰ on and off, and
   deletes an album and removes a folder, each first cancelled;
+  `tests/albums-shots.sh target/release/snaps DIR OUT` has pictures outside the library, a missing one,
+  Find File… and a damaged library, also with large text in a narrow window;
+  `tests/menus-shots.sh target/release/snaps DIR OUT` opens the picture menu with quick keys and clicks on
+  a busy machine, shows the albums' questions in Swedish, and goes back to a backup with the window open;
   `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
   file of the user's own and the `language` setting (the other tests run Snaps in English);
   `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
