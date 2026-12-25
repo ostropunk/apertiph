@@ -367,8 +367,12 @@ pub fn scan_telling(
 }
 
 /// Pictures that were read outside the library's folders, into the library.
-pub(super) fn write_new(conn: &Connection, read: Vec<Contents>) -> rusqlite::Result<()> {
-    Batch { read, ..Batch::default() }.write(conn, &mut ScanReport::default())
+/// They are in it once the caller ends the transaction.
+pub(super) fn write_new(
+    conn: &Connection,
+    read: Vec<Contents>,
+) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    Ok(Batch { read, ..Batch::default() }.begin_write(conn)?.0)
 }
 
 /// Looks at the disk with `look`, then locks the library to write what that saw. Not the other way
@@ -441,6 +445,17 @@ impl Batch {
         if self.read.is_empty() && self.whole.is_empty() {
             return Ok(());
         }
+        let (tx, new) = self.begin_write(conn)?;
+        tx.commit()?;
+        report.add(new);
+        Ok(())
+    }
+
+    /// The same, for the caller to end; and what is new with it.
+    fn begin_write<'c>(
+        &mut self,
+        conn: &'c Connection,
+    ) -> rusqlite::Result<(rusqlite::Transaction<'c>, ScanReport)> {
         let mut new = ScanReport::default();
         let (tx, (as_they_were, back)) = lock_after(conn, || {
             let is_as_it_was = |r: &Contents| {
@@ -466,9 +481,7 @@ impl Batch {
                 params![path, mtime],
             )?;
         }
-        tx.commit()?;
-        report.add(new);
-        Ok(())
+        Ok((tx, new))
     }
 }
 

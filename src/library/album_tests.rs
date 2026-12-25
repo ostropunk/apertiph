@@ -591,3 +591,46 @@ fn many_missing_pictures_cost_little_time() {
     // (Without optimisation, and with other tests at the same time.)
     assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
 }
+
+/// While a Snaps starts, which forgets the pictures outside that nothing is known of: one that is just
+/// put in an album isn't among them, and the answer is that it went in.
+#[test]
+fn a_starting_snaps_forgets_none_that_is_being_added() {
+    let s = setup("album-starting");
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    let done = std::sync::atomic::Ordering::Relaxed;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let other = open(&s.d.path().join("db/library.db")).unwrap();
+            // (At every chance there is, without a pause while the other one writes.)
+            other.busy_timeout(std::time::Duration::ZERO).unwrap();
+            while !is_done.load(done) {
+                let _ = forget_unmarked_outside(&other);
+            }
+        });
+        let added = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for i in 0..150 {
+                let shot = s.out.join(format!("{i}.png"));
+                image::RgbImage::from_pixel(9, 9, image::Rgb([i, 7, 7])).save(&shot).unwrap();
+                let plan = Plan { album: "Trip".into(), files: vec![shot.clone()] };
+                match run(&s.conn, &plan, &[]).unwrap() {
+                    Outcome::Done { new, .. } => assert_eq!(new, [shot], "{i}"),
+                    other => panic!("{other:?}"),
+                }
+                if i % 2 == 0 {
+                    // Taken out again, it is one that may be forgotten; and put in once more.
+                    let shot = plan.files.clone();
+                    let id = album_named(&s.conn, "Trip").unwrap().unwrap().id;
+                    remove_from_album(&s.conn, id, &shot).unwrap();
+                    assert!(
+                        matches!(run(&s.conn, &plan, &[]).unwrap(), Outcome::Done { added: 1, .. }),
+                        "{i}"
+                    );
+                }
+            }
+        }));
+        is_done.store(true, done);
+        added.unwrap();
+    });
+    assert_eq!(albums(&s.conn).unwrap()[0].count, 150);
+}

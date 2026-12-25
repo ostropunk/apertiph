@@ -280,25 +280,29 @@ pub fn add_to_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlit
     Ok(add_to_album_listed(conn, album, paths)?.len())
 }
 
-/// Puts pictures at the end of an album, saying which went in (those already in it stay where
-/// they are, and aren't listed).
+/// The same as `append_to_album`, in a transaction of its own.
 pub fn add_to_album_listed(
     conn: &Connection,
     album: i64,
     paths: &[PathBuf],
 ) -> rusqlite::Result<Vec<PathBuf>> {
     let tx = begin(conn)?;
+    let added = append_to_album(&tx, album, paths)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+/// Puts pictures at the end of an album, saying which went in (those already in it stay where
+/// they are, and aren't listed). In a transaction of the caller's.
+pub fn append_to_album(tx: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<PathBuf>> {
     let mut added = vec![];
-    {
-        let mut st = tx.prepare_cached(APPEND_TO_ALBUM)?;
-        for p in paths {
-            let Some(id) = id_of(&tx, p)? else { continue };
-            if st.execute(params![album, id])? > 0 {
-                added.push(p.clone());
-            }
+    let mut st = tx.prepare_cached(APPEND_TO_ALBUM)?;
+    for p in paths {
+        let Some(id) = id_of(tx, p)? else { continue };
+        if st.execute(params![album, id])? > 0 {
+            added.push(p.clone());
         }
     }
-    tx.commit()?;
     Ok(added)
 }
 

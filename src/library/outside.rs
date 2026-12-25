@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 
 use super::marks::{copy_marks, has_marks, id_of};
 use super::scan::{Contents, Found, scan_with, write_new};
@@ -43,7 +43,33 @@ pub fn is_temporary(places: &[PathBuf], path: &Path) -> bool {
 /// Entries for those of `paths` that the library doesn't have. One in its folders is found as a scan
 /// would; another gets an entry of its own. What isn't a picture's file is left out, as is one whose
 /// name isn't valid text: the library couldn't tell it from others.
-pub fn make_entries(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
+///
+/// The caller does the rest in the transaction, and ends it: an entry outside the library's folders that
+/// nothing is known of yet is one that a Snaps that starts forgets (`forget_unmarked_outside`).
+pub fn make_entries<'c>(conn: &'c Connection, paths: &[PathBuf]) -> rusqlite::Result<Transaction<'c>> {
+    /// So often it is tried again when one that was known is forgotten just before the transaction.
+    const TRIES: usize = 5;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let mut were_known = vec![];
+        for p in paths {
+            if known(conn, p)? {
+                were_known.push(p);
+            }
+        }
+        let tx = write_entries(conn, paths)?;
+        let mut is_forgotten = false;
+        for p in were_known {
+            is_forgotten |= !known(&tx, p)?;
+        }
+        if !is_forgotten || tries == TRIES {
+            return Ok(tx);
+        }
+    }
+}
+
+fn write_entries<'c>(conn: &'c Connection, paths: &[PathBuf]) -> rusqlite::Result<Transaction<'c>> {
     let mut new = vec![];
     for p in paths {
         if text(p).is_some() && !known(conn, p)? && p.is_file() {
@@ -51,7 +77,7 @@ pub fn make_entries(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()
         }
     }
     if new.is_empty() {
-        return Ok(());
+        return begin(conn);
     }
     let roots = roots(conn)?;
     let folders: HashSet<PathBuf> = new
@@ -258,8 +284,7 @@ impl BeforePointing {
 /// in its place. None: one of the two isn't in the library, or they are the same.
 pub fn point_to(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<Option<PointedOut>> {
     let Some(missing) = id_of(conn, from)? else { return Ok(None) };
-    make_entries(conn, &[to.to_path_buf()])?;
-    let tx = begin(conn)?;
+    let tx = make_entries(conn, &[to.to_path_buf()])?;
     let Some(there) = id_of(&tx, to)?.filter(|_| from != to) else { return Ok(None) };
     if there == missing {
         // Its own file: found by its contents, with everything.

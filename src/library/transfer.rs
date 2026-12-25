@@ -185,8 +185,12 @@ pub fn in_default_library<T>(f: impl FnOnce(&mut Connection) -> Result<T, Error>
 }
 
 /// The pictures of `file` that the library is to have an entry of, wherever they are: those in an album
-/// and those that lay outside the library's folders. Those that are there get theirs.
-fn make_entries<'a>(conn: &Connection, file: &'a File) -> rusqlite::Result<HashSet<&'a str>> {
+/// and those that lay outside the library's folders. Those that are there get theirs, in the transaction
+/// that the import goes on in.
+fn make_entries<'c, 'f>(
+    conn: &'c Connection,
+    file: &'f File,
+) -> rusqlite::Result<(rusqlite::Transaction<'c>, HashSet<&'f str>)> {
     let mut wanted: HashSet<&str> = file.albums.iter().flat_map(|a| &a.pictures).map(|p| &**p).collect();
     wanted.extend(file.pictures.iter().filter(|p| p.outside).map(|p| &*p.path));
     wanted.retain(|p| Path::new(p).is_absolute());
@@ -199,8 +203,7 @@ fn make_entries<'a>(conn: &Connection, file: &'a File) -> rusqlite::Result<HashS
             new.push(PathBuf::from(&p.path));
         }
     }
-    super::make_entries(conn, &new)?;
-    Ok(wanted)
+    Ok((super::make_entries(conn, &new)?, wanted))
 }
 
 /// An entry for a picture whose file isn't here. (Its file is found by its fingerprint, should it come.)
@@ -221,8 +224,7 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
     if file.snaps_export > VERSION {
         return Err(Error::Newer(file.snaps_export));
     }
-    let wanted = make_entries(conn, &file)?;
-    let tx = super::begin(conn)?;
+    let (tx, wanted) = make_entries(conn, &file)?;
     let mut done = Imported::default();
     // The library's picture for each path in the file.
     let mut ids: HashMap<String, i64> = HashMap::new();

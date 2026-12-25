@@ -100,17 +100,18 @@ pub fn run(conn: &Connection, plan: &Plan, temporary: &[PathBuf]) -> Result<Outc
         return Ok(Outcome::Temporary(wont_last));
     }
     // Those the library doesn't know (just saved, or outside its folders): now.
-    library::make_entries(conn, &paths)?;
+    let tx = library::make_entries(conn, &paths)?;
     for p in &paths {
-        if !library::known(conn, p)? {
+        if !library::known(&tx, p)? {
             return Err(Error::Unreadable(p.clone()));
         }
     }
-    let (id, made) = match library::album_named(conn, &album_name)? {
+    let (id, made) = match library::album_named(&tx, &album_name)? {
         Some(a) => (a.id, false),
-        None => (library::create_album(conn, &album_name)?.ok_or(Error::NameTaken)?, true),
+        None => (library::create_album(&tx, &album_name)?.ok_or(Error::NameTaken)?, true),
     };
-    let new = library::add_to_album_listed(conn, id, &paths)?;
+    let new = library::append_to_album(&tx, id, &paths)?;
+    tx.commit()?;
     Ok(Outcome::Done { album: album_name, added: new.len(), album_id: id, new, made })
 }
 
