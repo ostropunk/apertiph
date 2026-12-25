@@ -4,8 +4,8 @@
 # the viewer and the messages. Nothing shows on the desktop: the windows are on GTK's broadway backend
 # (gtk4-broadwayd, on 127.0.0.1), with a home, a runtime folder and a D-Bus of their own, and all of it
 # ends with the script. Needs dbus-run-session.
-# Those named `keys_…` (src/grid/key_tests.rs) need real keys: with cage and wtype installed they run in
-# a Wayland session without a screen.
+# Those named `keys_…` (src/grid/key_tests.rs) need real keys: with cage installed they run in a Wayland
+# session without a screen, where tests/keyboard.py presses them.
 # With an argument, only the tests whose name it matches (a regular expression).
 set -e
 cd "$(dirname "$0")/.."
@@ -41,12 +41,12 @@ run() {
 for t in $(echo "$tests" | grep '::window_'); do
     run "$t"
 done
-if ! command -v cage >/dev/null || ! command -v wtype >/dev/null; then
-    echo "cage or wtype isn't installed: the tests of real keys are skipped"
+if ! command -v cage >/dev/null; then
+    echo "cage isn't installed: the tests of real keys are skipped"
     exit
 fi
 export GDK_BACKEND=wayland WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-    SNAPS_TEST_KEYS=1
+    SNAPS_TEST_KEYS="$PWD/tests/keyboard.py"
 for t in $(echo "$tests" | grep '::keys_'); do
     # (cage doesn't tell how its program ended.)
     run "$t" cage -- 2>&1 | tee "$H/keys.log"

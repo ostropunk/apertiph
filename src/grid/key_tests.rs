@@ -1,6 +1,6 @@
 //! Real keys, as a compositor sends them, in Snaps' own window: what a held one repeats, and what the
 //! menus and questions do with it. Needs a Wayland session of its own: tests/grid.sh gives it one, if
-//! cage and wtype are installed. (GTK's other backends send the repeats otherwise.)
+//! cage is installed, and tests/keyboard.py presses the keys. (GTK's other backends send the repeats otherwise.)
 
 use super::*;
 use crate::testutil::{TempDir, find, in_a_window};
@@ -14,15 +14,15 @@ struct AtTheKeys {
     paths: Vec<PathBuf>,
 }
 
-/// A keyboard that is there all the time: it comes and goes with each wtype else, and with it the
+/// A keyboard that is there all the time: it comes and goes with each press else, and with it the
 /// window's focus.
 struct Keyboard(gio::Subprocess);
 
 impl Keyboard {
     fn new() -> Keyboard {
-        let sleeping = ["wtype", "-s", "170000"].map(std::ffi::OsStr::new);
+        // (It would keep the test's output open, if that fails.)
         let silent = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
-        Keyboard(gio::Subprocess::newv(&sleeping, silent).unwrap())
+        Keyboard(keyboard("-s 170000", silent))
     }
 }
 
@@ -32,10 +32,18 @@ impl Drop for Keyboard {
     }
 }
 
+/// tests/keyboard.py, pressing what `args` say.
+fn keyboard(args: &str, flags: gio::SubprocessFlags) -> gio::Subprocess {
+    let script = std::env::var("SNAPS_TEST_KEYS").unwrap();
+    let args: Vec<&std::ffi::OsStr> =
+        [script.as_str()].into_iter().chain(args.split_whitespace()).map(AsRef::as_ref).collect();
+    gio::Subprocess::newv(&args, flags).unwrap()
+}
+
 /// Runs `test` with the pictures of a new folder; without a keyboard for it, not at all.
 fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
     if std::env::var_os("SNAPS_TEST_KEYS").is_none() {
-        eprintln!("no keyboard for tests (tests/grid.sh has one, with cage and wtype): skipped");
+        eprintln!("no keyboard for tests (tests/grid.sh has one, with cage): skipped");
         return;
     }
     let folder = TempDir::new("keys");
@@ -73,21 +81,18 @@ impl AtTheKeys {
         &self.window.library
     }
 
-    /// wtype presses what `args` say, and it is waited for.
-    async fn wtype(&self, args: &str) {
-        let args: Vec<&std::ffi::OsStr> =
-            ["wtype"].into_iter().chain(args.split_whitespace()).map(AsRef::as_ref).collect();
-        let keyboard = gio::Subprocess::newv(&args, gio::SubprocessFlags::NONE).unwrap();
-        keyboard.wait_check_future().await.unwrap();
+    /// Presses what `args` say, and waits for what comes of it.
+    async fn keys(&self, args: &str) {
+        keyboard(args, gio::SubprocessFlags::NONE).wait_check_future().await.unwrap();
         glib::timeout_future(A_MOMENT).await;
     }
 
     async fn press(&self, key: &str) {
-        self.wtype(&format!("-k {key}")).await;
+        self.keys(&format!("-k {key}")).await;
     }
 
     async fn hold(&self, key: &str) {
-        self.wtype(&format!("-P {key} -s 1800 -p {key}")).await;
+        self.keys(&format!("-P {key} -s 1800 -p {key}")).await;
     }
 
     async fn choose(&self, i: usize) {
@@ -120,7 +125,7 @@ impl AtTheKeys {
             {
                 return;
             }
-            self.wtype("-k Down").await;
+            self.keys("-k Down").await;
         }
         panic!("no “{label}” in the menu");
     }
@@ -190,7 +195,7 @@ fn keys_let_go_of_unheard_work_again() {
         let other = gtk::Window::new();
         let o = other.clone();
         glib::timeout_add_local_once(Duration::from_millis(300), move || o.present());
-        k.wtype("-P Delete -s 1200 -p Delete").await;
+        k.keys("-P Delete -s 1200 -p Delete").await;
         assert!(!k.window.window.is_active(), "the other window has the keys");
         other.destroy();
         k.question().expect("the question of that press").force_close();
@@ -220,14 +225,14 @@ fn keys_held_down_change_pictures_once() {
         });
         // In the grid.
         k.choose(3).await;
-        k.wtype("-M ctrl -P d -s 1800 -p d -m ctrl").await;
+        k.keys("-P ctrl -P d -s 1800 -p d -p ctrl").await;
         assert_eq!(changes.take(), ["marks"]);
         assert!(marks(3).favourite);
-        k.wtype("-M ctrl -k 4 -m ctrl").await;
+        k.keys("-P ctrl -k 4 -p ctrl").await;
         k.hold("r").await;
         assert_eq!(k.rotated(), [3]);
         assert_eq!(changes.take(), ["marks", "turned 1"]);
-        k.wtype("-M ctrl -P z -s 1800 -p z -m ctrl").await;
+        k.keys("-P ctrl -P z -s 1800 -p z -p ctrl").await;
         assert_eq!((k.rotated(), marks(3).rating), (vec![], 4), "one step back");
 
         // In the viewer: Space and Page Down go on, a rotation is one.
@@ -236,15 +241,15 @@ fn keys_held_down_change_pictures_once() {
         changes.take();
         // (Four turns are none: twice, for not as long.)
         for ms in [1000, 1500] {
-            k.wtype(&format!("-P r -s {ms} -p r")).await;
+            k.keys(&format!("-P r -s {ms} -p r")).await;
             glib::timeout_future(A_MOMENT).await;
             assert_eq!(changes.take(), ["turned 1"]);
         }
         let shown = || k.window.viewer.current().and_then(|c| k.paths.iter().position(|p| *p == c)).unwrap();
-        k.wtype("-P space -s 1000 -p space").await;
+        k.keys("-P space -s 1000 -p space").await;
         assert!(shown() > 5, "Space held goes on: {}", shown());
         let before = shown();
-        k.wtype("-P Page_Up -s 800 -p Page_Up").await;
+        k.keys("-P Page_Up -s 800 -p Page_Up").await;
         assert!(shown() < before - 2, "Page Up held goes on: {}", shown());
 
         // In a slideshow Space pauses.
@@ -268,17 +273,15 @@ fn keys_held_down_change_pictures_once() {
 fn keys_from_before_do_nothing_in_what_comes_up() {
     at_the_keys(async |k| {
         let while_held = async |key: &str, come_up: &dyn Fn()| {
-            // (`wtype` sees to it that the key repeats when this comes up, and still does after.)
-            let args = format!("wtype -P {key} -s 3500 -p {key}");
-            let args: Vec<&std::ffi::OsStr> = args.split_whitespace().map(AsRef::as_ref).collect();
-            let keyboard = gio::Subprocess::newv(&args, gio::SubprocessFlags::NONE).unwrap();
+            let held = format!("-P {key} -s 3500 -p {key}");
+            let pressing = keyboard(&held, gio::SubprocessFlags::NONE);
             glib::timeout_future(Duration::from_millis(1000)).await;
             come_up();
             glib::timeout_future(Duration::from_millis(1000)).await;
             let first = k.focus();
             glib::timeout_future(Duration::from_millis(700)).await;
             assert_eq!(k.focus(), first, "{key}");
-            keyboard.wait_check_future().await.unwrap();
+            pressing.wait_check_future().await.unwrap();
             glib::timeout_future(A_MOMENT).await;
         };
         k.choose(3).await;
@@ -310,12 +313,12 @@ fn keys_held_down_write_in_a_field() {
         let text = || k.focus().and_downcast::<gtk::Text>().expect("a field with the focus").text();
         k.press("End").await;
         let before = text().len();
-        k.wtype("-P a -s 1000 -p a").await;
+        k.keys("-P a -s 1000 -p a").await;
         let written = text().len();
         assert!(written > before + 3, "{}", text());
-        k.wtype("-P BackSpace -s 1000 -p BackSpace").await;
+        k.keys("-P BackSpace -s 1000 -p BackSpace").await;
         assert!(text().len() < written - 3, "{}", text());
-        k.wtype("-P space -s 1000 -p space").await;
+        k.keys("-P space -s 1000 -p space").await;
         assert!(text().ends_with("   "), "{}", text());
         k.press("Escape").await;
     });
@@ -326,14 +329,14 @@ fn keys_held_down_write_in_a_field() {
 fn keys_that_open_a_menu_choose_its_picture() {
     at_the_keys(async |k| {
         let view = k.view();
-        for (i, key) in ["-k Menu", "-M shift -k F10 -m shift"].into_iter().enumerate() {
+        for (i, key) in ["-k Menu", "-P shift -k F10 -p shift"].into_iter().enumerate() {
             let focused = 5 + i as u32;
             view.grid_sel.unselect_all();
             view.grid.grab_focus();
             view.grid.scroll_to(focused, gtk::ListScrollFlags::FOCUS, None);
             glib::timeout_future(A_MOMENT).await;
             assert!(view.selected_paths().is_empty());
-            k.wtype(key).await;
+            k.keys(key).await;
             assert!(k.open_menu().is_some(), "{key}");
             let path = k.paths[focused as usize].clone();
             assert_eq!(view.selected_paths(), std::slice::from_ref(&path), "{key}");
@@ -360,12 +363,12 @@ fn keys_go_on_after_a_message() {
         glib::timeout_future(A_MOMENT).await;
         k.hold("Return").await;
         assert!(k.gone().is_empty() && !k.window.viewer.showing());
-        k.wtype("-M ctrl -k 3 -m ctrl").await;
+        k.keys("-P ctrl -k 3 -p ctrl").await;
         assert_eq!(library::marks(&k.view().conn, &k.paths[3]).unwrap().unwrap().rating, 3);
         k.press("Right").await;
         assert_eq!(k.view().selected_paths(), [k.paths[4].clone()]);
         // Another message takes that one's place: the focus is back at once, not when it has faded.
-        k.wtype("-M ctrl -k 2 -m ctrl").await;
+        k.keys("-P ctrl -k 2 -p ctrl").await;
         find(k.window.window.upcast_ref(), &is_undo).expect("a button Undo").grab_focus();
         glib::timeout_future(A_MOMENT).await;
         k.window.organiser.tell(&t!("marks.choose_first"));
@@ -384,10 +387,10 @@ fn keys_delete_and_undo_in_both_pages() {
                 k.press("Return").await;
                 assert_eq!(k.window.viewer.current().as_ref(), Some(&k.paths[9]));
             }
-            k.wtype("-k Delete -s 400 -k Return").await;
+            k.keys("-k Delete -s 400 -k Return").await;
             assert!(k.question().is_none(), "in the viewer: {is_in_viewer}");
             assert_eq!(k.gone(), [9]);
-            k.wtype("-M ctrl -k z -m ctrl").await;
+            k.keys("-P ctrl -k z -p ctrl").await;
             assert!(k.gone().is_empty());
             if is_in_viewer {
                 k.press("Escape").await;
@@ -395,5 +398,94 @@ fn keys_delete_and_undo_in_both_pages() {
             }
             assert!(k.focus().is_some_and(|f| f.is_ancestor(&k.view().grid)));
         }
+    });
+}
+
+/// Another key let go of while Return is held (GTK's repeats have the time of that then), and Snaps
+/// busy for longer than repeats take: the question still isn't answered.
+#[test]
+fn keys_held_down_are_known_after_another_is_let_go_of() {
+    at_the_keys(async |k| {
+        k.view().menu_button.grab_focus();
+        k.choose(2).await;
+        k.press("Menu").await;
+        k.go_down_to(&t!("menu.trash")).await;
+        let held = "-P a -s 50 -P Return -s 500 -p a -s 6000 -p Return";
+        let pressing = keyboard(held, gio::SubprocessFlags::NONE);
+        glib::timeout_future(Duration::from_millis(1200)).await;
+        assert!(k.question().is_some());
+        std::thread::sleep(Duration::from_secs(4));
+        glib::timeout_future(A_MOMENT).await;
+        assert!(k.question().is_some() && k.gone().is_empty());
+        pressing.force_exit();
+    });
+}
+
+/// Another window has the keyboard for a moment, and the key is let go of there.
+#[test]
+fn keys_let_go_of_on_a_short_trip_work_again() {
+    at_the_keys(async |k| {
+        let turns = Rc::new(Cell::new(0));
+        let t = turns.clone();
+        k.window.organiser.connect_changed(move |change| {
+            if let Change::Turned { .. } = change {
+                t.set(t.get() + 1);
+            }
+        });
+        k.choose(3).await;
+        let pressing = keyboard("-P r -s 9000", gio::SubprocessFlags::NONE);
+        glib::timeout_future(A_MOMENT).await;
+        let other = gtk::Window::new();
+        other.present();
+        while k.window.window.is_active() {
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+        let left = Instant::now();
+        pressing.force_exit();
+        glib::timeout_future(Duration::from_millis(50)).await;
+        other.destroy();
+        while !k.window.window.is_active() {
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+        assert!(left.elapsed() < Duration::from_millis(200), "{:?}", left.elapsed());
+        assert_eq!(turns.get(), 1);
+        k.press("r").await;
+        assert_eq!(turns.get(), 2);
+    });
+}
+
+/// A list that opens in a dialog, and a menu in a menu: each press counts once, whoever hears it.
+#[test]
+fn keys_count_once_in_what_is_open_in_another() {
+    at_the_keys(async |k| {
+        let popover = |parent: &gtk::Widget| {
+            let button = gtk::Button::new();
+            let popover = gtk::Popover::builder().child(&button).autohide(false).build();
+            popover.set_parent(parent);
+            popover.popup();
+            (popover, button)
+        };
+        let (outer, first) = popover(k.view().page.upcast_ref());
+        let (inner, button) = popover(first.upcast_ref());
+        button.grab_focus();
+        glib::timeout_future(A_MOMENT).await;
+        let clicks = Rc::new(Cell::new(0));
+        let c = clicks.clone();
+        button.connect_clicked(move |_| c.set(c.get() + 1));
+        k.press("Return").await;
+        assert_eq!(clicks.get(), 1);
+        inner.unparent();
+        outer.unparent();
+        k.choose(3).await;
+        k.view().page.activate_action("pic.export", None).unwrap();
+        glib::timeout_future(A_MOMENT).await;
+        let is_row = |w: &gtk::Widget| w.is::<adw::ComboRow>() && w.is_mapped();
+        let row = find(k.window.window.upcast_ref(), &is_row).and_downcast::<adw::ComboRow>().unwrap();
+        let before = row.selected();
+        row.grab_focus();
+        k.press("Return").await;
+        k.press("Down").await;
+        k.press("Return").await;
+        assert_ne!(row.selected(), before);
     });
 }

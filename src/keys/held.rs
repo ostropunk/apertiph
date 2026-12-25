@@ -16,7 +16,8 @@ use crate::canvas::Canvas;
 /// (The longest wait that GNOME's settings let one choose is 2 s.)
 const MOST_BETWEEN_REPEATS: Duration = Duration::from_secs(3);
 
-/// A menu that comes up may take the keyboard from its window, which has it back within this.
+/// A menu that comes up may take the keyboard from its window, which has it back within this. (It
+/// matters only for keyboards whose events have no time: see `HeldKeys::lost_the_keyboard`.)
 const MENU_TAKES: Duration = Duration::from_millis(200);
 
 /// The name of the controllers that hear the keys.
@@ -43,7 +44,8 @@ struct Press {
     is_on_picture: bool,
 }
 
-/// The latest press when something came up: its number and its time.
+/// Where the keys had come to when something came up: the number of the latest press, and the time of
+/// the latest event of any key.
 #[derive(Clone, Copy, Default)]
 struct Moment {
     number: u64,
@@ -54,10 +56,7 @@ struct Moment {
 struct HeldKeys {
     /// By the keys' codes.
     down: HashMap<u32, Down>,
-    /// The latest press (not a repeat).
     latest: Moment,
-    /// The event heard last, and what it was: a menu in a menu hears it after that one.
-    judged: Option<(gdk::Event, Press)>,
     /// What runs now was asked for by a repeat.
     is_repeating: bool,
 }
@@ -65,30 +64,36 @@ struct HeldKeys {
 thread_local!(static HELD: RefCell<HeldKeys> = RefCell::default());
 
 impl HeldKeys {
-    /// A key is pressed, or repeats. One that is down already repeats, whatever the event's time: GTK
-    /// gives its own repeats the time of the press (on Wayland), others the time they are made.
+    /// A key is pressed, or repeats. One that is down already repeats, whatever the event's time.
+    ///
+    /// The time only tells for sure: on Wayland GTK gives its own repeats the time of the latest event
+    /// of any key, be it a release (`seat->keyboard_time`). Elsewhere they have times of their own.
     fn pressed(&mut self, code: u32, time: u32, now: Instant, is_on_picture: bool) -> Press {
+        let is_made_by_gtk = time != 0 && time == self.latest.time;
+        self.latest.time = time;
         if let Some(down) = self.down.get_mut(&code) {
-            let is_same_press = time != 0 && time == down.time;
             let is_recent = down.heard_at.is_some_and(|at| now.duration_since(at) < MOST_BETWEEN_REPEATS);
-            if is_same_press || is_recent {
+            if is_made_by_gtk || is_recent {
                 down.heard_at = Some(now);
                 return Press { number: down.number, is_repeat: true, is_on_picture: down.is_on_picture };
             }
         }
-        let number = self.latest.number + 1;
-        self.latest = Moment { number, time };
+        self.latest.number += 1;
+        let number = self.latest.number;
         self.down.insert(code, Down { number, time, heard_at: Some(now), is_on_picture });
         Press { number, is_repeat: false, is_on_picture }
     }
 
-    fn released(&mut self, code: u32) {
+    fn released(&mut self, code: u32, time: u32) {
+        self.latest.time = time;
         self.down.remove(&code);
     }
 
-    /// Releases may go unheard now: only what is surely the same press is a repeat from here on.
-    fn doubt_all(&mut self) {
-        for down in self.down.values_mut() {
+    /// Another had the keyboard for a while, and the releases then went unheard: only what is surely a
+    /// repeat is one from here on. Without times nothing is sure, so then a menu that takes the
+    /// keyboard for a moment doesn't count.
+    fn lost_the_keyboard(&mut self, was_long: bool) {
+        for down in self.down.values_mut().filter(|down| was_long || down.time != 0) {
             down.heard_at = None;
         }
     }
@@ -122,14 +127,16 @@ pub fn stop_repeats(window: &adw::ApplicationWindow) {
     window.connect_is_active_notify(move |w| {
         if !w.is_active() {
             left_at.set(Instant::now());
-        } else if left_at.get().elapsed() > MENU_TAKES {
-            HELD.with_borrow_mut(HeldKeys::doubt_all);
+        } else {
+            let was_long = left_at.get().elapsed() > MENU_TAKES;
+            HELD.with_borrow_mut(|held| held.lost_the_keyboard(was_long));
         }
     });
 }
 
 /// Hears the keys of a menu or a dialog that has come up, if that isn't done yet. No press from before
-/// it came up does anything in it.
+/// it came up does anything in it. (Each event is heard by one only: GTK gives it to the menu or the
+/// dialog that has the focus, not also to what that is in.)
 fn hear_keys_in_new(widget: &gtk::Widget) {
     let controllers = widget.observe_controllers();
     let is_ours = |c: glib::Object| {
@@ -154,18 +161,14 @@ fn hear_keys(widget: &impl IsA<gtk::Widget>, came_up: Option<Rc<Cell<Moment>>>) 
     c.connect_event(move |c, event| {
         let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else { return glib::Propagation::Proceed };
         if event.event_type() == gdk::EventType::KeyRelease {
-            HELD.with_borrow_mut(|held| held.released(key.keycode()));
+            HELD.with_borrow_mut(|held| held.released(key.keycode(), event.time()));
             return glib::Propagation::Proceed;
         }
         let focus = c.widget().and_then(|w| w.root()).and_then(|r| r.focus());
         let is_on_picture = focus.as_ref().is_some_and(|f| f.is::<Canvas>());
         let is_typing = focus.is_some_and(|f| f.is::<gtk::Text>());
         HELD.with_borrow_mut(|held| {
-            let press = match &held.judged {
-                Some((judged, press)) if judged.as_ptr() == event.as_ptr() => *press,
-                _ => held.pressed(key.keycode(), event.time(), Instant::now(), is_on_picture),
-            };
-            held.judged = Some((event.clone(), press));
+            let press = held.pressed(key.keycode(), event.time(), Instant::now(), is_on_picture);
             let is_from_before =
                 came_up.as_ref().is_some_and(|m| is_from_before(press, event.time(), m.get()));
             // Space goes on through the pictures, as Page Down does.
@@ -188,9 +191,10 @@ fn hear_keys(widget: &impl IsA<gtk::Widget>, came_up: Option<Rc<Cell<Moment>>>) 
     widget.add_controller(c);
 }
 
-/// Whether a press (at `time`) began before something came up. By its number; or by its time, which is
-/// the press's own in GTK's repeats on Wayland, also if the press was taken for a new one. (Not by an
-/// earlier time: a keyboard on the screen may have a clock of its own.)
+/// Whether a press (its event at `time`) began before something came up: by its number, or by its
+/// time, should a repeat have been taken for a new press. On Wayland GTK's repeats have the time of
+/// the latest event of any key, so with none since, that is the time from when it came up. (An earlier
+/// time says nothing: a keyboard on the screen may have a clock of its own.)
 fn is_from_before(press: Press, time: u32, came_up: Moment) -> bool {
     press.number <= came_up.number || time != 0 && time == came_up.time
 }
@@ -221,33 +225,57 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let first = held.pressed(119, 1000, at(0), false);
         assert!(!first.is_repeat);
-        // At the time of the press (GTK on Wayland), and at a time of their own.
-        for (time, ms) in [(1000, 600), (1000, 640), (1640, 680)] {
+        // At the time of the press, and at times of their own.
+        for (time, ms) in [(1000, 600), (1000, 640), (1640, 680), (1680, 720)] {
             assert_eq!(held.pressed(119, time, at(ms), false), Press { is_repeat: true, ..first });
         }
         let other = held.pressed(36, 1700, at(700), false);
         assert!(!other.is_repeat && other.number > first.number);
-        held.released(119);
+        held.released(119, 1750);
         assert!(!held.pressed(119, 1800, at(800), false).is_repeat);
+    }
+
+    /// GTK on Wayland: the repeats of the key held have the time of the latest event of any key.
+    #[test]
+    fn a_repeat_is_known_by_the_time_of_the_latest_event() {
+        let mut held = HeldKeys::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        held.pressed(38, 1000, at(0), false);
+        let enter = held.pressed(36, 1050, at(50), false);
+        assert_eq!(held.pressed(36, 1050, at(650), false), Press { is_repeat: true, ..enter });
+        held.released(38, 1700);
+        // Snaps was busy for longer than repeats take.
+        assert_eq!(held.pressed(36, 1700, at(6000), false), Press { is_repeat: true, ..enter });
+        // The same after another window had the keyboard, but not a press at another time.
+        held.lost_the_keyboard(true);
+        assert!(held.pressed(36, 1700, at(6100), false).is_repeat);
+        held.lost_the_keyboard(true);
+        assert!(!held.pressed(36, 1050, at(6200), false).is_repeat);
     }
 
     #[test]
     fn a_key_whose_release_went_unheard_isnt_dead() {
-        let mut held = HeldKeys::default();
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
-        held.pressed(119, 1000, at(0), false);
         // Nothing more came of it for longer than repeats take.
+        let mut held = HeldKeys::default();
+        held.pressed(119, 1000, at(0), false);
         assert!(!held.pressed(119, 6000, at(5000), false).is_repeat);
-        // Another window had the keys: surely a repeat only if the press is the same.
-        held.doubt_all();
-        assert!(held.pressed(119, 6000, at(5100), false).is_repeat);
-        held.doubt_all();
-        assert!(!held.pressed(119, 6200, at(5200), false).is_repeat);
-        // Events without a time say nothing of which press they are.
-        held.pressed(36, 0, at(5300), false);
-        held.doubt_all();
-        assert!(!held.pressed(36, 0, at(5400), false).is_repeat);
+        // Another window had the keyboard, also for a moment only.
+        for was_long in [true, false] {
+            let mut held = HeldKeys::default();
+            held.pressed(27, 1000, at(0), false);
+            held.lost_the_keyboard(was_long);
+            assert!(!held.pressed(27, 1600, at(600), false).is_repeat, "{was_long}");
+        }
+        // Events without a time: a menu that comes up, with its key still held, makes no new press.
+        for was_long in [true, false] {
+            let mut held = HeldKeys::default();
+            held.pressed(36, 0, at(0), false);
+            held.lost_the_keyboard(was_long);
+            assert_eq!(held.pressed(36, 0, at(600), false).is_repeat, !was_long);
+        }
     }
 
     #[test]
@@ -260,10 +288,10 @@ mod tests {
         let repeat = held.pressed(36, 1600, start, false);
         assert!(is_from_before(repeat, 1600, came_up), "by its number");
         // Taken for a new press: its time tells.
-        held.released(36);
+        held.down.clear();
         let taken_for_new = held.pressed(36, 1000, start, false);
         assert!(!taken_for_new.is_repeat && is_from_before(taken_for_new, 1000, came_up));
-        held.released(36);
+        held.released(36, 1900);
         let new = held.pressed(36, 2000, start, false);
         assert!(!is_from_before(new, 2000, came_up));
     }
