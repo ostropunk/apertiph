@@ -237,9 +237,18 @@ sudo pacman -Syu               # or yay: installs or updates Snaps with the rest
 ratings, tags and albums; no picture), after a copy of it is kept (`snaps backups`). Don't go back to the
 older Snaps after that without going back to that copy too: it opens the changed library without a word,
 can't put pictures into albums, and forgets pictures whose files have been away for a month, with their
-marks. To go back: install the older Snaps without starting it, quit Snaps, and put the file
-`~/.local/share/snaps/backups/library-…-before-upgrade.db` in the place of `~/.local/share/snaps/library.db`
-(removing `library.db-wal` and `library.db-shm` next to it).
+marks. To go back:
+
+1. Quit Snaps.
+2. Install the older package without starting it: `sudo pacman -U /var/cache/pacman/pkg/snaps-….pkg.tar.zst`.
+   Pacman keeps those that were installed there; `/srv/pacman/snaps` has only the newest, as
+   `local-repo.sh` removes the one before.
+3. Put a copy of the file `~/.local/share/snaps/backups/library-…-before-upgrade.db` in the place of
+   `~/.local/share/snaps/library.db`, and remove `library.db-wal` and `library.db-shm` next to it.
+
+What was done in Snaps since the update (ratings, tags, albums, edits) is lost by that; keep a copy of the
+`library.db` there was if you may want it. The next `sudo pacman -Syu` installs the new Snaps again, and its
+first start changes the library again: `sudo pacman -Syu --ignore snaps` leaves the older one.
 
 Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`.
 
