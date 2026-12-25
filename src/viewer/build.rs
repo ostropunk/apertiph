@@ -107,7 +107,8 @@ pub(super) fn widgets() -> Widgets {
     if let Some(inner) = error_page.first_child() {
         inner.set_accessible_role(gtk::AccessibleRole::Group);
     }
-    let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
+    // It holds the picture's focus meanwhile (else a button of the bar would get it).
+    let spinner = adw::Spinner::builder().width_request(48).height_request(48).focusable(true).build();
     spinner
         .upcast_ref::<gtk::Widget>()
         .update_property(&[gtk::accessible::Property::Label(&t!("viewer.loading"))]);

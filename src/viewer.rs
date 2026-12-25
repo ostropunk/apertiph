@@ -159,12 +159,22 @@ impl Viewer {
         viewer
     }
 
+    /// Before another picture is opened: unless the page is showing, nothing of the picture shown
+    /// last is left on it, so the focus comes to the picture's own place, by its own name.
+    fn clear_page(&self) {
+        if self.showing() {
+            return;
+        }
+        self.canvas.set_texture(None);
+        self.stack.set_visible_child_name("picture");
+        // Its controls show at first, then fade.
+        self.greet_controls();
+    }
+
     /// Brings the viewer page up, unless it is already showing.
     fn show_page(self: &Rc<Self>) {
-        if self.nav.visible_page().as_ref() != Some(&self.page) {
+        if !self.showing() {
             self.nav.push(&self.page);
-            // Its controls show at first, then fade.
-            self.greet_controls();
         }
         // The viewer's keys work while the focus is in it: bring it here once the page is up.
         self.wants_focus.set(true);
@@ -223,14 +233,15 @@ impl Viewer {
         self.cache.borrow_mut().clear();
         *self.files.borrow_mut() = files;
         self.index.set(index);
-        self.show_page();
+        self.clear_page();
         self.show_current();
+        self.show_page();
     }
 
     // --- opening -------------------------------------------------------------------------
 
     pub fn open(self: &Rc<Self>, paths: &[PathBuf]) {
-        self.show_page();
+        self.clear_page();
         match folder::open(paths) {
             Ok(o) => {
                 self.cache.borrow_mut().clear();
@@ -238,9 +249,9 @@ impl Viewer {
                 self.index.set(o.index);
                 if self.files.borrow().is_empty() && !paths.is_empty() {
                     self.show_error_page(&t!("empty.here"), &paths[0].display().to_string());
-                    return;
+                } else {
+                    self.show_current();
                 }
-                self.show_current();
             }
             Err(e) => {
                 let what = paths.first().map(|p| p.display().to_string()).unwrap_or_default();
@@ -251,6 +262,7 @@ impl Viewer {
                 );
             }
         }
+        self.show_page();
     }
 
     pub fn open_dialog(self: &Rc<Self>, want_folder: bool) {
@@ -360,6 +372,10 @@ impl Viewer {
         self.title.set_subtitle(&count);
         self.page.set_title(&name);
         self.window.set_title(Some(&t!("viewer.window_title", name = name)));
+        self.canvas.update_property(&[
+            gtk::accessible::Property::Label(&name),
+            gtk::accessible::Property::Description(""),
+        ]);
         self.announce(&t!("cell.and", text = name, more = count));
         self.begin_turns(&path);
         self.canvas.set_turns(0);

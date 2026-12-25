@@ -90,8 +90,6 @@ impl Viewer {
                 let l = l.clone();
                 drop(cache);
                 self.canvas.set_texture(Some(&l.frames[0].0));
-                let name = name_of(path);
-                self.canvas.update_property(&[gtk::accessible::Property::Label(&name)]);
                 if let Some(dims) = l.info.get("dimensions") {
                     self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);
                 }
@@ -100,8 +98,8 @@ impl Viewer {
                 let replaced = self.focus_in_stack();
                 self.stack.set_visible_child_name("picture");
                 self.set_picture_actions(true);
-                if (replaced || self.wants_focus.get() || !self.focus_on_screen()) && !self.canvas.has_focus()
-                {
+                let wanted = replaced || self.wants_focus.get() || !self.focus_on_screen();
+                if wanted && !self.canvas.has_focus() && !self.canvas.grab_focus() {
                     // Once the picture is on screen (a widget that isn't shown can't take it).
                     let canvas = self.canvas.clone();
                     let wants = self.wants_focus.clone();
