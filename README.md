@@ -1,7 +1,7 @@
 # Snaps
 
 A picture viewer for Linux that can also organise. Your folders are your albums; a small library on
-top adds tags, ratings and albums gathered from anywhere. It never changes your files unless
+top adds tags, ratings and albums of pictures from anywhere. It never changes your files unless
 you ask.
 
 Early days: the viewer, the library, organising and the command line work (milestones 1–4). See
@@ -232,6 +232,14 @@ Then, after each change on `main`:
 packaging/arch/local-repo.sh   # build, into the repository
 sudo pacman -Syu               # or yay: installs or updates Snaps with the rest
 ```
+
+**Before an update from a Snaps that has no `snaps backups`:** the first start of the new one changes the library file (your
+ratings, tags and albums; no picture), after a copy of it is kept (`snaps backups`). Don't go back to the
+older Snaps after that without going back to that copy too: it opens the changed library without a word,
+can't put pictures into albums, and forgets pictures whose files have been away for a month, with their
+marks. To go back: install the older Snaps without starting it, quit Snaps, and put the file
+`~/.local/share/snaps/backups/library-…-before-upgrade.db` in the place of `~/.local/share/snaps/library.db`
+(removing `library.db-wal` and `library.db-shm` next to it).
 
 Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`.
 
