@@ -118,11 +118,10 @@ impl Organiser {
         type Write = Box<dyn FnOnce(&Connection) -> rusqlite::Result<()> + Send>;
         let marks = |change: Write, paths: Vec<PathBuf>| {
             let undone = undone.clone();
-            self.write(change, move |o, r| match r {
+            self.write_marks(paths, change, move |o, r| match r {
                 Ok(()) => {
                     o.tell(&undone);
                     o.changed(Change::Marks);
-                    o.write_sidecars(&paths);
                 }
                 Err(e) => o.tell(&t!("undo.couldnt", error = e)),
             })

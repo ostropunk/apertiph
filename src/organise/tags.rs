@@ -21,8 +21,8 @@ impl Organiser {
             let n = library::add_tag(c, &paths, &tag)?;
             Ok((n, (!new.is_empty()).then_some(undo::Step::Tagged { name: tag, paths: new })))
         };
-        self.write(change, move |o, r| {
-            o.report(r, &targets, |k| t!("tags.tagged", name = name, pictures = count(k)));
+        self.write_marks(targets, change, move |o, r| {
+            o.report(r, |k| t!("tags.tagged", name = name, pictures = count(k)));
             after();
         });
     }
@@ -34,8 +34,8 @@ impl Organiser {
             let n = library::remove_tag(c, &paths, &tag)?;
             Ok((n, (!had.is_empty()).then_some(undo::Step::Untagged { name: tag, paths: had })))
         };
-        self.write(change, move |o, r| {
-            o.report(r, &targets, |_| t!("tags.removed", name = name));
+        self.write_marks(targets, change, move |o, r| {
+            o.report(r, |_| t!("tags.removed", name = name));
             after();
         });
     }

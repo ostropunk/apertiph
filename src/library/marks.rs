@@ -16,7 +16,8 @@ fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
         .optional()
 }
 
-fn ids(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>> {
+/// The ids of those pictures that the library holds: they stay when a picture is renamed.
+pub fn ids_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<i64>> {
     paths.iter().filter_map(|p| id_of(conn, p).transpose()).collect()
 }
 
@@ -50,7 +51,7 @@ fn each_picture(
     args: &[&dyn ToSql],
 ) -> rusqlite::Result<(usize, usize)> {
     let tx = begin(conn)?;
-    let ids = ids(&tx, paths)?;
+    let ids = ids_of(&tx, paths)?;
     let mut changed = 0;
     {
         let mut st = tx.prepare_cached(sql)?;
@@ -137,7 +138,7 @@ pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
 
 /// Tags on any of `paths`, each with how many of them carry it.
 pub fn tags_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<(String, usize)>> {
-    let ids = ids(conn, paths)?;
+    let ids = ids_of(conn, paths)?;
     let mut counts: Vec<(String, usize)> = vec![];
     let mut st = conn.prepare_cached(
         "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1",
@@ -321,6 +322,16 @@ pub struct Marks {
     pub favourite: bool,
     pub tags: Vec<String>,
     pub albums: Vec<String>,
+}
+
+/// Where the picture with this id is, as far as the library knows, and its marks.
+pub fn place_and_marks(conn: &Connection, id: i64) -> rusqlite::Result<Option<(PathBuf, Marks)>> {
+    let place: Option<String> = conn
+        .prepare_cached("SELECT path FROM pictures WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    let Some(place) = place.map(PathBuf::from) else { return Ok(None) };
+    Ok(marks(conn, &place)?.map(|marks| (place, marks)))
 }
 
 pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> {

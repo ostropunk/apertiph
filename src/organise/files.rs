@@ -177,6 +177,7 @@ impl Organiser {
         if let Err(e) = self.writer.run(change).await {
             self.tell(&t!("marks.couldnt_save", error = e));
         }
+        self.write_due_sidecars();
     }
 
     /// Says how a change went: with Undo when something was done (`step`), else only the words.

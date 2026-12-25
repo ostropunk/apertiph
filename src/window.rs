@@ -310,5 +310,20 @@ mod tests {
         assert_eq!(std::fs::read_dir(&lib).unwrap().count(), 12, "no part left");
         let conn = crate::library::open(&crate::library::default_path()).unwrap();
         assert_eq!(crate::library::album_named(&conn, "Trip").unwrap().unwrap().count, 12);
+
+        // Rated again and again, and closed at once: the sidecar has the last rating.
+        crate::settings::set_sidecars(true);
+        let rated = lib.join("0.bmp");
+        let given = rated.clone();
+        session(move |w| {
+            w.viewer.open(&[given]);
+            for rating in [1, 4, 2, 5, 3] {
+                w.viewer.page.activate_action(&format!("pic.rate-{rating}"), None).unwrap();
+            }
+            w.window.close();
+        });
+        let rating = crate::library::marks(&conn, &rated).unwrap().unwrap().rating;
+        let sidecar = std::fs::read_to_string(crate::xmp::sidecar(&rated)).unwrap();
+        assert_eq!((rating, sidecar.contains("Rating=\"3\"")), (3, true), "{sidecar}");
     }
 }

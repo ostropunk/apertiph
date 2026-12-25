@@ -88,7 +88,7 @@ const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 /// Writes the rating and tags into the picture's sidecar. No sidecar is made for a picture with
-/// neither; one that is there gets them taken out.
+/// neither; one that is there gets them taken out. (The caller holds [`fsx::change_files`].)
 pub fn write(picture: &Path, rating: u8, tags: &[String]) -> std::io::Result<()> {
     let path = sidecar(picture);
     let old = match std::fs::read_to_string(&path) {

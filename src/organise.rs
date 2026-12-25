@@ -5,6 +5,7 @@ mod albums;
 mod files;
 mod naming;
 mod send;
+mod sidecars;
 mod tags;
 mod turning;
 mod undo;
@@ -158,6 +159,8 @@ pub struct Organiser {
     /// makes room for them).
     toasts_up: Rc<Cell<usize>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
+    /// Pictures whose sidecars wait until the library knows their files' new names.
+    sidecars_due: RefCell<std::collections::HashSet<i64>>,
     /// Pieces of work going on, and whether the window was closed during one (see `work`).
     working: Cell<usize>,
     closed: Cell<bool>,
@@ -183,6 +186,7 @@ impl Organiser {
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
+            sidecars_due: RefCell::default(),
             working: Cell::new(0),
             closed: Cell::new(false),
         })
@@ -254,7 +258,6 @@ impl Organiser {
     fn report(
         self: &Rc<Self>,
         what: rusqlite::Result<(usize, Option<undo::Step>)>,
-        paths: &[PathBuf],
         done: impl FnOnce(usize) -> String,
     ) {
         match what {
@@ -262,36 +265,9 @@ impl Organiser {
             Ok((n, step)) => {
                 self.finish(&done(n), step);
                 self.changed(Change::Marks);
-                self.write_sidecars(paths);
             }
             Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
-    }
-
-    /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
-    /// thread; only a failure is told).
-    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf]) {
-        if !crate::settings::sidecars() {
-            return;
-        }
-        let marks: Vec<(PathBuf, u8, Vec<String>)> = paths
-            .iter()
-            .filter_map(|p| {
-                library::marks(&self.conn, p).ok().flatten().map(|m| (p.clone(), m.rating, m.tags))
-            })
-            .collect();
-        self.run_to_end(|o| async move {
-            let failed = gio::spawn_blocking(move || {
-                marks.iter().filter_map(|(p, r, t)| crate::xmp::write(p, *r, t).err()).collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
-            let Some(e) = failed.first() else { return };
-            let text = t!("marks.couldnt_write_sidecar", error = e);
-            // Through `toast`, so the viewer's bar makes room for it too.
-            o.toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build());
-            o.announce(&text);
-        });
     }
 
     /// The `pic` actions, acting on what `targets` gives at the time (and on the album
@@ -329,8 +305,8 @@ impl Organiser {
                         let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
                         Ok((library::set_rating(c, &paths, n)?, step))
                     };
-                    o.write(change, move |o, r| {
-                        o.report(r, &t, |k| match n {
+                    o.write_marks(t, change, move |o, r| {
+                        o.report(r, |k| match n {
                             0 => t!("marks.rating_removed", pictures = count(k)),
                             _ => tn!("marks.rated", n, pictures = count(k)),
                         })
@@ -353,9 +329,9 @@ impl Organiser {
                     let step = (!was.is_empty()).then_some(undo::Step::Favourite(was));
                     Ok((all, (library::set_favourite(c, &paths, !all)?, step)))
                 };
-                o.write(change, move |o, r| {
+                o.write_marks(t, change, move |o, r| {
                     let all = r.as_ref().is_ok_and(|(all, _)| *all);
-                    o.report(r.map(|(_, done)| done), &t, |k| {
+                    o.report(r.map(|(_, done)| done), |k| {
                         if all {
                             t!("marks.no_longer_favourites", pictures = count(k))
                         } else {
@@ -379,7 +355,7 @@ impl Organiser {
                     Ok((library::remove_from_album(c, id, &paths)?, step))
                 };
                 o.write(change, move |o, r| {
-                    o.report(r, &t, |k| t!("marks.taken_out_of_album", pictures = count(k)))
+                    o.report(r, |k| t!("marks.taken_out_of_album", pictures = count(k)))
                 });
             }),
         );
