@@ -269,6 +269,96 @@ fn an_old_library_is_brought_up_to_date() {
     open(&db).unwrap(); // opening again changes nothing
 }
 
+/// Two of them open an old library at the same time (the window, and `snaps add-to-album`): both can,
+/// all is in it, and the one backup is the library as it was.
+#[test]
+fn two_open_an_old_library_at_once() {
+    for version in 0..schema::VERSION {
+        for round in 0..20 {
+            let d = TempDir::new(&format!("lib-two-{version}-{round}"));
+            let db = d.path().join("library.db");
+            let old = Connection::open(&db).unwrap();
+            schema::upgrade(&old, 0, version).unwrap();
+            if version > 0 {
+                old.execute_batch(
+                    "INSERT INTO pictures (path, folder, size, mtime, fingerprint)
+                     VALUES ('/x/a.png', '/x', 1, 42, 'f')",
+                )
+                .unwrap();
+            }
+            if version > 1 {
+                old.execute_batch("INSERT INTO albums (name) VALUES ('Trip')").unwrap();
+            }
+            drop(old);
+            let start = std::sync::Barrier::new(3);
+            std::thread::scope(|s| {
+                let openers = [(); 3].map(|()| {
+                    s.spawn(|| {
+                        start.wait();
+                        open(&db).map(drop)
+                    })
+                });
+                for o in openers {
+                    assert_eq!(o.join().unwrap(), Ok(()), "version {version}, round {round}");
+                }
+            });
+            let c = open(&db).unwrap();
+            backup::check(&c).unwrap();
+            assert!(matches!(schema::age(&c), Ok(schema::Age::Current)));
+            let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!(n("SELECT COUNT(*) FROM pictures"), i64::from(version > 0));
+            assert_eq!(n("SELECT COUNT(*) FROM albums"), i64::from(version > 1));
+            let kept = backup::list(&db);
+            assert_eq!(kept.len(), usize::from(version > 0), "{kept:?}");
+            for b in kept {
+                let v = Connection::open(&b.path).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0));
+                assert_eq!(v, Ok(version));
+            }
+        }
+    }
+}
+
+/// Each time it goes wrong, the library stays as it was, and so does its first backup.
+#[test]
+fn an_upgrade_that_fails_changes_nothing() {
+    let d = TempDir::new("lib-upgrade-fails");
+    let db = d.path().join("library.db");
+    let old = Connection::open(&db).unwrap();
+    schema::upgrade(&old, 0, 4).unwrap();
+    // The last step can't be done.
+    old.execute_batch("ALTER TABLE pictures ADD COLUMN trashed; UPDATE folders SET mtime = 7").unwrap();
+    let first = {
+        open(&db).unwrap_err();
+        backup::list(&db)
+    };
+    for i in 0..6 {
+        // (Something is changed in between by the Snaps that made it.)
+        old.execute("INSERT INTO albums (name) VALUES (?1)", [i]).unwrap();
+        for _ in 0..2 {
+            open(&db).unwrap_err();
+        }
+    }
+    let version: i64 = old.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!((version, first.len()), (4, 1));
+    let kept = backup::list(&db);
+    assert!(kept.contains(&first[0]) && kept.len() == 4, "{kept:?}");
+}
+
+/// One from a newer Snaps isn't written to: what this one doesn't know would be lost.
+#[test]
+fn a_library_of_a_newer_snaps_is_left_alone() {
+    let d = TempDir::new("lib-newer");
+    let db = d.path().join("library.db");
+    drop(open(&db).unwrap());
+    Connection::open(&db).unwrap().pragma_update(None, "user_version", schema::VERSION + 1).unwrap();
+    let before = std::fs::read(&db).unwrap();
+    for error in [open(&db).unwrap_err(), open_to_read(&db).unwrap_err()] {
+        assert!(!backup::is_damage(&error));
+        assert_eq!(error.to_string(), t!("library.newer"));
+    }
+    assert!(std::fs::read(&db).unwrap() == before && backup::list(&db).is_empty());
+}
+
 /// Version 4: a picture first seen now, but on the disk since before, was added then.
 #[test]
 fn added_is_when_the_file_arrived() {

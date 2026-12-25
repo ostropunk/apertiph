@@ -182,7 +182,9 @@ one outside the library's folders, the next time Snaps starts.
 
 ## Versions
 
-A library from an older Snaps is brought up to date when it is opened, one version after the other.
+A library from an older Snaps is brought up to date when it is opened, through all versions in one
+transaction: it has the old version or the newest, never one in between. One from a newer Snaps isn't
+opened.
 
 | Version | Changed |
 |---|---|

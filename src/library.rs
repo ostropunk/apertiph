@@ -38,7 +38,7 @@ pub use views::*;
 pub use writer::Writer;
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -81,22 +81,29 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         return Err(backup::as_damage(t!("backup.gone")));
     }
     let conn = Connection::open(path)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "busy_timeout", 5000)?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
-    if matches!(schema::age(&conn)?, schema::Age::Old) {
-        // Whatever goes wrong with the change of its tables, there is the library as it was.
-        backup::make(&conn, path, backup::Why::BeforeUpgrade).map_err(|e| {
-            if e.is_damage() {
-                return backup::as_damage(e.to_string());
-            }
-            let cant_open = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN);
-            rusqlite::Error::SqliteFailure(cant_open, Some(t!("backup.before_upgrade", error = e)))
-        })?;
+    conn.busy_timeout(WAIT_FOR_LOCK)?;
+    // What this Snaps doesn't know it would leave out, or spoil.
+    if matches!(schema::age(&conn)?, schema::Age::FromNewerSnaps) {
+        let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA);
+        return Err(rusqlite::Error::SqliteFailure(code, Some(t!("library.newer"))));
     }
-    schema::bring_up_to_date(&conn)?;
+    let start = Instant::now();
+    // (A file that is new, or just gone back to: SQLite doesn't wait by itself for others here.)
+    while let Err(e) = conn.pragma_update(None, "journal_mode", "WAL") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || start.elapsed() > WAIT_FOR_LOCK
+        {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    // Whatever goes wrong with the change of its tables, there is the library as it was.
+    schema::bring_up_to_date(&conn, || backup::keep_before_upgrade(path))?;
     Ok(conn)
 }
+
+/// How long to wait for another connection that is writing.
+const WAIT_FOR_LOCK: Duration = Duration::from_secs(5);
 
 /// Starts a change of several steps. It waits its turn if another connection is writing: a
 /// transaction that only asks for the lock at its first write, after reading, fails at once then.
@@ -115,7 +122,7 @@ pub fn open_to_read(path: &Path) -> rusqlite::Result<Connection> {
 pub fn open_in_memory() -> rusqlite::Result<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    schema::bring_up_to_date(&conn)?;
+    schema::bring_up_to_date(&conn, || Ok(()))?;
     Ok(conn)
 }
 

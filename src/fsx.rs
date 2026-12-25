@@ -337,7 +337,7 @@ type NewName = fn(from: &Path, to: &Path) -> io::Result<()>;
 const NEW_NAME: [NewName; 3] = [rename_no_replace, link_then_remove, copy_then_remove];
 
 /// Renames `from` to `to`, unless something has that name.
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     first_that_works(&NEW_NAME, from, to)
 }
 

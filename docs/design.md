@@ -294,7 +294,11 @@ imported by file management, then put in the album if one was named.
   - before a newer Snaps changes the library's tables (without one, it doesn't), and at most once a day
     when something has changed, off the window's thread;
   - the last 7 are kept, and one a month for the 6 months before them; and the last 3 made before
-    an upgrade, and before going back;
+    an upgrade, and before going back, and with them the first of several made less than a day after each
+    other: the library from before several backups were tried. One is never written over another, and one
+    from a time to come (the clock was ahead) neither counts nor goes;
+  - the upgrade is one change, made by one Snaps while others wait: all of it, or nothing. A library from
+    a newer Snaps isn't opened;
   - `snaps backups` lists them, `snaps restore BACKUP` goes back to one; the library there was is kept as
     a backup too (a damaged one, which SQLite can't copy, as its files are; the last 3).
   - A library file that is damaged, or gone while there are backups, is said to be so at the start, with the
