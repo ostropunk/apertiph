@@ -108,17 +108,18 @@ impl Window {
         };
         crate::keys::stop_repeats(&window);
         toasts.add_controller(crate::keys::toast_keys(&nav, to_page.clone()));
-        // What had the focus went away (a toast whose Undo was pressed): back to the page, where the
-        // keys work.
+        // What had the focus went away (a toast whose Undo was pressed), or left it in something that
+        // isn't on screen (a menu closed, and the picture it was opened from isn't in the list's part on
+        // screen any more): back to the page, where the keys work.
+        let has_focus = |w: &adw::ApplicationWindow| GtkWindowExt::focus(w).is_some_and(|f| f.is_mapped());
         window.connect_focus_widget_notify(move |w| {
-            if GtkWindowExt::focus(w).is_some() {
+            if has_focus(w) {
                 return;
             }
             let (w, to_page) = (w.clone(), to_page.clone());
             // Once GTK has had its say: it is often nowhere for a moment.
             glib::idle_add_local_full(glib::Priority::LOW, move || {
-                let is_nowhere = GtkWindowExt::focus(&w).is_none();
-                if is_nowhere && w.is_visible() && w.visible_dialog().is_none() {
+                if !has_focus(&w) && w.is_visible() && w.visible_dialog().is_none() {
                     to_page();
                 }
                 glib::ControlFlow::Break
