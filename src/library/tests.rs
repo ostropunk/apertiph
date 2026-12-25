@@ -628,7 +628,7 @@ fn a_record_with_marks_goes_before_one_without() {
 /// a folder of the library unplugged (empty, not there, or a link that leads nowhere), or taken out of it.
 #[test]
 fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
-    for case in ["empty", "gone", "link", "taken out"] {
+    for case in ["empty", "gone", "sub-folder", "link", "taken out"] {
         let (d, mut conn, root) = setup("lib-copy-while-away");
         let (disk, away) = (root.join("disk"), d.path().join("away"));
         let original = disk.join("2024/a.png");
@@ -656,7 +656,7 @@ fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
                 std::fs::rename(&disk, &away).unwrap();
                 std::fs::create_dir(&disk).unwrap();
             }
-            "gone" => std::fs::rename(&disk, &away).unwrap(),
+            "gone" | "sub-folder" => std::fs::rename(&disk, &away).unwrap(),
             "link" => std::fs::rename(d.path().join("mounted"), &away).unwrap(),
             _ => {
                 std::fs::create_dir(&elsewhere).unwrap();
@@ -675,7 +675,7 @@ fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
                 std::fs::remove_dir(&disk).unwrap();
                 std::fs::rename(&away, &disk).unwrap();
             }
-            "gone" => std::fs::rename(&away, &disk).unwrap(),
+            "gone" | "sub-folder" => std::fs::rename(&away, &disk).unwrap(),
             "link" => std::fs::rename(&away, d.path().join("mounted")).unwrap(),
             _ => add_root(&conn, &root).unwrap(),
         }
@@ -683,6 +683,31 @@ fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
         assert!(known(&conn, &original).unwrap() && known(&conn, &copy).unwrap(), "{case}");
         assert_eq!(marks(&conn, &original).unwrap().unwrap(), before, "the original: {case}");
     }
+}
+
+/// A folder renamed outside Snaps, twice: its pictures have the marks they had last, also two that
+/// are the same.
+#[test]
+fn a_renamed_folder_keeps_the_last_marks() {
+    let (_d, mut conn, root) = setup("lib-folder-renamed");
+    let folders = ["one", "two", "three"].map(|name| root.join(name));
+    picture(&root.join("other.png"), 9);
+    for name in ["a.png", "twin.png"] {
+        picture(&folders[0].join(name), 1);
+    }
+    scan(&mut conn, true).unwrap();
+    let ratings = |conn: &Connection, folder: &Path| {
+        ["a.png", "twin.png"].map(|name| marks(conn, &folder.join(name)).unwrap().unwrap().rating)
+    };
+    set_rating(&conn, &[folders[0].join("a.png")], 4).unwrap();
+    std::fs::rename(&folders[0], &folders[1]).unwrap();
+    scan(&mut conn, true).unwrap();
+    assert_eq!(ratings(&conn, &folders[1]), [4, 0]);
+    set_rating(&conn, &[folders[1].join("a.png")], 0).unwrap();
+    set_rating(&conn, &[folders[1].join("twin.png")], 2).unwrap();
+    std::fs::rename(&folders[1], &folders[2]).unwrap();
+    scan(&mut conn, true).unwrap();
+    assert_eq!(ratings(&conn, &folders[2]), [0, 2]);
 }
 
 /// A picture that can't be read (of another user, on a bad cable) is in the library once it can:

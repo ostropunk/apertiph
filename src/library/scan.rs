@@ -49,10 +49,10 @@ pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Whether a library folder isn't there now: it can't be read, or is empty (the place where a disk
-/// that is unplugged was).
-pub fn is_away(root: &Path) -> bool {
-    std::fs::read_dir(root).map_or(true, |mut entries| entries.next().is_none())
+/// Whether a folder isn't there now: it can't be read, or is empty (the place where a disk that is
+/// unplugged was).
+pub fn is_away(folder: &Path) -> bool {
+    std::fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
 }
 
 /// Stops keeping track of a folder. Its pictures count as missing (so what only the library knows
@@ -351,40 +351,31 @@ struct Gone {
     may_be_back: bool,
 }
 
-/// The missing picture that a file with this fingerprint most likely is: one whose file is gone for
-/// good before one that may be back, one with marks before one without, then the latest gone.
-fn gone_picture(conn: &Connection, fingerprint: &str) -> rusqlite::Result<Option<Gone>> {
+/// The missing picture that the file at `path`, with this fingerprint, most likely is or is a copy of
+/// (rules 2 and 4).
+fn gone_picture(conn: &Connection, path: &Path, fingerprint: &str) -> rusqlite::Result<Option<Gone>> {
     let mut st = conn.prepare_cached(&format!(
         "SELECT id, path, {} FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL
          ORDER BY missing_since DESC, id DESC",
         marks::HAS_MARKS
     ))?;
-    let all: Vec<(i64, String, bool)> =
+    let latest_first: Vec<(i64, String, bool)> =
         st.query_map([fingerprint], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-    if all.is_empty() {
-        return Ok(None);
-    }
-    let roots = roots(conn)?;
-    Ok(all
-        .into_iter()
-        .map(|(id, path, has_marks)| Gone {
-            id,
-            has_marks,
-            may_be_back: may_be_back(Path::new(&path), &roots),
-        })
-        .min_by_key(|gone| (gone.may_be_back, !gone.has_marks)))
+    let candidates = latest_first.into_iter().map(|(id, old_path, has_marks)| {
+        let old_path = Path::new(&old_path);
+        let may_be_back = may_be_back(old_path);
+        // A whole folder renamed: each picture is found by its name in it.
+        let is_namesake = may_be_back && old_path.file_name() == path.file_name();
+        ((may_be_back, !is_namesake, !is_namesake && !has_marks), Gone { id, has_marks, may_be_back })
+    });
+    Ok(candidates.min_by_key(|(rank, _)| *rank).map(|(_, gone)| gone))
 }
 
 /// Whether the file of a missing picture may be where it was: it is there (its folder was taken out
-/// of the library), or a disk is away: its library folder, or the last folder left on the way to
-/// it, is empty, can't be read, or is a link that leads nowhere.
-fn may_be_back(path: &Path, roots: &[PathBuf]) -> bool {
-    if path.is_relative() {
-        return false; // its path is another picture's now (`give_up_path`)
-    }
-    path.exists()
-        || roots.iter().any(|root| path.starts_with(root) && is_away(root))
-        || path.ancestors().skip(1).find(|dir| crate::fsx::name_taken(dir)).is_some_and(is_away)
+/// of the library), or its folder isn't, or is empty: its disk may be away.
+fn may_be_back(path: &Path) -> bool {
+    // (A relative path is no place: another picture has that now, see `give_up_path`.)
+    path.is_absolute() && (path.exists() || path.parent().is_some_and(is_away))
 }
 
 fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusqlite::Result<()> {
@@ -401,7 +392,7 @@ fn write_picture(tx: &Connection, r: Contents, report: &mut ScanReport) -> rusql
         .as_ref()
         .filter(|(_, _, missing_since)| missing_since.is_none_or(|t| t >= now() - REWRITE_SECS))
         .map(|(id, ..)| *id);
-    let gone = if is_same_file { None } else { gone_picture(tx, &fingerprint)? };
+    let gone = if is_same_file { None } else { gone_picture(tx, &file.path, &fingerprint)? };
     let has_moved = gone.as_ref().is_some_and(|g| !g.may_be_back && (g.has_marks || rewritten.is_none()));
     let (record, marks_from) = match (&here, gone) {
         (Some((id, ..)), _) if is_same_file => (Some(*id), None),

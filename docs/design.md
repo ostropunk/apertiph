@@ -96,21 +96,23 @@ the library: Snaps then is just a viewer.
 - **Whose marks a file gets** when a scan finds it new, or not as the library knows it (marks:
   rating, favourite, tags, albums). The first of these that fits:
   1. The library knows it at this place, with these contents: its own.
-  2. A picture with the same contents is gone from another place: it was moved here, and brings its
-     marks. Of several, one that has marks goes before one that has none, then the one gone last.
-     (If it has no marks, and rule 3 fits too, rule 3 is followed.)
+  2. A picture with the same contents is gone from another folder, or had another name, and that
+     folder is still there with other things in it: it was moved here, and brings its marks. Of
+     several, one that has marks goes before one that has none, then the one gone last. (If it has
+     no marks, and rule 3 fits too, rule 3 is followed.)
   3. The library knows another picture at this place, which is there, or went less than a minute
      ago: it was saved again, and keeps its marks. (Some programs delete the old file first.) A
      picture that Snaps itself put in the trash or moved away isn't saved again: what gets its name
      is another picture.
-  4. A picture with the same contents is only away, and may be back: its disk is unplugged (its
-     folder is empty, can't be read, or is a link that leads nowhere), or its folder was taken out
-     of the library. The file is a copy: both have the marks.
+  4. A picture with the same contents may be back: its folder is empty or not there (an unplugged
+     disk looks so), or was taken out of the library. This file is taken for a copy: both have the
+     marks. Of several, one with the same file name goes first, the one gone last before the others;
+     then one that has marks.
   5. Else it is new, and has none.
 
   The marks of a picture that is gone are never thrown away; they wait for its contents to be found.
-  A folder all of whose pictures were moved elsewhere looks like an unplugged disk: rule 4 then gives
-  the marks to the moved pictures all the same.
+  A renamed folder looks like an unplugged disk too: by rule 4 its pictures have their marks all the
+  same.
 - **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
   (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
   Files can change outside Snaps, so file operations aren't kept past the session. Later edit
