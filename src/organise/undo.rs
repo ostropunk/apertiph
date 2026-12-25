@@ -73,19 +73,21 @@ impl Organiser {
                 done.remove(0);
             }
         }
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(text))
-            .button_label(t!("undo.undo"))
-            .timeout(5)
-            .build();
+        let toast = toast(text).timeout(5).build();
+        self.offer_undo_of_latest(&toast);
+        self.toast(toast);
+    }
+
+    /// Gives a toast the Undo of the latest change, if there is one.
+    pub(super) fn offer_undo_of_latest(self: &Rc<Self>, toast: &adw::Toast) {
+        let Some(id) = self.history.done.borrow().last().map(|d| d.id) else { return };
+        toast.set_button_label(Some(&t!("undo.undo")));
         let weak = Rc::downgrade(self);
         toast.connect_button_clicked(move |_| {
             if let Some(o) = weak.upgrade() {
                 o.undo_id(id);
             }
         });
-        self.toast(toast);
-        self.announce(text);
     }
 
     /// Ctrl+Z: takes back the latest change.
@@ -115,7 +117,7 @@ impl Organiser {
             Ok(()) => {
                 o.tell(&undone);
                 o.changed(Change::Marks);
-                o.write_sidecars(paths);
+                o.write_sidecars(paths, false);
             }
             Err(e) => o.tell(&t!("undo.couldnt", error = e)),
         };

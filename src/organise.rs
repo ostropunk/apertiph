@@ -144,14 +144,19 @@ pub struct Organiser {
     listeners: RefCell<Vec<Listener>>,
     /// What was done, for Undo.
     history: undo::History,
-    /// Toasts shown or waiting, and who wants to know when there are some (the viewer's bar
+    /// The toasts shown or waiting, and who wants to know when there are some (the viewer's bar
     /// makes room for them).
-    toasts_up: Rc<Cell<usize>>,
+    toasts_up: Rc<RefCell<Vec<adw::Toast>>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
 }
 
 fn count(n: usize) -> String {
     tn!("count.pictures", n)
+}
+
+/// A toast saying `text`, as it is (no markup: a screen reader would read `&apos;` aloud).
+fn toast(text: &str) -> adw::builders::ToastBuilder {
+    adw::Toast::builder().use_markup(false).title(text)
 }
 
 impl Organiser {
@@ -186,16 +191,26 @@ impl Organiser {
         self.on_toasts.borrow_mut().push(Box::new(f));
     }
 
-    /// Shows a toast, counting it while it's up.
+    /// A toast in place of those up: what was said before is old news. It is read out too
+    /// (libadwaita does that: nothing more to announce).
     fn toast(&self, toast: adw::Toast) {
+        let before = self.toasts_up.borrow().clone();
+        self.toast_after(toast);
+        for t in before {
+            t.dismiss();
+        }
+    }
+
+    /// A toast once those up have gone: for what nobody asked for, so it doesn't take away an Undo.
+    fn toast_after(&self, toast: adw::Toast) {
         let (up, on) = (self.toasts_up.clone(), self.on_toasts.clone());
-        up.set(up.get() + 1);
-        if up.get() == 1 {
+        up.borrow_mut().push(toast.clone());
+        if up.borrow().len() == 1 {
             on.borrow().iter().for_each(|f| f(true));
         }
-        toast.connect_dismissed(move |_| {
-            up.set(up.get().saturating_sub(1));
-            if up.get() == 0 {
+        toast.connect_dismissed(move |t| {
+            up.borrow_mut().retain(|u| u != t);
+            if up.borrow().is_empty() {
                 on.borrow().iter().for_each(|f| f(false));
             }
         });
@@ -212,10 +227,9 @@ impl Organiser {
         ui::announce(&self.window, text);
     }
 
-    /// Says something: a toast on screen, and the same words to a screen reader.
+    /// Says something in a toast (which a screen reader reads too).
     pub fn tell(&self, text: &str) {
-        self.toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
-        ui::announce(&self.window, text);
+        self.toast(toast(text).timeout(3).build());
     }
 
     /// Says how a change of marks went; `step` (None: nothing really changed) goes on the Undo list.
@@ -229,17 +243,19 @@ impl Organiser {
         match what {
             Ok(0) => self.tell(&t!("marks.not_in_library")),
             Ok(n) => {
+                let undo = step.is_some();
                 self.finish(&done(n), step);
                 self.changed(Change::Marks);
-                self.write_sidecars(paths);
+                self.write_sidecars(paths, undo);
             }
             Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
     }
 
     /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
-    /// thread; only a failure is told).
-    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf]) {
+    /// thread; only a failure is told, in place of what was said of the change: `undo`, that has
+    /// an Undo, which stays).
+    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf], undo: bool) {
         if !crate::settings::sidecars() {
             return;
         }
@@ -258,9 +274,11 @@ impl Organiser {
             .unwrap_or_default();
             let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
             let text = t!("marks.couldnt_write_sidecar", error = e);
-            // Through `toast`, so the viewer's bar makes room for it too.
-            o.toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build());
-            o.announce(&text);
+            let toast = toast(&text).timeout(5).build();
+            if undo {
+                o.offer_undo_of_latest(&toast);
+            }
+            o.toast(toast);
         });
     }
 

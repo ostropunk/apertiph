@@ -109,19 +109,14 @@ impl Organiser {
     /// Pictures whose names lack their ending were found: a toast offers to repair them.
     pub fn offer_repair(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let text = tn!("files.misnamed", paths.len());
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&text))
-            .button_label(t!("files.repair"))
-            .timeout(10)
-            .build();
+        let toast = toast(&text).button_label(t!("files.repair")).timeout(10).build();
         let weak = Rc::downgrade(self);
         toast.connect_button_clicked(move |_| {
             if let Some(o) = weak.upgrade() {
                 o.repair_names(paths.clone());
             }
         });
-        self.toast(toast);
-        self.announce(&text);
+        self.toast_after(toast);
     }
 
     /// Gives pictures the ending their contents call for (`folder::repaired_name`); Undo puts the
