@@ -167,12 +167,15 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
             }
         });
     });
-    // Once GTK has put the lines between the sections, which it does in an idle moment of its own: a menu
-    // opened before that keeps the height it had without them, and its last item is out of sight.
+    // At once: the next key pressed is for the menu.
+    popover.popup();
+    // GTK puts the lines between the sections in an idle moment of its own: without this the menu keeps
+    // the height it has without them, and its last item is out of sight.
     let weak = popover.downgrade();
     glib::idle_add_local_once(move || {
-        if let Some(p) = weak.upgrade().filter(|p| p.parent().is_some()) {
-            p.popup();
+        if let Some(p) = weak.upgrade().filter(|p| p.parent().is_some() && p.is_visible()) {
+            p.queue_resize();
+            p.present();
         }
     });
     popover

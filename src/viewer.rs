@@ -435,6 +435,7 @@ impl Viewer {
     }
 
     fn show_current(self: &Rc<Self>) {
+        self.controls.close_picture_menu();
         self.settle_turns();
         self.end_animation();
         self.shown.set(self.shown.get() + 1);

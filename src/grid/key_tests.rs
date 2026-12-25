@@ -347,6 +347,48 @@ fn keys_that_open_a_menu_choose_its_picture() {
     });
 }
 
+/// Keys pressed straight after the Menu key are for the menu, also while Snaps is busy: the grid and the
+/// viewer stay at the picture that the menu was opened for.
+#[test]
+fn keys_straight_after_the_menu_key_are_for_the_menu() {
+    at_the_keys(async |k| {
+        let stays_open = async |name: &str| {
+            k.keys("-k Menu -k Right -k Down").await;
+            assert!(k.open_menu().is_some(), "{name}");
+            assert_eq!(k.view().selected_paths(), [k.paths[1].clone()], "{name}");
+            assert!(k.focus().is_some_and(|f| f.ancestor(gtk::PopoverMenu::static_type()).is_some()));
+            k.press("Escape").await;
+            assert!(k.open_menu().is_none(), "{name}");
+        };
+        k.choose(1).await;
+        stays_open("in the grid").await;
+        // (As when the pictures come in.)
+        let busy = glib::timeout_add_local(Duration::from_millis(1), || {
+            std::thread::sleep(Duration::from_millis(25));
+            glib::ControlFlow::Continue
+        });
+        for _ in 0..3 {
+            stays_open("busy").await;
+        }
+        busy.remove();
+        k.press("Return").await;
+        let viewer = &k.window.viewer;
+        assert_eq!(viewer.current().as_ref(), Some(&k.paths[1]));
+        stays_open("in the viewer").await;
+        assert_eq!(viewer.current().as_ref(), Some(&k.paths[1]));
+
+        // Another picture comes while the menu is open (`snaps next`): the menu isn't for that one.
+        k.press("Menu").await;
+        assert!(k.open_menu().is_some());
+        viewer.page.activate_action("viewer.next", None).unwrap();
+        glib::timeout_future(A_MOMENT).await;
+        assert_eq!(viewer.current().as_ref(), Some(&k.paths[2]));
+        assert!(k.open_menu().is_none());
+        k.press("Right").await;
+        assert_eq!(viewer.current().as_ref(), Some(&k.paths[3]), "the keys go on in the viewer");
+    });
+}
+
 /// Undo pressed in its message: the message goes, and the keys go on in the grid.
 #[test]
 fn keys_go_on_after_a_message() {
