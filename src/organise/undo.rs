@@ -198,6 +198,8 @@ impl Organiser {
             move |o: &Rc<Self>, r: rusqlite::Result<()>, paths: Vec<PathBuf>| match r {
                 Ok(()) => {
                     o.tell(&undone);
+                    // (The scanner watches those in albums: one may be in one again.)
+                    o.changed(Change::Outside);
                     o.changed(Change::Undone { moved: vec![], paths, from_trash: false });
                 }
                 Err(e) => {

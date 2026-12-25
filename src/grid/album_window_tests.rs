@@ -112,12 +112,17 @@ fn window_albums_follow_a_file_outside_the_library() {
         o.a_moment().await;
         assert_eq!(library::marks(&view.conn, &away).unwrap().unwrap().rating, 4);
 
-        // Pointed out: another file, in its place; and back.
+        // Pointed out: another file, in its place; and back. (With nothing but the album to be known by.)
+        o.act("rate-0");
+        o.a_moment().await;
         view.organiser.point_to(away.clone(), out.join("replacement.png"));
         o.a_moment().await;
         assert_eq!(o.names(), ["p03.png", "replacement.png"]);
+        // (Long enough for the scanner to watch that one instead.)
+        glib::timeout_future(Duration::from_secs(4)).await;
         o.undo().await;
         assert_eq!((o.names(), view.pictures.n_items()), (vec!["p03.png".to_string()], 2));
+        glib::timeout_future(Duration::from_secs(2)).await;
         // It is there again.
         std::fs::write(&away, bytes).unwrap();
         o.until(|| o.names() == ["away.png", "p03.png"]).await;
