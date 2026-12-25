@@ -59,10 +59,19 @@ impl Window {
             v.open_list(files, index);
         });
 
+        // Under the viewer, the library page is out of Tab's way: in full screen Tab went on from
+        // the bar into it, where nothing can be seen.
+        let wl = Rc::downgrade(&library);
+        nav.connect_visible_page_notify(move |nav| {
+            if let Some(l) = wl.upgrade() {
+                l.page.set_can_focus(nav.visible_page().as_ref() == Some(&l.page));
+            }
+        });
         let (wv, wl, w) = (Rc::downgrade(&viewer), Rc::downgrade(&library), window.clone());
         nav.connect_popped(move |_, page| {
             if let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) {
                 if page == &v.page {
+                    l.page.set_can_focus(true);
                     v.leave();
                     w.set_title(Some("Snaps"));
                     l.focus_grid();
