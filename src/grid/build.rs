@@ -19,10 +19,14 @@ pub(super) struct Widgets {
     pub busy: adw::Spinner,
     pub remove_button: gtk::Button,
     pub empty_folder: adw::StatusPage,
+    pub new_album: gtk::Button,
     pub welcome_button: gtk::Button,
     pub pictures_dir: Option<PathBuf>,
     pub tabs: adw::ViewStack,
+    pub switcher: adw::ViewSwitcher,
+    pub tab_bar: adw::ViewSwitcherBar,
     pub side_page: adw::NavigationPage,
+    pub split: adw::NavigationSplitView,
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
     pub many: gtk::Revealer,
@@ -35,8 +39,21 @@ const CSS: &str = "
   border-radius: 6px 6px 0 0; }
 .snaps-folder-body { background: color-mix(in srgb, var(--accent-bg-color) 50%, var(--card-bg-color));
   border-radius: 0 8px 8px 8px; padding: 8px; box-shadow: 0 1px 2px var(--shade-color); }
+/* A message comes up above the tabs, when these are along the bottom. */
+.snaps-above-tabs > toast { margin-bottom: calc(46px + 1em); }
 .snaps-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
 ";
+
+/// The room (sp) the grid's side of the window needs for the tabs in its header bar, beside the
+/// buttons that come with a choice: the names beside the icons, or under them.
+const NAMES_BESIDE_ICONS: f64 = 980.0;
+const TABS_AT_TOP: f64 = 890.0;
+/// The same for the header bar's Rename… and Export…, which are in its menu too.
+const RENAME_IN_HEADER: f64 = 620.0;
+/// The room (sp) the sidebar and the grid need side by side; in less, one shows at a time.
+const SIDE_BY_SIDE: f64 = 720.0;
+/// The least room (pixels) the page asks for: a column of pictures, and the header bar's buttons.
+const LEAST_WIDTH: i32 = 440;
 
 fn load_css() {
     let Some(display) = gtk::gdk::Display::default() else { return };
@@ -97,6 +114,10 @@ pub(super) fn widgets() -> Widgets {
     let side_header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
     side_header.pack_start(&add_button);
     side_header.pack_start(&remove_button);
+    // For when the sidebar shows alone (see below).
+    let side_menu = ui::menu_button(&content_menu(&MenuState::default()));
+    side_menu.set_visible(false);
+    side_header.pack_end(&side_menu);
     side_header.pack_end(&busy);
     let side_toolbar = adw::ToolbarView::new();
     side_toolbar.add_top_bar(&side_header);
@@ -136,6 +157,15 @@ pub(super) fn widgets() -> Widgets {
         .title(t!("empty.here"))
         .description(t!("empty.folder_note"))
         .build();
+    // On the Albums tab without albums.
+    let new_album = gtk::Button::builder()
+        .label(t!("menu.new_album"))
+        .action_name("library.new-album")
+        .halign(gtk::Align::Center)
+        .css_classes(["pill"])
+        .visible(false)
+        .build();
+    empty_folder.set_child(Some(&new_album));
 
     let stack = gtk::Stack::new();
     stack.add_named(&welcome, Some("welcome"));
@@ -145,9 +175,23 @@ pub(super) fn widgets() -> Widgets {
     let title = adw::WindowTitle::new(&t!("place.all"), "");
     // The tabs in the middle of the header bar; what is shown, with its count, above the sidebar.
     let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
-    tab_hints(&switcher);
-    let content_header = adw::HeaderBar::builder().title_widget(&switcher).build();
+    tab_hints(switcher.upcast_ref());
+    // Without room for them there, along the bottom.
+    let tab_bar = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    tab_hints(tab_bar.upcast_ref());
+    let side_tabs = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    tab_hints(side_tabs.upcast_ref());
+    side_toolbar.add_bottom_bar(&side_tabs);
     side_header.set_title_widget(Some(&title));
+    // Without the sidebar beside it, the grid's own header bar names what is shown.
+    let content_title = adw::WindowTitle::builder().visible(false).build();
+    for text in ["title", "subtitle"] {
+        title.bind_property(text, &content_title, text).sync_create().build();
+    }
+    let middle = gtk::Box::builder().build();
+    middle.append(&switcher);
+    middle.append(&content_title);
+    let content_header = adw::HeaderBar::builder().title_widget(&middle).build();
     let menu_button = ui::menu_button(&content_menu(&MenuState::default()));
     content_header.pack_end(&menu_button);
     // Rotating the chosen pictures: fades in once a picture is chosen.
@@ -179,7 +223,31 @@ pub(super) fn widgets() -> Widgets {
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&stack));
-    let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&content_toolbar).build();
+    content_toolbar.add_bottom_bar(&tab_bar);
+    // The tabs' names are never cut short: in less room (or with larger text: sp) the names go
+    // under the icons, then the tabs to the bottom.
+    let sized = adw::BreakpointBin::builder()
+        .child(&content_toolbar)
+        .width_request(LEAST_WIDTH)
+        .height_request(200)
+        .build();
+    let narrower_than = |sp: f64| {
+        let length = adw::BreakpointConditionLengthType::MaxWidth;
+        adw::Breakpoint::new(adw::BreakpointCondition::new_length(length, sp, adw::LengthUnit::Sp))
+    };
+    let names_under = narrower_than(NAMES_BESIDE_ICONS);
+    names_under.add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
+    let at_bottom = narrower_than(TABS_AT_TOP);
+    let few_buttons = narrower_than(RENAME_IN_HEADER);
+    for narrow in [&at_bottom, &few_buttons] {
+        narrow.add_setter(&switcher, "visible", Some(&false.to_value()));
+        narrow.add_setter(&tab_bar, "reveal", Some(&true.to_value()));
+    }
+    few_buttons.add_setter(&many, "visible", Some(&false.to_value()));
+    for breakpoint in [names_under, at_bottom, few_buttons] {
+        sized.add_breakpoint(breakpoint); // (the last that applies wins)
+    }
+    let content_page = adw::NavigationPage::builder().title(t!("place.all")).child(&sized).build();
 
     let split = adw::NavigationSplitView::builder()
         .sidebar(&side_page)
@@ -188,8 +256,20 @@ pub(super) fn widgets() -> Widgets {
         .max_sidebar_width(320.0)
         .show_content(true)
         .build();
+    // In still less room the sidebar and the grid take turns, the grid with a Back button: each has
+    // the window's buttons, the menu and the tabs then.
+    let sides =
+        adw::BreakpointBin::builder().child(&split).width_request(LEAST_WIDTH).height_request(200).build();
+    let one_at_a_time = narrower_than(SIDE_BY_SIDE);
+    one_at_a_time.add_setter(&split, "collapsed", Some(&true.to_value()));
+    one_at_a_time.add_setter(&side_header, "show-end-title-buttons", Some(&true.to_value()));
+    for shown in [content_title.upcast_ref::<gtk::Widget>(), side_menu.upcast_ref()] {
+        one_at_a_time.add_setter(shown, "visible", Some(&true.to_value()));
+    }
+    one_at_a_time.add_setter(&side_tabs, "reveal", Some(&true.to_value()));
+    sides.add_breakpoint(one_at_a_time);
     let page =
-        adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&split).build();
+        adw::NavigationPage::builder().title(t!("library.pictures")).tag("library").child(&sides).build();
 
     Widgets {
         page,
@@ -206,10 +286,14 @@ pub(super) fn widgets() -> Widgets {
         busy,
         remove_button,
         empty_folder,
+        new_album,
         welcome_button,
         pictures_dir,
         tabs,
+        switcher,
+        tab_bar,
         side_page,
+        split,
         menu_button,
         rotate,
         many,
@@ -238,9 +322,9 @@ pub(super) fn folder_menu(folder: &Path, own: bool, below: bool) -> gio::Menu {
 }
 
 /// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
-fn tab_hints(switcher: &adw::ViewSwitcher) {
+fn tab_hints(switcher: &gtk::Widget) {
     let mut buttons = vec![];
-    let mut stack = vec![switcher.clone().upcast::<gtk::Widget>()];
+    let mut stack = vec![switcher.clone()];
     while let Some(w) = stack.pop() {
         if w.is::<gtk::ToggleButton>() {
             buttons.push(w);
@@ -262,7 +346,7 @@ fn tab_hints(switcher: &adw::ViewSwitcher) {
 fn sidebar_row_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
-        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let label =
             gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let count = gtk::Label::builder().css_classes(["dim-label", "numeric"]).build();
@@ -273,14 +357,14 @@ fn sidebar_row_factory() -> gtk::SignalListItemFactory {
         item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, item| {
-        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let Some(row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
         let Some(place) = place_of(row.upcast_ref()) else { return };
-        let expander = item.child().and_downcast::<gtk::TreeExpander>().unwrap();
+        let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
         expander.set_list_row(Some(&row));
-        let b = expander.child().and_downcast::<gtk::Box>().unwrap();
-        let label = b.first_child().and_downcast::<gtk::Label>().unwrap();
-        let count = b.last_child().and_downcast::<gtk::Label>().unwrap();
+        let label = expander.child().and_then(|b| b.first_child()).and_downcast::<gtk::Label>();
+        let Some(label) = label else { return };
+        let Some(count) = label.next_sibling().and_downcast::<gtk::Label>() else { return };
         label.set_label(&place.label());
         count.set_label(&place.count().filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default());
         let group = matches!(place, Place::Group { .. });

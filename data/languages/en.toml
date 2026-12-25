@@ -13,6 +13,7 @@ none_yet = "None yet"
 folders = { one = "{count} folder", other = "{count} folders" }
 folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} albums" }
+named = "“{name}”"
 pictures = { one = "{count} picture", other = "{count} pictures" }
 
 [menu]
@@ -59,15 +60,21 @@ choose_first = "Choose a picture first"
 couldnt_save = "Couldn't save that: {error}"
 couldnt_write_sidecar = "Couldn't write the XMP sidecar: {error}"
 favourites = "Favourites: {pictures}"
+focus_elsewhere = "“{chosen}” is chosen, but the focus is on “{focused}”. Choose one of them first"
 no_longer_favourites = "No longer favourites: {pictures}"
+none_in_sight = { one = "The chosen picture wasn't in sight. Repeat to do it", other = "None of the {count} chosen pictures were in sight. Repeat to do it with them" }
 not_in_library = "These pictures aren't in the library: add their folder first"
+part_left = { one = "1 of the {chosen} chosen pictures is still here. Repeat to do it with that one", other = "{count} of the {chosen} chosen pictures are still here. Repeat to do it with those" }
 rated = { one = "Rated {count} star: {pictures}", other = "Rated {count} stars: {pictures}" }
 rating_removed = "Rating removed from {pictures}"
 taken_out_of_album = "Taken out of the album: {pictures}"
+wasnt_in_sight = "“{name}” wasn't in sight. Repeat to do it with this picture"
 
 [albums]
 add_folders = { one = "Add Its Folder", other = "Add Their Folders" }
 add_title = { one = "Add {count} picture to an Album", other = "Add {count} pictures to an Album" }
+add_to = "Add to “{name}”"
+add_to_spoken = "Add to album {name}"
 albums = "Albums"
 another_has_name = "Another album has that name"
 cancelled = "Cancelled: nothing was added"
@@ -104,6 +111,7 @@ renamed = "Album renamed to “{name}”"
 [tags]
 add = "Add “{name}”"
 add_spoken = "Add tag {name}"
+more = { one = "{count} more: type its name above to add it", other = "{count} more: type a name above to add one" }
 new_tag = "New tag"
 on_some = "On {some} of {all}"
 other = "Other tags"
@@ -237,6 +245,7 @@ folder_spoken = "Folder {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favourite"
 spoken = "{name}, {date}"
+unreadable = "can't be read"
 
 [date]
 month_1 = "January"
@@ -251,6 +260,13 @@ month_6 = "June"
 month_7 = "July"
 month_8 = "August"
 month_9 = "September"
+
+[animation]
+described = "{size}, animation"
+goes_on = "The animation plays"
+pause = "Pause the animation"
+paused = "Animation paused"
+play = "Play the animation"
 
 [viewer]
 edited = "{count} · Edited"
@@ -310,6 +326,8 @@ zoomed = "Zoom {percent}. Press to fit the window"
 go_on = "Go on with the slideshow (Space)"
 goes_on = "Slideshow goes on"
 interval = "Slideshow Interval"
+just_went_on = "The slideshow just went on to “{name}”. Repeat to do it with that picture"
+menu = "Slideshow"
 no_pictures = "No pictures for a slideshow"
 pause = "Pause slideshow (Space)"
 paused = "Slideshow paused"
@@ -350,7 +368,7 @@ not_a_file = "“{name}” isn't a file"
 not_a_picture = "“{name}” isn't a picture Snaps can show"
 
 [turn]
-animated = "it's animated"
+animated = "it's an animation"
 damaged = "the {format} file is damaged"
 extra = "it holds more than one picture (a motion photo or a depth map), which rotating would lose"
 no_data = "no picture data in it"
@@ -495,6 +513,7 @@ no_rating = "No rating"
 open_folder = "Open folder"
 open_picture = "Open picture"
 open_the_picture = "Open the picture"
+pause_the_animation = "Pause an animation, or play it"
 pause_the_slideshow = "Pause the slideshow"
 picture_menu = "Picture menu (where the pointer or focus is)"
 previous_picture = "Previous picture"
@@ -568,6 +587,7 @@ no_such_file = "no such file"
 [names]
 and_known = "{text} ({more})"
 bad_date = "The date isn't one: write it as 2024-05-01"
+becomes = "{from} becomes {to}"
 choose = "Choose…"
 choose_folder_first = "Choose a folder"
 count = { one = "{count} picture", other = "{count} pictures" }

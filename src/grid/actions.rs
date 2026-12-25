@@ -112,11 +112,11 @@ impl LibraryView {
         self.page.insert_action_group("library", Some(&group));
         self.page.add_controller(crate::keys::page_keys("library."));
 
-        // The picture actions act on the grid's selection.
+        // The picture actions act on the pictures chosen in the grid, else on the one with the focus.
         let weak = Rc::downgrade(self);
         let weak2 = Rc::downgrade(self);
         let pic = self.organiser.actions(
-            move || weak.upgrade().map(|v| v.selected_paths()).unwrap_or_default(),
+            move || weak.upgrade().map(|v| v.target_paths()).unwrap_or_else(|| Ok(vec![])),
             move || match weak2.upgrade()?.current.borrow().0 {
                 View::Album(id) => Some(id),
                 _ => None,
@@ -180,13 +180,15 @@ impl LibraryView {
             }
             let Some(v) = weak.upgrade() else { return };
             let _ = library::delete_album(&v.conn, id);
-            *v.current.borrow_mut() = (View::All, t!("place.all"));
+            if v.current.borrow().0 == View::Album(id) {
+                v.go_to_place(View::All, t!("place.all"));
+            }
             v.organiser.tell(&t!("albums.deleted", name = name));
             v.refresh();
         });
     }
 
-    fn set_sort(&self, sort: library::Sort) {
+    pub(super) fn set_sort(&self, sort: library::Sort) {
         if sort != self.sort.get() {
             self.sort.set(sort);
             crate::settings::set_sort(sort);
@@ -201,8 +203,13 @@ impl LibraryView {
     }
 
     pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
+        self.first_selected(u64::MAX)
+    }
+
+    /// The first `n` of the pictures chosen.
+    pub(super) fn first_selected(&self, n: u64) -> Vec<PathBuf> {
         let sel = self.grid_sel.selection();
-        (0..sel.size())
+        (0..sel.size().min(n))
             .filter_map(|i| self.pictures.item(sel.nth(i as u32)))
             .filter_map(|o| picture_of(&o))
             .map(|p| p.path)
@@ -210,8 +217,10 @@ impl LibraryView {
     }
 
     pub(super) fn add_root(&self, path: PathBuf) {
-        // Afterwards, all pictures: the new ones among them.
-        *self.current.borrow_mut() = (View::All, t!("place.all"));
+        // All pictures: the new ones come among them as they are found. The place shows at once, so
+        // that what the user chooses meanwhile is chosen in it.
+        self.go_to_place(View::All, t!("place.all"));
+        self.refresh();
         self.scanner.send(Command::AddRoot(path));
     }
 
@@ -294,7 +303,7 @@ impl LibraryView {
                 return;
             }
             let Some(v) = weak.upgrade() else { return };
-            *v.current.borrow_mut() = (View::All, t!("place.all"));
+            // (Another place shows once it is gone: see `refresh`.)
             v.scanner.send(Command::RemoveRoot(node.path));
         });
     }

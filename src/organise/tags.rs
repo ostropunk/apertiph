@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The tags on other pictures offered at most; how many more there are is said.
+const OTHERS_SHOWN: usize = 40;
+
 impl Organiser {
     /// Tagging `targets` with `name`: those without it get it (None: all have it already).
     fn tag_step(&self, targets: &[PathBuf], name: &str) -> Option<undo::Step> {
@@ -77,12 +80,13 @@ impl Organiser {
                 rows.borrow_mut().push(row);
             }
             on.set_description(mine.is_empty().then(|| t!("common.none_yet")).as_deref());
-            let others: Vec<library::Named> = library::tags(&o.conn)
+            let mut others: Vec<library::Named> = library::tags(&o.conn)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|t| !mine.iter().any(|(m, k)| m == &t.name && *k == n))
-                .take(40)
                 .collect();
+            let more = others.len().saturating_sub(OTHERS_SHOWN);
+            others.truncate(OTHERS_SHOWN);
             other.set_visible(!others.is_empty());
             for t in others {
                 let row = adw::ActionRow::builder()
@@ -94,8 +98,7 @@ impl Organiser {
                     &t!("tags.add", name = t.name),
                     &t!("tags.add_spoken", name = t.name),
                 );
-                row.add_suffix(&b);
-                row.set_activatable_widget(Some(&b));
+                ui::row_presses(&row, &b);
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
@@ -106,6 +109,11 @@ impl Organiser {
                         f();
                     }
                 });
+                other.add(&row);
+                rows.borrow_mut().push(row);
+            }
+            if more > 0 {
+                let row = adw::ActionRow::builder().title(tn!("tags.more", more)).build();
                 other.add(&row);
                 rows.borrow_mut().push(row);
             }

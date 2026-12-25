@@ -132,6 +132,11 @@ impl Editor {
         self.nav.visible_page().as_ref() == Some(&self.page)
     }
 
+    /// The picture takes the focus.
+    pub fn focus_page(&self) {
+        self.widgets.canvas.grab_focus();
+    }
+
     // --- opening -------------------------------------------------------------------------
 
     pub fn open(self: &Rc<Self>, path: PathBuf) {
@@ -153,6 +158,8 @@ impl Editor {
         let weak = Rc::downgrade(self);
         self.organiser.when_turned(&path.clone(), move || {
             if let Some(e) = weak.upgrade().filter(|e| e.shown.get() == shown) {
+                // The one that says the file was turned.
+                e.organiser.dismiss_toasts();
                 e.read(path, shown);
             }
         });

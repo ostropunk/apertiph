@@ -55,6 +55,7 @@ Three layers. The lower ones never use the higher ones.
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `save` (a copy); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
+| `turn_log.rs` | how far each file was turned while Snaps runs, so that a picture read meanwhile is read again |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step |
 | `settings.rs` | `settings.toml` |
 | `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
@@ -64,14 +65,14 @@ Three layers. The lower ones never use the higher ones.
 | Where | What |
 |---|---|
 | `window.rs` | the window: the two pages, their window actions, the requests from outside |
-| `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events` |
-| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
+| `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events`, `target` (the rule for the focus, the choice, and which pictures an action is for), `focus` (GTK's side of it, and the focus when the layout changes), `list_change` (only what differs in the list changes) |
+| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `animation`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
 | `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
 | `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file) |
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, asking before something is taken away |
-| `keys.rs` | every key, in one table: bindings and the shortcuts window come from it |
+| `keys.rs`, `keys/` | every key, in one table: bindings and the shortcuts window come from it; `held` (which presses are repeats of a key held down, and what those may not do) |
 | `canvas.rs` | the widget that draws the picture |
 
 **3. Starting, and the outside:**
@@ -147,9 +148,16 @@ under any icon theme; the rest come from the user's theme.
 
 - A picture shows within 150 ms of opening it (12 MP JPEG on an ordinary desktop). Measured
   2026-12-07 in the test VM: a 24 MP JPEG decodes in ~200 ms alone, ~400 ms while its two
-  neighbours decode alongside; a spinner shows only after 150 ms.
-- At most the shown picture and its two neighbours are kept decoded; a 12 MP picture is ~48 MB as
-  RGBA, so the viewer stays under ~200 MB.
+  neighbours decode alongside; so the opened one is read alone, then its neighbours. A spinner
+  shows only after 150 ms.
+- The next and the previous picture are kept ready, as large as the screen shows them (at
+  2560 × 1440 ~12 MB each, where a 24 MP picture's every pixel takes 96 MB); stepping shows them at
+  once. The shown picture's every pixel is read once it is zoomed or has been looked at for 0.6 s
+  (not in a slideshow). Pictures that are animated, can be seen through, or are hardly larger than
+  the screen are kept whole.
+- The viewer stays under ~200 MB with 12 MP pictures. Measured 2026-12-25 on the build machine, after
+  a grid of 110 MB: ~260 MB with 24 MP pictures at rest (~430 before the neighbours were made
+  smaller). While pictures are read it takes more for a moment: a 24 MP one ~170 MB.
 - The grid asks for thumbnails only for the pictures it shows; the latest asked are made first, on
   half the processor's cores (2–8 threads). Up to 600 thumbnails stay in memory (≈150 MB at
   256 px).

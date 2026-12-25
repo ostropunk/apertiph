@@ -58,8 +58,11 @@ impl Viewer {
                     v.stop_slideshow();
                     return glib::Propagation::Stop;
                 }
-                if key == gdk::Key::space {
-                    v.toggle_pause();
+                // On a button of the bar, Space presses that button, as everywhere.
+                if key == gdk::Key::space && !v.controls.has_focus() {
+                    if !keys::is_repeating() {
+                        v.toggle_pause();
+                    }
                     return glib::Propagation::Stop;
                 }
             }
@@ -70,7 +73,7 @@ impl Viewer {
                 }
                 if v.split.shows_sidebar() {
                     v.split.set_show_sidebar(false);
-                    v.canvas.grab_focus();
+                    v.focus_page();
                     return glib::Propagation::Stop;
                 }
                 v.nav.pop();
@@ -189,6 +192,13 @@ impl Viewer {
         });
         self.scroller.add_controller(click);
 
+        let weak = Rc::downgrade(self);
+        self.split.connect_show_sidebar_notify(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.refresh_info();
+            }
+        });
+
         // Scroll positions set before the canvas has grown are applied once it has.
         for horizontal in [true, false] {
             let adj = if horizontal { self.scroller.hadjustment() } else { self.scroller.vadjustment() };
@@ -201,12 +211,27 @@ impl Viewer {
                     a.set_value(want);
                     if a.upper() - a.page_size() >= want - 0.5 {
                         *p = None;
+                        // This is in the middle of the layout, which has placed the picture by the
+                        // old position already: once more after it.
+                        let canvas = v.canvas.clone();
+                        glib::idle_add_local_once(move || {
+                            if let Some(view) = canvas.parent() {
+                                view.queue_allocate();
+                            }
+                        });
                     }
                     v.pending_scroll.set((x, y));
                 }
                 v.update_zoom_label();
+                v.show_enough_pixels();
             });
         }
+        let weak = Rc::downgrade(self);
+        self.canvas.connect_scale_factor_notify(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_enough_pixels();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         self.window.connect_fullscreened_notify(move |w| {

@@ -259,12 +259,10 @@ impl Shown {
         picture_of(obj).map(Shown::Picture).or_else(|| folder_of(obj).map(Shown::Folder))
     }
 
-    /// The same folder or picture, whatever its marks or previews.
-    pub fn same_thing(&self, other: &Shown) -> bool {
-        match (self, other) {
-            (Shown::Folder(a), Shown::Folder(b)) => a.path == b.path,
-            (Shown::Picture(a), Shown::Picture(b)) => a.path == b.path,
-            _ => false,
+    pub fn path(&self) -> &Path {
+        match self {
+            Shown::Folder(f) => &f.path,
+            Shown::Picture(p) => &p.path,
         }
     }
 

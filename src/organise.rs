@@ -4,6 +4,8 @@
 mod albums;
 mod editing;
 mod files;
+#[cfg(test)]
+pub use files::TRASH_TAKES;
 mod naming;
 mod send;
 mod tags;
@@ -21,6 +23,7 @@ use rusqlite::Connection;
 use crate::fsx::{self, name_of};
 use crate::library;
 use crate::library::bring::{self, How, Outcome, Plan};
+use crate::turn_log::{TurnLog, Turns};
 use crate::ui;
 
 pub use editing::can_edit;
@@ -49,11 +52,17 @@ pub enum Change {
     Marks,
     /// Files Snaps moved or renamed (from, to), and those it put in the trash.
     Files { moved: Vec<(PathBuf, PathBuf)>, removed: Vec<PathBuf> },
+    /// The pictures the user deleted (now in the trash): all of those asked for.
+    Deleted(Vec<PathBuf>),
+    /// Undo took a change of these pictures back, moving files (from, to) if that was it, or taking
+    /// them out of the trash.
+    Undone { moved: Vec<(PathBuf, PathBuf)>, paths: Vec<PathBuf>, from_trash: bool },
     /// Folders added to the library (to bring pictures into an album).
     Roots(Vec<PathBuf>),
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
     /// viewer asked, for the picture it showed as its `viewer`th (it has turned it on screen).
-    Turned { done: Vec<PathBuf>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
+    /// `after`: the turns each of `done` has had then (see `turn_log`).
+    Turned { done: Vec<PathBuf>, after: Vec<Turns>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
     /// A picture's quick edits.
     Edited(PathBuf),
 }
@@ -140,9 +149,12 @@ pub fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f
     popover
 }
 
-/// Whether any of these pictures lacks its file ending (the first 200 looked at).
+/// How many pictures `any_misnamed` looks at.
+pub const LOOKED_AT: usize = 200;
+
+/// Whether any of these pictures lacks its file ending (the first `LOOKED_AT` looked at).
 pub fn any_misnamed(paths: &[PathBuf]) -> bool {
-    paths.iter().take(200).any(|p| crate::folder::repaired_name(p).is_some())
+    paths.iter().take(LOOKED_AT).any(|p| crate::folder::repaired_name(p).is_some())
 }
 
 /// The menu's Open items, for both pages' menus.
@@ -153,7 +165,8 @@ pub fn open_menu() -> gio::Menu {
     open
 }
 
-type Targets = Box<dyn Fn() -> Vec<PathBuf>>;
+/// The pictures an action is for, or what to say instead of doing it.
+pub type Targets = Result<Vec<PathBuf>, String>;
 type Listener = Box<dyn Fn(&Change)>;
 type ToastFn = Box<dyn Fn(bool)>;
 type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
@@ -164,17 +177,34 @@ pub struct Organiser {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
+    /// The files turned while Snaps runs, for those who read them meanwhile.
+    pub turn_log: TurnLog,
     /// What was done, for Undo.
     history: undo::History,
-    /// Toasts shown or waiting, and who wants to know when there are some (the viewer's bar
+    /// The toasts shown or waiting, and who wants to know when there are some (the viewer's bar
     /// makes room for them).
-    toasts_up: Rc<Cell<usize>>,
+    toasts_up: Rc<RefCell<Vec<adw::Toast>>>,
     on_toasts: Rc<RefCell<Vec<ToastFn>>>,
     editing: editing::Editing,
+    /// The change that the latest toast is about, if it is about one.
+    told_of: Cell<Option<undo::ChangeId>>,
 }
 
 fn count(n: usize) -> String {
     tn!("count.pictures", n)
+}
+
+/// The pictures an action was done to: one by its name, more by their number (`n`).
+fn which(paths: &[PathBuf], n: usize) -> String {
+    match paths {
+        [one] => t!("count.named", name = name_of(one)),
+        _ => count(n),
+    }
+}
+
+/// A toast saying `text`, as it is (no markup: a screen reader would read `&apos;` aloud).
+fn toast(text: &str) -> adw::builders::ToastBuilder {
+    adw::Toast::builder().use_markup(false).title(text)
 }
 
 impl Organiser {
@@ -188,10 +218,12 @@ impl Organiser {
             window: window.clone(),
             toasts: toasts.clone(),
             listeners: RefCell::default(),
+            turn_log: TurnLog::default(),
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),
             editing: editing::Editing::default(),
+            told_of: Cell::new(None),
         })
     }
 
@@ -210,16 +242,33 @@ impl Organiser {
         self.on_toasts.borrow_mut().push(Box::new(f));
     }
 
-    /// Shows a toast, counting it while it's up.
+    /// A toast in place of those up: what was said before is old news. It is read out too
+    /// (libadwaita does that: nothing more to announce).
     fn toast(&self, toast: adw::Toast) {
+        // With the focus in one of those: it goes back to the page (see `Window::new`).
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let page = self.toasts.child();
+        if focus.is_some_and(|f| f.is_ancestor(&self.toasts) && !page.is_some_and(|p| f.is_ancestor(&p))) {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        }
+        let before = self.toasts_up.borrow().clone();
+        self.toast_after(toast);
+        for t in before {
+            t.dismiss();
+        }
+    }
+
+    /// A toast once those up have gone: for what nobody asked for, so it doesn't take away an Undo.
+    fn toast_after(&self, toast: adw::Toast) {
+        self.told_of.set(None);
         let (up, on) = (self.toasts_up.clone(), self.on_toasts.clone());
-        up.set(up.get() + 1);
-        if up.get() == 1 {
+        up.borrow_mut().push(toast.clone());
+        if up.borrow().len() == 1 {
             on.borrow().iter().for_each(|f| f(true));
         }
-        toast.connect_dismissed(move |_| {
-            up.set(up.get().saturating_sub(1));
-            if up.get() == 0 {
+        toast.connect_dismissed(move |t| {
+            up.borrow_mut().retain(|u| u != t);
+            if up.borrow().is_empty() {
                 on.borrow().iter().for_each(|f| f(false));
             }
         });
@@ -233,13 +282,12 @@ impl Organiser {
 
     /// Says something to a screen reader only.
     pub fn announce(&self, text: &str) {
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        ui::announce(&self.window, text);
     }
 
-    /// Says something: a toast on screen, and the same words to a screen reader.
+    /// Says something in a toast (which a screen reader reads too).
     pub fn tell(&self, text: &str) {
-        self.toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        self.toast(toast(text).timeout(3).build());
     }
 
     /// Says how a change of marks went; `step` (None: nothing really changed) goes on the Undo list.
@@ -253,17 +301,17 @@ impl Organiser {
         match what {
             Ok(0) => self.tell(&t!("marks.not_in_library")),
             Ok(n) => {
-                self.finish(&done(n), step);
+                let change = self.finish(&done(n), step);
                 self.changed(Change::Marks);
-                self.write_sidecars(paths);
+                self.write_sidecars(paths, change);
             }
             Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
     }
 
     /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
-    /// thread; only a failure is told).
-    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf]) {
+    /// thread; only a failure is told, with the Undo of the change they are written for).
+    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf], change: Option<undo::ChangeId>) {
         if !crate::settings::sidecars() {
             return;
         }
@@ -281,10 +329,7 @@ impl Organiser {
             .await
             .unwrap_or_default();
             let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
-            let text = t!("marks.couldnt_write_sidecar", error = e);
-            // Through `toast`, so the viewer's bar makes room for it too.
-            o.toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(5).build());
-            o.announce(&text);
+            o.tell_trouble(&t!("marks.couldnt_write_sidecar", error = e), change);
         });
     }
 
@@ -292,21 +337,18 @@ impl Organiser {
     /// `album` gives, for "Remove from This Album").
     pub fn actions(
         self: &Rc<Self>,
-        targets: impl Fn() -> Vec<PathBuf> + 'static,
+        targets: impl Fn() -> Targets + 'static,
         album: impl Fn() -> Option<i64> + 'static,
     ) -> gio::SimpleActionGroup {
         let group = gio::SimpleActionGroup::new();
-        let targets: Rc<Targets> = Rc::new(Box::new(targets));
+        let targets: Rc<dyn Fn() -> Targets> = Rc::new(targets);
         let album: Rc<dyn Fn() -> Option<i64>> = Rc::new(album);
         let add = |name: &str, f: Action| {
             let targets = targets.clone();
-            group.add_action(&ui::action(name, self, move |o| {
-                let t = targets();
-                if t.is_empty() {
-                    o.tell(&t!("marks.choose_first"));
-                    return;
-                }
-                f(o, t);
+            group.add_action(&ui::action_once(name, self, move |o| match targets() {
+                Ok(t) if t.is_empty() => o.tell(&t!("marks.choose_first")),
+                Ok(t) => f(o, t),
+                Err(why) => o.tell(&why),
             }));
         };
         for n in 0..=5u8 {
@@ -323,8 +365,8 @@ impl Organiser {
                     let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
                     let r = library::set_rating(&o.conn, &t, n);
                     o.report(r, &t, step, |k| match n {
-                        0 => t!("marks.rating_removed", pictures = count(k)),
-                        _ => tn!("marks.rated", n, pictures = count(k)),
+                        0 => t!("marks.rating_removed", pictures = which(&t, k)),
+                        _ => tn!("marks.rated", n, pictures = which(&t, k)),
                     });
                 }),
             );
@@ -345,9 +387,9 @@ impl Organiser {
                 let r = library::set_favourite(&o.conn, &t, !all);
                 o.report(r, &t, step, |k| {
                     if all {
-                        t!("marks.no_longer_favourites", pictures = count(k))
+                        t!("marks.no_longer_favourites", pictures = which(&t, k))
                     } else {
-                        t!("marks.favourites", pictures = count(k))
+                        t!("marks.favourites", pictures = which(&t, k))
                     }
                 });
             }),
@@ -362,7 +404,7 @@ impl Organiser {
                 let places = library::album_places(&o.conn, id, &t).unwrap_or_default();
                 let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
                 let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = count(k)));
+                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = which(&t, k)));
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(t)));
@@ -376,7 +418,7 @@ impl Organiser {
         add("turn-left", Box::new(|o, t| o.turn(t, 3, None)));
         add("edit", Box::new(|o, t| o.edit(t)));
         // Undo needs no picture chosen: it takes back the latest change.
-        group.add_action(&ui::action("undo", self, |o| o.undo_last()));
+        group.add_action(&ui::action_once("undo", self, |o| o.undo_last()));
         if crate::settings::share_command().is_none() {
             ui::enable(&group, "send-to", false);
         }

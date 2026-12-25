@@ -14,7 +14,7 @@ impl LibraryView {
                 let Some(v) = weak.upgrade() else { return };
                 match ev {
                     Event::Busy(b) => v.busy.set_visible(b),
-                    Event::Changed => v.refresh(),
+                    Event::Changed => v.library_changed(),
                     Event::Misnamed(paths) => v.organiser.offer_repair(paths),
                     Event::Error(e) => glib::g_warning!("snaps", "library: {e}"),
                 }
@@ -25,6 +25,7 @@ impl LibraryView {
             while let Ok((path, res)) = thumbs.recv().await {
                 let Some(v) = weak.upgrade() else { return };
                 v.loader.done(&path);
+                v.set_readable(&path, res.is_ok());
                 let tex: gdk::Paintable = match res {
                     Ok(img) => {
                         let (w, h) = img.dimensions();
@@ -56,7 +57,7 @@ impl LibraryView {
             }
             let Some(place) = sel.selected_item().and_then(|o| place_of(&o)) else { return };
             let Some(view) = place.view() else { return };
-            *v.current.borrow_mut() = (view, place.label());
+            v.go_to_place(view, place.label());
             v.update_remove_button();
             v.show_chosen_place();
         });
@@ -93,13 +94,32 @@ impl LibraryView {
                 v.loader.scrolled_to(at as u32);
             });
         }
-        // Expanding a heading with Return (it can't be chosen itself).
+        // Return expands a heading (it can't be chosen itself); on a place, or with a click, it goes
+        // on to the place's pictures when the sidebar shows alone.
+        let split = self.split.clone();
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let list = self.sidebar_list.clone();
+        click.connect_released(move |_, _, x, y| {
+            let row = list.pick(x, y, gtk::PickFlags::DEFAULT).and_then(|w| row_of(&w, &list));
+            if row.and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some())
+                && split.is_collapsed()
+            {
+                split.set_show_content(true);
+            }
+        });
+        self.sidebar_list.add_controller(click);
+        let split = self.split.clone();
         self.sidebar_list.connect_activate(move |list, pos| {
             let row = list.model().and_then(|m| m.item(pos)).and_downcast::<gtk::TreeListRow>();
             if let Some(row) = row.filter(|r| r.is_expandable()) {
                 if place_of(row.upcast_ref()).is_some_and(|p| p.view().is_none()) {
                     row.set_expanded(!row.is_expanded());
+                    return;
                 }
+            }
+            if split.is_collapsed() {
+                split.set_show_content(true);
             }
         });
         // Right opens a folder (or goes into it, open already), Left closes it (or goes up to
@@ -169,16 +189,23 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             match change {
                 Change::Roots(roots) => v.roots_added(roots),
+                Change::Files { moved, .. } => v.target.borrow_mut().files_renamed(moved),
+                Change::Deleted(paths) => v.target.borrow_mut().user_deleted(paths),
+                Change::Undone { moved, paths, from_trash } => {
+                    let mut target = v.target.borrow_mut();
+                    target.files_renamed(moved);
+                    target.undo_brought_back(paths, *from_trash);
+                }
                 Change::Turned { done, .. } => v.thumbs_changed(done),
                 _ => {}
             }
-            v.refresh();
+            v.library_changed();
         });
     }
 }
 
 /// The sidebar row with the keyboard focus.
-fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
+pub(super) fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
     let focus = list.root()?.focus()?;
     row_of(&focus, list)
 }
@@ -213,6 +240,6 @@ fn row_of(widget: &gtk::Widget, list: &gtk::ListView) -> Option<gtk::TreeListRow
 }
 
 /// Moves the focus to a sidebar row (without choosing it).
-fn focus_row(list: &gtk::ListView, pos: u32) {
+pub(super) fn focus_row(list: &gtk::ListView, pos: u32) {
     list.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
 }

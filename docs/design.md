@@ -52,6 +52,8 @@ One picture, filling the window.
 - Slideshow (F5, also from the grid: its pictures, from the chosen one): full screen, round and
   round, 3/5/10/30 s (the menu's Slideshow Interval, remembered). Space pauses, Escape or F5 stops,
   arrows step and start the count again.
+- An animation plays when it shows; `p` or its button in the bar pauses it. With reduced
+  motion (or no animations) chosen in the system, it stands still until it is started.
 
 ### The grid
 
@@ -70,6 +72,13 @@ Select All and the picture actions take only pictures.
 Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 over tabs above the
 sidebar) choose what the sidebar lists; the chosen place's name and count sit above the sidebar.
 Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
+Their names are never cut short: in a narrower window, or with larger text, the names go under the
+icons, then the tabs to the bottom of the grid. In still less room the sidebar and the grid take
+turns, each with the tabs, the menu and the window's buttons: the grid with a Back button, and what it
+shows in its header bar; a place chosen in the sidebar (a click, Return) shows its pictures. The one
+with the focus is the one that shows, the focus stays where it was when the layout changes, and a
+sidebar with nothing in it doesn't show alone. The viewer's information then lies over the picture,
+and its bar takes two rows. Close and Maximize are always there.
 
 - **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.
@@ -77,6 +86,9 @@ Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in se
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
   A folder is an album: it holds what is in it, nothing more.
 - **Dates:** year → month, by the date taken (else the file's date).
+
+A tab with nothing to list says so in the grid's place; the Albums tab has a New Album… button
+there. The focus goes to it (else to the sidebar or the tabs): it is never nowhere.
 
 Opening a single file or folder from outside (file manager, command line) works without adding it to
 the library: Snaps then is just a viewer.
@@ -88,8 +100,37 @@ the library: Snaps then is just a viewer.
   many. Removing it from an album never touches the file. It shows in the grid's sort,
   like everything else.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
-  and in the viewer for the one shown. Each action says what it did in a short note at the bottom
+  (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
+  shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
   (also read out by a screen reader).
+- **What an action is for** (one rule, in `grid/target.rs`): the pictures that are chosen and belong
+  to the place shown now, else the picture with the focus. Focus and choice belong to pictures, not
+  to places in the list.
+  - The choice ends when the user goes to another tab or place, where the first picture gets the
+    focus. It stays when the same place is read again (new files), sorted, or changed by Undo. (A
+    place that goes away by itself, such as "5 stars" without any, isn't the user's doing.)
+  - A single chosen picture has the focus: whatever moves one moves the other, so that what a screen
+    reader says is what is hit. Only Ctrl with an arrow moves the focus alone, on the way to choosing
+    more; an action before that does nothing, and Snaps says which picture is chosen and which has the
+    focus.
+  - After the user's own Delete, the next picture has the focus and is chosen (the one before, after
+    the last), as if it had been clicked. Not after one that failed, in whole or in part, or was
+    cancelled. Keys pressed right after the answer wait for that, unless the trash takes more than
+    0.3 s.
+  - When the picture goes otherwise (rated out of the filter, taken out of the album, gone from the
+    disk), the next one gets the focus but isn't chosen: an action does nothing until the user has
+    chosen or moved ("Choose a picture first"). If the picture comes back before that, so does its
+    choice.
+  - Undo gives both to the pictures it brings back.
+  - With only a part of the choice left, or none of it in sight (it is scrolled to, and shown if the
+    sidebar covers it), Snaps says so and does it when the key is pressed again; likewise for a key
+    pressed just as a slideshow went on.
+  - A key held down counts once for Delete, for what presses a button, and for every action that
+    changes a picture, so that no more is done than was asked for. A question or a menu isn't
+    answered by a press that began before it came up. Held keys that only show things go on: Space,
+    Page Down and the arrows through the viewer's pictures.
+- **One message at a time:** the latest takes the place of the one before.
+  Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
   fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
   comes back.

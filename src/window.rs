@@ -1,6 +1,7 @@
 //! The window: the library page, with the viewer page on top of it while a picture is open, and
 //! the edit page on top of either while one is edited.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -96,17 +97,83 @@ impl Window {
             v.open_list(files, index);
         });
 
+        // A page under another is out of Tab's way: in full screen Tab went on from the viewer's bar
+        // into the library, where nothing can be seen.
+        let pages = [library.page.downgrade(), viewer.page.downgrade()];
+        nav.connect_visible_page_notify(move |nav| {
+            for page in pages.iter().filter_map(|p| p.upgrade()) {
+                page.set_can_focus(nav.visible_page().as_ref() == Some(&page));
+            }
+        });
         let (wv, wl, we) = (Rc::downgrade(&viewer), Rc::downgrade(&library), Rc::downgrade(&editor));
         nav.connect_popped(move |_, page| {
             if let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) {
                 if page == &v.page {
+                    l.page.set_can_focus(true);
+                    let last = v.current();
                     v.leave();
-                    l.focus_grid();
+                    l.come_back_to(last.as_deref());
                 } else if let Some(e) = we.upgrade().filter(|e| page == &e.page) {
                     e.leave();
-                    if v.showing() { v.focus_page() } else { l.focus_grid() }
+                    if v.showing() {
+                        v.page.set_can_focus(true);
+                        v.focus_page();
+                    } else {
+                        l.page.set_can_focus(true);
+                        l.focus_grid();
+                    }
                 }
             }
+        });
+
+        // Messages leave the tabs along the bottom free.
+        let are_tabs_below = Rc::new(Cell::new(false));
+        let (t, below, n, page) =
+            (toasts.clone(), are_tabs_below.clone(), nav.downgrade(), library.page.downgrade());
+        let make_room = Rc::new(move || {
+            let is_in_library = n.upgrade().and_then(|n| n.visible_page()) == page.upgrade();
+            if below.get() && is_in_library {
+                t.add_css_class("snaps-above-tabs");
+            } else {
+                t.remove_css_class("snaps-above-tabs");
+            }
+        });
+        let make = make_room.clone();
+        library.connect_tabs_at_bottom(move |below| {
+            are_tabs_below.set(below);
+            make();
+        });
+        nav.connect_visible_page_notify(move |_| make_room());
+
+        let (wv, wl, we) = (Rc::downgrade(&viewer), Rc::downgrade(&library), Rc::downgrade(&editor));
+        let to_page = move || {
+            let (Some(v), Some(l), Some(e)) = (wv.upgrade(), wl.upgrade(), we.upgrade()) else { return };
+            if e.showing() {
+                e.focus_page();
+            } else if v.showing() {
+                v.focus_page();
+            } else {
+                l.focus_grid();
+            }
+        };
+        crate::keys::stop_repeats(&window);
+        toasts.add_controller(crate::keys::toast_keys(&nav, to_page.clone()));
+        // What had the focus went away (a toast whose Undo was pressed), or left it in something that
+        // isn't on screen (a menu closed, and the picture it was opened from isn't in the list's part on
+        // screen any more): back to the page, where the keys work.
+        let has_focus = |w: &adw::ApplicationWindow| GtkWindowExt::focus(w).is_some_and(|f| f.is_mapped());
+        window.connect_focus_widget_notify(move |w| {
+            if has_focus(w) {
+                return;
+            }
+            let (w, to_page) = (w.clone(), to_page.clone());
+            // Once GTK has had its say: it is often nowhere for a moment.
+            glib::idle_add_local_full(glib::Priority::LOW, move || {
+                if !has_focus(&w) && w.is_visible() && w.visible_dialog().is_none() {
+                    to_page();
+                }
+                glib::ControlFlow::Break
+            });
         });
 
         // From the edit page, its unfinished edits are settled first.

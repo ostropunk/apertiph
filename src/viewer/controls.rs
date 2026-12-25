@@ -15,12 +15,14 @@ const NEAR: f32 = 48.0;
 
 /// The bar's widgets and its state.
 pub(super) struct Controls {
-    pub bar: gtk::Box,
+    pub bar: adw::WrapBox,
     pub play: gtk::Button,
     pub stop: gtk::Button,
     /// Stepping (previous, next) and rotating: only when they can.
     steps: [gtk::Button; 2],
     rotate: [gtk::Button; 2],
+    /// Pauses or plays an animated picture.
+    animation: gtk::Button,
     /// The fade in and out.
     fade: adw::TimedAnimation,
     shown: Cell<bool>,
@@ -35,6 +37,8 @@ pub(super) struct Controls {
     /// The focus is in the bar, or its menu is open: it stays.
     focused: Cell<bool>,
     menu_open: Cell<bool>,
+    /// The picture menu is open.
+    is_picture_menu_open: Cell<bool>,
     /// Where the pointer is over the picture (None: not over it).
     pointer: Cell<Option<(f64, f64)>>,
     /// A toast is up (on top of the picture: the pointer on it hasn't left).
@@ -46,8 +50,14 @@ pub(super) struct Controls {
 /// Builds the bar over `content`, with `more` (zoom, full screen, information, the menu) after
 /// stepping and rotating. Gives the overlay the page shows.
 pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (gtk::Overlay, Controls) {
-    let bar = gtk::Box::builder()
-        .spacing(4)
+    // In a narrow window its buttons go on in a second row.
+    let bar = adw::WrapBox::builder()
+        .child_spacing(4)
+        .line_spacing(4)
+        .align(0.5)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .margin_start(6)
+        .margin_end(6)
         .css_classes(["toolbar", "osd"])
         .halign(gtk::Align::Center)
         .valign(gtk::Align::End)
@@ -55,7 +65,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         .opacity(0.0)
         .can_target(false)
         .build();
-    bar.update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
+    bar.upcast_ref::<gtk::Widget>()
+        .update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
     let button = ui::icon_button;
     let play = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
     let stop = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
@@ -64,6 +75,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     let next = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
     let left = button("snaps-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
     let right = button("snaps-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
+    let animation = button("snaps-animation-play-symbolic", &t!("animation.play"), "viewer.play-animation");
+    animation.set_visible(false);
     let line = || gtk::Separator::new(gtk::Orientation::Vertical);
     bar.append(&previous);
     bar.append(&play);
@@ -72,6 +85,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     bar.append(&line());
     bar.append(&left);
     bar.append(&right);
+    bar.append(&line());
+    bar.append(&animation);
     for (i, w) in more.iter().enumerate() {
         // A line before zoom, and before the rest.
         if i <= 1 {
@@ -89,6 +104,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         stop,
         steps: [previous, next],
         rotate: [left, right],
+        animation,
         fade,
         shown: Cell::new(false),
         any: Cell::new(false),
@@ -97,6 +113,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         timer: RefCell::default(),
         focused: Cell::new(false),
         menu_open: Cell::new(false),
+        is_picture_menu_open: Cell::new(false),
         pointer: Cell::new(None),
         toast_up: Cell::new(false),
         click: RefCell::default(),
@@ -104,9 +121,31 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     (overlay, controls)
 }
 
+impl Controls {
+    /// The focus is on the bar.
+    pub(super) fn has_focus(&self) -> bool {
+        self.focused.get()
+    }
+
+    pub(super) fn show_animation_button(&self, on: bool, icon: &str, label: &str) {
+        let b = &self.animation;
+        b.set_icon_name(icon);
+        b.set_tooltip_text(Some(label));
+        b.update_property(&[gtk::accessible::Property::Label(label)]);
+        b.set_visible(on);
+        tidy_lines(&self.bar);
+    }
+
+    /// The bar's menu or the picture menu is open.
+    pub(super) fn is_menu_open(&self) -> bool {
+        self.menu_open.get() || self.is_picture_menu_open.get()
+    }
+}
+
 impl Viewer {
     pub(super) fn connect_controls(self: &Rc<Self>) {
         self.actions.add_action(&ui::action("play-pause", self, |v| v.play_pause()));
+        self.actions.add_action(&ui::action("play-animation", self, |v| v.toggle_animation()));
         self.actions.add_action(&ui::action("stop-slideshow", self, |v| v.stop_slideshow()));
 
         // The pointer near the bar brings it; away from it, the bar goes after a moment.
@@ -239,22 +278,28 @@ impl Viewer {
     }
 
     /// The picture menu at a point of the picture (the middle, from the keyboard).
-    pub(super) fn picture_menu_at(&self, x: f64, y: f64) {
+    pub(super) fn picture_menu_at(self: &Rc<Self>, x: f64, y: f64) {
         if self.current().is_none() {
             return;
         }
         let what = self.menu_state.get().menu_for();
         let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(what), x, y);
-        // Closed: the keys work on the picture again.
-        let canvas = self.canvas.downgrade();
+        self.controls.is_picture_menu_open.set(true);
+        // Closed: the focus goes back where it was (`popup_menu`); if that was nowhere, to the
+        // picture, so that the keys work.
+        let weak = Rc::downgrade(self);
         menu.connect_closed(move |_| {
-            if let Some(c) = canvas.upgrade() {
-                c.grab_focus();
-            }
+            let Some(v) = weak.upgrade() else { return };
+            v.controls.is_picture_menu_open.set(false);
+            glib::idle_add_local_once(move || {
+                if !v.is_focus_on_screen() {
+                    v.focus_page();
+                }
+            });
         });
     }
 
-    pub(super) fn picture_menu_from_keys(&self) {
+    pub(super) fn picture_menu_from_keys(self: &Rc<Self>) {
         let (w, h) = (self.overlay.width() as f64, self.overlay.height() as f64);
         self.picture_menu_at(w / 2.0, h / 2.0);
     }
@@ -350,13 +395,17 @@ impl Viewer {
         b.set_icon_name(icon);
         b.set_tooltip_text(Some(&label));
         b.update_property(&[gtk::accessible::Property::Label(&label)]);
-        self.controls.stop.set_visible(running);
+        let stop = &self.controls.stop;
+        if !running && stop.has_focus() {
+            b.grab_focus(); // Stop goes: its focus to the button beside it.
+        }
+        stop.set_visible(running);
         tidy_lines(&self.controls.bar);
     }
 }
 
 /// A line shows only between two groups that each have something showing.
-fn tidy_lines(bar: &gtk::Box) {
+fn tidy_lines(bar: &adw::WrapBox) {
     let mut children = vec![];
     let mut c = bar.first_child();
     while let Some(w) = c {

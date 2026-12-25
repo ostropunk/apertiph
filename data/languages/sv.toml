@@ -12,6 +12,7 @@ none_yet = "Inga än"
 folders = { one = "{count} mapp", other = "{count} mappar" }
 folders_pictures = "{folders}, {pictures}"
 albums = { one = "{count} album", other = "{count} album" }
+named = "”{name}”"
 pictures = { one = "{count} bild", other = "{count} bilder" }
 
 [menu]
@@ -58,15 +59,21 @@ choose_first = "Välj en bild först"
 couldnt_save = "Kunde inte spara det: {error}"
 couldnt_write_sidecar = "Kunde inte skriva XMP-sidofilen: {error}"
 favourites = "Favoriter: {pictures}"
+focus_elsewhere = "”{chosen}” är vald, men fokus är på ”{focused}”. Välj en av dem först"
 no_longer_favourites = "Inte längre favoriter: {pictures}"
+none_in_sight = { one = "Den valda bilden syntes inte. Upprepa för att göra det", other = "Ingen av de {count} valda bilderna syntes. Upprepa för att göra det med dem" }
 not_in_library = "De här bilderna finns inte i biblioteket: lägg till deras mapp först"
+part_left = { one = "1 av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med den", other = "{count} av de {chosen} valda bilderna finns kvar här. Upprepa för att göra det med dem" }
 rated = { one = "Betyg {count} stjärna: {pictures}", other = "Betyg {count} stjärnor: {pictures}" }
 rating_removed = "Betyget borttaget från {pictures}"
 taken_out_of_album = "Tagna ur albumet: {pictures}"
+wasnt_in_sight = "”{name}” syntes inte. Upprepa för att göra det med den bilden"
 
 [albums]
 add_folders = { one = "Lägg till dess mapp", other = "Lägg till deras mappar" }
 add_title = { one = "Lägg {count} bild i ett album", other = "Lägg {count} bilder i ett album" }
+add_to = "Lägg i ”{name}”"
+add_to_spoken = "Lägg i albumet {name}"
 albums = "Album"
 another_has_name = "Ett annat album heter så"
 cancelled = "Avbrutet: inget lades till"
@@ -103,6 +110,7 @@ renamed = "Albumet heter nu ”{name}”"
 [tags]
 add = "Lägg till ”{name}”"
 add_spoken = "Lägg till taggen {name}"
+more = { one = "{count} till: skriv dess namn ovan för att lägga till den", other = "{count} till: skriv ett namn ovan för att lägga till någon" }
 new_tag = "Ny tagg"
 on_some = "På {some} av {all}"
 other = "Andra taggar"
@@ -236,6 +244,7 @@ folder_spoken = "Mappen {name}, {pictures}"
 and = "{text}, {more}"
 favourite = "favorit"
 spoken = "{name}, {date}"
+unreadable = "går inte att läsa"
 
 [date]
 month_1 = "januari"
@@ -250,6 +259,13 @@ month_6 = "juni"
 month_7 = "juli"
 month_8 = "augusti"
 month_9 = "september"
+
+[animation]
+described = "{size}, animering"
+goes_on = "Animeringen spelas"
+pause = "Pausa animeringen"
+paused = "Animeringen är pausad"
+play = "Spela animeringen"
 
 [viewer]
 edited = "{count} · Redigerad"
@@ -309,6 +325,8 @@ zoomed = "Zoom {percent}. Tryck för att anpassa till fönstret"
 go_on = "Fortsätt bildspelet (Mellanslag)"
 goes_on = "Bildspelet fortsätter"
 interval = "Bildspelets tempo"
+just_went_on = "Bildspelet gick just vidare till ”{name}”. Upprepa för att göra det med den bilden"
+menu = "Bildspel"
 no_pictures = "Inga bilder för ett bildspel"
 pause = "Pausa bildspelet (Mellanslag)"
 paused = "Bildspelet pausat"
@@ -349,7 +367,7 @@ not_a_file = "”{name}” är inte en fil"
 not_a_picture = "”{name}” är inte en bild Snaps kan visa"
 
 [turn]
-animated = "den är animerad"
+animated = "den är en animering"
 damaged = "{format}-filen är skadad"
 extra = "den rymmer mer än en bild (ett rörligt foto eller en djupkarta), som rotering skulle tappa"
 no_data = "inga bilddata i den"
@@ -494,6 +512,7 @@ no_rating = "Inget betyg"
 open_folder = "Öppna mapp"
 open_picture = "Öppna bild"
 open_the_picture = "Öppna bilden"
+pause_the_animation = "Pausa en animering, eller spela den"
 pause_the_slideshow = "Pausa bildspelet"
 picture_menu = "Bildmeny (där pekaren eller fokus är)"
 previous_picture = "Föregående bild"
@@ -567,6 +586,7 @@ no_such_file = "filen finns inte"
 [names]
 and_known = "{text} ({more})"
 bad_date = "Datumet är inte ett datum: skriv det som 2024-05-01"
+becomes = "{from} blir {to}"
 choose = "Välj…"
 choose_folder_first = "Välj en mapp"
 count = { one = "{count} bild", other = "{count} bilder" }

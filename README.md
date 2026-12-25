@@ -25,7 +25,8 @@ a folder from the library (−) leaves its pictures where they are.
 
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
 use the picture menu (☰ or F10; or right-click a picture, long-press it, or press Menu or
-Shift+F10) or its keys. Ratings, favourites, tags and albums live in the
+Shift+F10) or its keys. With none chosen, the keys act on the picture with the focus;
+when the picture they are for has left the list, or is out of sight, Snaps says so first. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Rotate, copy, move, rename and trash do change files, and only
 when you ask. + makes a new album; **Make Album from Folder…** (a right click or the Menu key on a
 folder in the sidebar or the grid, or ☰ with the folder shown) makes one holding that folder's
@@ -55,7 +56,7 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | F2 | rename |
 | Ctrl+Shift+c / Ctrl+Shift+m | copy / move to a folder |
 | Ctrl+Shift+s | send to (the phone, the clipboard …): see Send To below |
-| Delete | move to the trash (asks first) |
+| Delete | move to the trash (asks first); in the grid the next picture is chosen then |
 
 Snaps keeps what it knows in `~/.local/share/snaps/library.db` and its thumbnails in the shared
 thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
@@ -72,6 +73,7 @@ its first picture. Pictures can also be dropped onto the window.
 | 0 | fit to the window |
 | 1 | show at 100% |
 | arrows (zoomed in) | move the picture |
+| p | pause an animation, or play it |
 | f, F11 | full screen (Escape leaves) |
 | i | information about the picture |
 | Ctrl+o / Ctrl+Shift+o | open a picture / a folder (also in ☰) |
@@ -243,6 +245,10 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
+  `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which
+  shows nothing on the desktop: what an action is for while the list changes, Delete and Undo, large
+  text and little room, the slideshow, messages. With `cage` installed it also runs those that press real keys
+  (`keys_…`, with `tests/keyboard.py`), in a Wayland session without a screen.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

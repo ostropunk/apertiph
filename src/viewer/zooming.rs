@@ -18,7 +18,7 @@ impl Viewer {
 
     /// Zooms to `to` (None: fit), keeping the point at `anchor` (view coordinates; default the
     /// centre) where it is.
-    pub(super) fn zoom_to(&self, to: Option<f64>, anchor: Option<(f64, f64)>) {
+    pub(super) fn zoom_to(self: &Rc<Self>, to: Option<f64>, anchor: Option<(f64, f64)>) {
         let Some((iw, ih)) = self.canvas.image_size() else { return };
         let (vw, vh) = (self.scroller.width() as f64, self.scroller.height() as f64);
         let fit = self.fit_scale();
@@ -37,6 +37,7 @@ impl Viewer {
             v.set_value(y);
         }
         self.update_zoom_label();
+        self.show_every_pixel();
     }
 
     pub(super) fn update_zoom_label(&self) {

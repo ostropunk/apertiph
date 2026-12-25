@@ -41,6 +41,11 @@ fn next_index(q: &[(PathBuf, u32)], at: u32) -> Option<usize> {
     (0..q.len()).min_by_key(|&i| key(q[i].1))
 }
 
+/// What a lock holds, also after a thread that had it stopped by a fault.
+fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl ThumbLoader {
     pub(super) fn start() -> (ThumbLoader, async_channel::Receiver<ThumbResult>) {
         let queue: Queue = Arc::default();
@@ -58,23 +63,26 @@ impl ThumbLoader {
                     loop {
                         let path = {
                             let (lock, cv) = &*queue;
-                            let mut q = lock.lock().unwrap();
+                            let mut q = locked(lock);
                             loop {
                                 // Those no longer wanted (scrolled past, another folder) go.
                                 {
-                                    let w = wanted.lock().unwrap();
+                                    let w = locked(&wanted);
                                     q.retain(|(p, _)| w.contains(p));
                                 }
                                 if let Some(i) = next_index(&q, at.load(Ordering::Relaxed)) {
                                     break q.swap_remove(i).0;
                                 }
-                                q = cv.wait(q).unwrap();
+                                q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
                             }
                         };
-                        if !wanted.lock().unwrap().contains(&path) {
+                        if !locked(&wanted).contains(&path) {
                             continue;
                         }
-                        let res = cache.get(&path, size);
+                        // A fault in reading one picture doesn't take the thread with it.
+                        let make = std::panic::AssertUnwindSafe(|| cache.get(&path, size));
+                        let res = std::panic::catch_unwind(make)
+                            .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")));
                         if tx.send_blocking((path, res)).is_err() {
                             return;
                         }
@@ -87,9 +95,9 @@ impl ThumbLoader {
 
     /// A thumbnail for the picture at `pos` in the grid.
     pub(super) fn request(&self, path: &Path, pos: u32) {
-        let new = self.wanted.lock().unwrap().insert(path.to_path_buf());
+        let new = locked(&self.wanted).insert(path.to_path_buf());
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().unwrap();
+        let mut q = locked(lock);
         match q.iter_mut().find(|(p, _)| p == path) {
             Some(entry) => entry.1 = pos,
             None if new => q.push((path.to_path_buf(), pos)),
@@ -104,11 +112,11 @@ impl ThumbLoader {
     }
 
     pub(super) fn cancel(&self, path: &Path) {
-        self.wanted.lock().unwrap().remove(path);
+        locked(&self.wanted).remove(path);
     }
 
     pub(super) fn done(&self, path: &Path) {
-        self.wanted.lock().unwrap().remove(path);
+        locked(&self.wanted).remove(path);
     }
 }
 

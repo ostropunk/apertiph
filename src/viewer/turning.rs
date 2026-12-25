@@ -9,12 +9,14 @@ use crate::turn;
 const SETTLE: Duration = Duration::from_millis(700);
 
 #[derive(Default)]
-pub(super) struct Turns {
+pub(super) struct TurnsOnScreen {
     /// The picture on screen, and the showing it belongs to (`Viewer::shown`).
     path: RefCell<Option<PathBuf>>,
     session: Cell<u64>,
     /// Quarter turns the file has had (or is having) since the picture on screen was read.
     file: Cell<u32>,
+    /// The file is having the last of them now.
+    is_turning_file: Cell<bool>,
     /// Quarter turns on screen that the file hasn't had yet.
     pending: Cell<u32>,
     timer: RefCell<Option<glib::SourceId>>,
@@ -26,10 +28,10 @@ impl Viewer {
     /// The `pic` group's turns are the viewer's: on screen at once, the file a moment later.
     pub(super) fn override_turn_actions(self: &Rc<Self>, group: &gio::SimpleActionGroup) {
         for (name, by) in [("turn-right", 1), ("turn-left", 3)] {
-            group.add_action(&ui::action(name, self, move |v| v.turn(by)));
+            group.add_action(&ui::action_once(name, self, move |v| v.turn(by)));
         }
         // Undo: turns on screen that the file hasn't had yet just go; else the last turn.
-        group.add_action(&ui::action("undo", self, |v| {
+        group.add_action(&ui::action_once("undo", self, |v| {
             if v.turns.pending.get() != 0 {
                 v.stop_turn_timer();
                 v.turns.pending.set(0);
@@ -42,7 +44,11 @@ impl Viewer {
     }
 
     fn turn(self: &Rc<Self>, by: u32) {
-        let Some(path) = self.current() else { return };
+        let path = match self.target_paths() {
+            Ok(paths) => paths.into_iter().next(),
+            Err(why) => return self.organiser.tell(&why),
+        };
+        let Some(path) = path else { return };
         if self.canvas.image_size().is_none() {
             return;
         }
@@ -95,6 +101,7 @@ impl Viewer {
         }
         t.pending.set(0);
         t.file.set((t.file.get() + n) % 4);
+        t.is_turning_file.set(true);
         self.organiser.turn(vec![path], n, Some(t.session.get()));
     }
 
@@ -109,7 +116,20 @@ impl Viewer {
             }
         }
         t.file.set(0);
+        t.is_turning_file.set(false);
         t.pending.set(0);
+    }
+
+    /// The viewer turned the shown picture on screen, and its file is following.
+    pub(super) fn is_turning_file(&self) -> bool {
+        self.turns.is_turning_file.get()
+    }
+
+    /// The shown picture was read again, as its file is now.
+    pub(super) fn starts_unturned(&self) {
+        if self.turns.file.replace(0) != 0 {
+            self.show_turns();
+        }
     }
 
     pub(super) fn begin_turns(&self, path: &Path) {
@@ -122,6 +142,7 @@ impl Viewer {
     pub(super) fn files_turned(
         self: &Rc<Self>,
         done: &[PathBuf],
+        after: &[Turns],
         failed: &[PathBuf],
         by: u32,
         viewer: Option<u64>,
@@ -138,24 +159,31 @@ impl Viewer {
             if done.iter().any(is_current) {
                 self.turned_info();
             }
+            t.is_turning_file.set(false);
+            self.load_next();
             return;
         }
-        for p in done {
-            if !is_current(p) {
-                self.forget(p);
-            } else if viewer.is_none() {
-                // Turned elsewhere (Undo, the grid): turn it on screen too.
+        // Turned by others (the grid, Undo), or for an earlier showing.
+        for (p, after) in done.iter().zip(after) {
+            // One read since its file was turned is as it should be (and one being read now is
+            // looked at when it comes: see `loaded`).
+            let is_as_before = match self.cache.borrow().get(p) {
+                Some(Entry::Ready(l)) => l.turns.count < after.count,
+                Some(Entry::Failed(..)) => false,
+                None => false,
+            };
+            if !is_as_before {
+                continue;
+            }
+            if is_current(p) {
                 t.file.set((t.file.get() + by) % 4);
                 self.show_turns();
                 self.turned_info();
             } else {
-                // The viewer's own, from an earlier showing of this picture: read it again.
-                self.forget(p);
-                t.file.set(0);
-                self.show_turns();
-                self.load(p.clone());
+                self.cache.borrow_mut().remove(p);
             }
         }
+        self.load_next();
     }
 
     /// The info panel after the file on screen was turned: its size, and its dimensions.
@@ -165,8 +193,7 @@ impl Viewer {
         let Some(Entry::Ready(l)) = cache.get(&path) else { return };
         let mut info = info::read(&path);
         // The picture as read, turned as far as its file has been since.
-        let tex = &l.frames[0].0;
-        let (w, h) = (tex.width(), tex.height());
+        let (w, h) = l.size;
         let (w, h) = if self.turns.file.get() % 2 == 1 { (h, w) } else { (w, h) };
         info.insert_after("size", "dimensions", format!("{w} × {h}"));
         let mut after = "dimensions";
@@ -176,8 +203,7 @@ impl Viewer {
                 after = name;
             }
         }
-        let l =
-            Rc::new(Loaded { frames: l.frames.clone(), info, edited: l.edited, note: RefCell::default() });
+        let l = Rc::new(Loaded { info, ..Loaded::clone(l) });
         cache.insert(path, Entry::Ready(l));
         drop(cache);
         self.refresh_info();

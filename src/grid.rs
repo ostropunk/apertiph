@@ -5,18 +5,26 @@ mod actions;
 mod build;
 mod cells;
 mod events;
+mod focus;
+#[cfg(test)]
+mod key_tests;
+mod list_change;
 mod places;
+mod target;
 mod thumb_loader;
+#[cfg(test)]
+mod window_tests;
 
 pub use places::date_text;
 use places::{FolderTile, Place, Shown, Tab, folder_of, picture_of, pictures_text, place_of, places};
+use target::Target;
 use thumb_loader::{KEEP_THUMBS, ThumbLoader, ThumbResult};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
@@ -79,6 +87,7 @@ type OpenFn = Box<dyn Fn(Vec<PathBuf>, usize)>;
 
 pub struct LibraryView {
     pub page: adw::NavigationPage,
+    itself: std::rc::Weak<LibraryView>,
     window: adw::ApplicationWindow,
     conn: Rc<Connection>,
     organiser: Rc<Organiser>,
@@ -96,8 +105,13 @@ pub struct LibraryView {
     remove_button: gtk::Button,
     remove_action: gio::SimpleAction,
     empty_folder: adw::StatusPage,
+    /// On the empty page, while there are no albums.
+    new_album: gtk::Button,
     welcome_button: gtk::Button,
     grid_focused: Cell<bool>,
+    /// The choice and the focus, as the rule has them (see `focus`).
+    target: RefCell<Target>,
+    watch: focus::Watch,
     /// What the grid shows, and its name.
     current: RefCell<(View, String)>,
     sort: Cell<library::Sort>,
@@ -115,8 +129,18 @@ pub struct LibraryView {
     /// each tab showed last.
     tab: Cell<Tab>,
     tabs: adw::ViewStack,
+    switcher: adw::ViewSwitcher,
+    tab_bar: adw::ViewSwitcherBar,
     side_page: adw::NavigationPage,
+    /// The sidebar and the grid: side by side, or in little room one at a time ("collapsed").
+    split: adw::NavigationSplitView,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
+    /// The library changed while the viewer covered the page (see `library_changed`).
+    is_outdated: Cell<bool>,
+    /// The grid's cells, showing something or waiting for it.
+    cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
+    /// Pictures no thumbnail could be made of.
+    unreadable: RefCell<HashSet<PathBuf>>,
     /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
     tile_cells: RefCell<Vec<(glib::WeakRef<gtk::Box>, FolderTile)>>,
     /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
@@ -153,10 +177,14 @@ impl LibraryView {
             busy,
             remove_button,
             empty_folder,
+            new_album,
             welcome_button,
             pictures_dir,
             tabs,
+            switcher,
+            tab_bar,
             side_page,
+            split,
             menu_button,
             rotate,
             many,
@@ -165,7 +193,8 @@ impl LibraryView {
         tabs.set_visible_child_name(tab.key());
         side_page.set_title(&tab.title());
 
-        let view = Rc::new(LibraryView {
+        let view = Rc::new_cyclic(|itself| LibraryView {
+            itself: itself.clone(),
             page,
             window: window.clone(),
             conn,
@@ -184,8 +213,11 @@ impl LibraryView {
             remove_button,
             remove_action: gio::SimpleAction::new("remove-folder", None),
             empty_folder,
+            new_album,
             welcome_button,
             grid_focused: Cell::new(false),
+            target: RefCell::default(),
+            watch: focus::Watch::default(),
             current: RefCell::new((View::All, t!("place.all"))),
             sort: Cell::new(crate::settings::sort()),
             album_actions: [
@@ -202,35 +234,24 @@ impl LibraryView {
             show_timer: RefCell::default(),
             tab: Cell::new(tab),
             tabs,
+            switcher,
+            tab_bar,
             side_page,
+            split,
             last_view: RefCell::default(),
             menu_button,
             rotate,
             many,
+            is_outdated: Cell::new(false),
+            cells: RefCell::default(),
+            unreadable: RefCell::default(),
             tile_cells: RefCell::new(vec![]),
             menu_state: RefCell::default(),
         });
         view.setup_grid_factory(&grid_factory);
         view.add_actions(pictures_dir);
         view.connect(events, thumbs_rx);
-        let weak = Rc::downgrade(&view);
-        view.grid_sel.connect_selection_changed(move |sel, _, _| {
-            if let Some(v) = weak.upgrade() {
-                // Sub-folders' tiles are never chosen (Ctrl+A and the rubber band take them in).
-                let tiles = v.tile_count();
-                if (0..tiles).any(|i| sel.is_selected(i)) {
-                    sel.unselect_range(0, tiles);
-                    return;
-                }
-                v.update_controls();
-            }
-        });
-        let weak = Rc::downgrade(&view);
-        view.grid_sel.connect_items_changed(move |_, _, _, _| {
-            if let Some(v) = weak.upgrade() {
-                v.update_controls();
-            }
-        });
+        view.connect_focus();
         view.refresh();
         view
     }
@@ -243,6 +264,7 @@ impl LibraryView {
     /// The pictures the grid shows, in order, and where a slideshow of them starts: the first
     /// chosen one, else the first.
     pub fn shown_pictures(&self) -> (Vec<PathBuf>, usize) {
+        self.catch_up();
         let files: Vec<PathBuf> = (0..self.pictures.n_items())
             .filter_map(|i| self.pictures.item(i))
             .filter_map(|o| picture_of(&o))
@@ -279,6 +301,12 @@ impl LibraryView {
         Ok(())
     }
 
+    /// Told whether the tabs are along the bottom of the page, now and at each change.
+    pub fn connect_tabs_at_bottom(&self, f: impl Fn(bool) + 'static) {
+        f(self.tab_bar.reveals());
+        self.tab_bar.connect_reveal_notify(move |bar| f(bar.reveals()));
+    }
+
     /// These pictures' files changed (turned): their thumbnails are made again.
     fn thumbs_changed(&self, paths: &[PathBuf]) {
         let mut t = self.textures.borrow_mut();
@@ -301,11 +329,32 @@ impl LibraryView {
         }
     }
 
+    /// The library changed: reads it again, or, while the viewer covers the page, before it shows
+    /// next (`catch_up`).
+    pub(super) fn library_changed(&self) {
+        let nav =
+            self.page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>();
+        if nav.is_some_and(|n| n.visible_page().as_ref() != Some(&self.page)) {
+            self.is_outdated.set(true);
+        } else {
+            self.refresh();
+        }
+    }
+
+    /// Reads the library again if it changed while the viewer covered the page.
+    fn catch_up(&self) {
+        if self.is_outdated.get() {
+            self.refresh();
+        }
+    }
+
     /// Reads the library again: the sidebar and the grid.
     pub fn refresh(&self) {
+        self.is_outdated.set(false);
         let tab = self.tab.get();
         let (places, empty) = places(&self.conn, tab);
-        let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>().unwrap();
+        let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>();
+        let Some(model) = model else { return };
         // Open what was open. A heading or top folder that could open but was closed, the user
         // closed; the others (new, or empty until now) open by themselves.
         let mut expanded = HashSet::new();
@@ -319,6 +368,8 @@ impl LibraryView {
                 closed.insert(p.key());
             }
         }
+        let key_of = |row: gtk::TreeListRow| place_of(row.upcast_ref()).map(|p| p.key());
+        let focused = events::focused_row(&self.sidebar_list).and_then(key_of);
         self.rebuilding.set(true);
         let items: Vec<glib::BoxedAnyObject> = places.into_iter().map(glib::BoxedAnyObject::new).collect();
         self.places.splice(0, self.places.n_items(), &items);
@@ -358,19 +409,28 @@ impl LibraryView {
             select = (0..model.n_items()).find(|&i| {
                 model.row(i).and_then(|r| place_of(r.upcast_ref())).is_some_and(|p| p.view().is_some())
             });
-            if let Some(p) = select.and_then(|i| model.row(i)).and_then(|r| place_of(r.upcast_ref())) {
-                *self.current.borrow_mut() = (p.view().unwrap(), p.label());
+            let first = select.and_then(|i| model.row(i)).and_then(|r| place_of(r.upcast_ref()));
+            if let Some((view, place)) = first.and_then(|p| Some((p.view()?, p))) {
+                *self.current.borrow_mut() = (view, place.label());
             }
         }
         self.sidebar_sel.set_selected(select.unwrap_or(gtk::INVALID_LIST_POSITION));
         self.rebuilding.set(false);
+        // The focus stays on its row, also when others came before it.
+        if focused.is_some() && events::focused_row(&self.sidebar_list).and_then(key_of) != focused {
+            if let Some(i) = (0..model.n_items()).find(|&i| model.row(i).and_then(key_of) == focused) {
+                events::focus_row(&self.sidebar_list, i);
+            }
+        }
         self.update_remove_button();
+        self.keep_sidebar_of_use();
         if select.is_none() && !empty {
             // The tab lists nothing (no albums yet).
             let (title, text) = tab.empty_text();
-            self.pictures.remove_all();
+            self.set_items(vec![]);
             self.empty_folder.set_title(&title);
             self.empty_folder.set_description(Some(&text));
+            self.new_album.set_visible(tab == Tab::Albums);
             self.stack.set_visible_child_name("empty");
             self.title.set_title(&tab.title());
             self.title.set_subtitle("");
@@ -378,6 +438,7 @@ impl LibraryView {
             return;
         }
         if empty {
+            self.set_items(vec![]);
             self.stack.set_visible_child_name("welcome");
             self.welcome_button.grab_focus();
             self.title.set_title(&t!("library.pictures"));
@@ -396,12 +457,12 @@ impl LibraryView {
         }
         let old = self.tab.replace(tab);
         self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
+        self.leave_place();
         if let Some(last) = self.last_view.borrow().get(&tab).cloned() {
             *self.current.borrow_mut() = last;
         }
         self.side_page.set_title(&tab.title());
         crate::settings::set_tab(tab.key());
-        self.grid_sel.unselect_all();
         self.refresh();
     }
 
@@ -415,7 +476,7 @@ impl LibraryView {
             self.side_page.set_title(&tab.title());
             crate::settings::set_tab(tab.key());
         }
-        *self.current.borrow_mut() = (view, label);
+        self.go_to_place(view, label);
         self.refresh();
     }
 
@@ -428,7 +489,6 @@ impl LibraryView {
         let recent = self.shown_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(400));
         self.shown_at.set(Some(Instant::now()));
         if !recent {
-            self.grid_sel.unselect_all();
             self.show_pictures();
             return;
         }
@@ -437,7 +497,6 @@ impl LibraryView {
             let Some(v) = weak.upgrade() else { return };
             v.show_timer.borrow_mut().take();
             v.shown_at.set(Some(Instant::now()));
-            v.grid_sel.unselect_all();
             v.show_pictures();
         });
         *self.show_timer.borrow_mut() = Some(id);
@@ -467,34 +526,9 @@ impl LibraryView {
         // Sub-folders first, then the pictures.
         let items: Vec<Shown> =
             tiles.into_iter().map(Shown::Folder).chain(list.into_iter().map(Shown::Picture)).collect();
-        let old: Vec<Option<Shown>> =
-            (0..self.pictures.n_items()).map(|i| self.pictures.item(i).and_then(|o| Shown::of(&o))).collect();
-        // Same folders and pictures in the same order with the same marks: leave the grid (and
-        // where it is scrolled to, and what is selected) alone.
-        let same = old.len() == items.len() && old.iter().zip(&items).all(|(o, it)| o.as_ref() == Some(it));
-        if !same {
-            // Marks changed in place: swap only the changed items, so the selection stays.
-            let same_things = old.len() == items.len()
-                && old.iter().zip(&items).all(|(o, it)| o.as_ref().is_some_and(|o| o.same_thing(it)));
-            if same_things {
-                let selected: Vec<u32> = {
-                    let sel = self.grid_sel.selection();
-                    (0..sel.size()).map(|i| sel.nth(i as u32)).collect()
-                };
-                for (i, (o, it)) in old.iter().zip(&items).enumerate() {
-                    if o.as_ref() != Some(it) {
-                        self.pictures.splice(i as u32, 1, &[it.clone().object()]);
-                    }
-                }
-                for i in selected {
-                    self.grid_sel.select_item(i, false);
-                }
-            } else {
-                let objects: Vec<glib::BoxedAnyObject> = items.iter().cloned().map(Shown::object).collect();
-                self.pictures.splice(0, self.pictures.n_items(), &objects);
-            }
-        }
-        if items.is_empty() {
+        let is_empty = items.is_empty();
+        self.set_items(items);
+        if is_empty {
             let (title, text) = match view {
                 View::Album(_) => (t!("empty.album", name = name), t!("empty.album_note")),
                 View::Folder(_) => (t!("empty.folder", name = name), t!("empty.folder_note")),
@@ -502,6 +536,7 @@ impl LibraryView {
             };
             self.empty_folder.set_title(&title);
             self.empty_folder.set_description(Some(&text));
+            self.new_album.set_visible(false);
             self.stack.set_visible_child_name("empty");
         } else {
             self.stack.set_visible_child_name("grid");
@@ -533,28 +568,5 @@ impl LibraryView {
         (0..self.pictures.n_items())
             .take_while(|&i| self.pictures.item(i).and_then(|o| folder_of(&o)).is_some())
             .count() as u32
-    }
-
-    /// After the window is shown: the focus to where the user starts, the welcome page's button
-    /// or the grid.
-    pub fn take_focus(&self) {
-        match self.stack.visible_child_name().as_deref() {
-            Some("welcome") => {
-                self.welcome_button.grab_focus();
-            }
-            Some("grid") => {
-                self.grid_focused.set(true);
-                self.grid.grab_focus();
-            }
-            _ => {}
-        }
-    }
-
-    pub fn focus_grid(&self) {
-        if self.stack.visible_child_name().as_deref() == Some("grid") {
-            self.grid.grab_focus();
-        } else {
-            self.sidebar_list.grab_focus();
-        }
     }
 }

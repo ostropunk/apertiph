@@ -2,6 +2,10 @@
 //! are bound from it, and the shortcuts window (`?`) lists it; keys handled in code (arrows,
 //! Escape, the grid's own) are only listed. A new key goes here, and in the README's tables.
 
+mod held;
+
+pub use held::{is_repeating, stop_repeats};
+
 use adw::prelude::*;
 
 pub struct Key {
@@ -118,6 +122,7 @@ pub const KEYS: &[Key] = &[
     key(WINDOW, "keys.slideshow", "win.slideshow", &["F5"], "F5"),
     // Space pauses only while a slideshow runs (viewer::connect_input).
     listed(WINDOW, "keys.pause_the_slideshow", "space"),
+    key(WINDOW, "keys.pause_the_animation", "viewer.play-animation", &["p"], "p"),
     key(WINDOW, "keys.keyboard_shortcuts", "win.shortcuts", &["question", "<Ctrl>question"], "question"),
     key(WINDOW, "keys.close", "win.close", &["<Ctrl>w", "q"], "q"),
 ];
@@ -153,6 +158,42 @@ pub fn arrow(key: gtk::gdk::Key) -> Option<(f64, f64)> {
         Key::Down | Key::KP_Down => (0.0, 1.0),
         _ => return None,
     })
+}
+
+/// The keys of the pages' actions while a toast has the focus (its button): it isn't in the page,
+/// so `page_keys` doesn't hear them. `to_page` brings the focus back to the page `nav` shows, and
+/// the key does there what it always does.
+pub fn toast_keys(nav: &adw::NavigationView, to_page: impl Fn() + 'static) -> gtk::EventControllerKey {
+    use gtk::glib::Propagation::{Proceed, Stop};
+    let c = gtk::EventControllerKey::new();
+    let shortcuts: Vec<(gtk::ShortcutTrigger, &str)> = KEYS
+        .iter()
+        .flat_map(|k| {
+            k.keys.iter().filter_map(|key| Some((gtk::ShortcutTrigger::parse_string(key)?, k.action)))
+        })
+        .collect();
+    let nav = nav.downgrade();
+    c.connect_key_pressed(move |c, _, _, _| {
+        let Some(nav) = nav.upgrade() else { return Proceed };
+        let (Some(event), Some(page)) = (c.current_event(), nav.visible_page()) else { return Proceed };
+        // From the page itself: it has had the key already.
+        if nav.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&nav)) {
+            return Proceed;
+        }
+        // A page's actions are in the groups `pic` and its tag.
+        let of_page = |action: &str| {
+            action
+                .split_once('.')
+                .is_some_and(|(group, _)| group == "pic" || page.tag().is_some_and(|t| t == group))
+        };
+        let is_pressed = |t: &gtk::ShortcutTrigger| t.trigger(&event, false) == gtk::gdk::KeyMatch::Exact;
+        let Some((_, action)) = shortcuts.iter().find(|(t, action)| of_page(action) && is_pressed(t)) else {
+            return Proceed;
+        };
+        to_page();
+        if WidgetExt::activate_action(&page, action, None).is_ok() { Stop } else { Proceed }
+    });
+    c
 }
 
 /// The shortcuts window: the table, section by section.

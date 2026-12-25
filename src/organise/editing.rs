@@ -33,12 +33,16 @@ impl Organiser {
             self.tell(&if paths.len() > 1 { t!("edit.one_at_a_time") } else { t!("edit.animated") });
             return;
         }
-        // An older toast's Undo would change the picture under the edit page. (Its step stays on
-        // the Undo list.)
-        self.toasts.dismiss_all();
+        self.dismiss_toasts();
         if let (Some(open), Some(path)) = (self.editing.open.borrow().as_ref(), paths.into_iter().next()) {
             open(path);
         }
+    }
+
+    /// An older toast's Undo would change the picture under the edit page. (Its step stays on the
+    /// Undo list.)
+    pub fn dismiss_toasts(&self) {
+        self.toasts.dismiss_all();
     }
 
     /// Runs `then` once the file isn't being turned (at once if it isn't): before that, the file
@@ -68,10 +72,6 @@ impl Organiser {
             *self.editing.waiting.borrow_mut() = still;
             ready
         };
-        // The toast that says it was turned: as in `edit`.
-        if !ready.is_empty() {
-            self.toasts.dismiss_all();
-        }
         ready.into_iter().for_each(|(_, then)| then());
     }
 

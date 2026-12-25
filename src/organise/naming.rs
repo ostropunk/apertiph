@@ -37,6 +37,12 @@ struct Naming {
     pattern: adw::EntryRow,
     date: adw::EntryRow,
     place: adw::EntryRow,
+    /// What is wrong with the pattern and the date, each under its field.
+    pattern_fault: Fault,
+    date_fault: Fault,
+    /// Reads the faults out once the typing rests, and those read out last.
+    fault_timer: RefCell<Option<glib::SourceId>>,
+    faults_said: RefCell<String>,
     go: gtk::Button,
     preview: adw::PreferencesGroup,
     rows: RefCell<Vec<gtk::Widget>>,
@@ -55,7 +61,53 @@ struct Naming {
     size: adw::ComboRow,
     /// Counts the times the pictures were read: an older reading that ends later is dropped.
     reading: Cell<u64>,
+    /// Runs while one types (see `show_typed`).
+    typing: RefCell<Option<glib::SourceId>>,
 }
+
+/// What is wrong with a field: a row under it with a warning sign and the words, shown only then.
+#[derive(Clone)]
+struct Fault {
+    field: adw::EntryRow,
+    row: adw::ActionRow,
+}
+
+impl Fault {
+    fn of(field: &adw::EntryRow) -> Fault {
+        // Not a stop for Tab: it is read out, and with the field.
+        let row = adw::ActionRow::builder().use_markup(false).visible(false).focusable(false).build();
+        row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+        Fault { field: field.clone(), row }
+    }
+
+    /// `fault`: the words, None when nothing is wrong. Told at the field by the words, the sign
+    /// and its state, besides its colour.
+    fn show(&self, fault: Option<&str>) {
+        let on = fault.is_some();
+        self.row.set_title(fault.unwrap_or_default());
+        self.row.set_visible(on);
+        if on {
+            self.field.add_css_class("error");
+        } else {
+            self.field.remove_css_class("error");
+        }
+        // The focus is on the text in the row, so the state goes there.
+        let Some(text) = self.field.delegate().and_then(|d| d.dynamic_cast::<gtk::Widget>().ok()) else {
+            return;
+        };
+        use gtk::accessible::{Property, State};
+        let state = if on { gtk::AccessibleInvalidState::True } else { gtk::AccessibleInvalidState::False };
+        text.update_state(&[State::Invalid(state)]);
+        text.update_property(&[Property::Description(fault.unwrap_or_default())]);
+    }
+}
+
+/// With more pictures than this, their new names are shown once the typing rests this long.
+const MANY: usize = 200;
+const TYPING_RESTS: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How long the typing rests before a fault is read out.
+const FAULT_READ_AFTER: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// "2024-05-01" or "2024-05-01 14:03" as Unix seconds (local time).
 pub fn parse_date(s: &str) -> Option<i64> {
@@ -244,6 +296,8 @@ impl Organiser {
             .build();
         let pattern = adw::EntryRow::builder().title(t!("names.pattern")).text(&start).build();
         name_group.add(&pattern);
+        let pattern_fault = Fault::of(&pattern);
+        name_group.add(&pattern_fault.row);
         let tokens = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .max_children_per_line(7)
@@ -265,6 +319,10 @@ impl Organiser {
                 p.grab_focus_without_selecting();
             });
             tokens.append(&b);
+            // One stop for Tab, the button; not its place in the box too.
+            if let Some(place) = b.parent() {
+                place.set_focusable(false);
+            }
         }
         name_group.add(&tokens);
         page.add(&name_group);
@@ -277,6 +335,8 @@ impl Organiser {
         let date = adw::EntryRow::builder().title(t!("names.date")).build();
         let place = adw::EntryRow::builder().title(t!("names.place")).build();
         given_group.add(&date);
+        let date_fault = Fault::of(&date);
+        given_group.add(&date_fault.row);
         given_group.add(&place);
         page.add(&given_group);
 
@@ -295,6 +355,10 @@ impl Organiser {
             pattern: pattern.clone(),
             date: date.clone(),
             place: place.clone(),
+            pattern_fault,
+            date_fault,
+            fault_timer: RefCell::default(),
+            faults_said: RefCell::default(),
             go: go.clone(),
             preview,
             rows: RefCell::default(),
@@ -308,13 +372,14 @@ impl Organiser {
             moving,
             size: size.clone(),
             reading: Cell::new(0),
+            typing: RefCell::default(),
         });
 
         for e in [&pattern, &date, &place] {
             let n = Rc::downgrade(&n);
             e.connect_changed(move |_| {
                 if let Some(n) = n.upgrade() {
-                    n.show();
+                    n.show_typed();
                 }
             });
         }
@@ -598,6 +663,28 @@ impl Naming {
         }
     }
 
+    /// To a screen reader, once the typing rests: a date half written isn't a fault yet.
+    fn read_out_faults(self: &Rc<Self>, faults: Vec<String>) {
+        if let Some(t) = self.fault_timer.take() {
+            t.remove();
+        }
+        let Some(faults) = faults.into_iter().reduce(|a, b| t!("sentence.then", text = a, more = b)) else {
+            self.faults_said.take();
+            return;
+        };
+        if *self.faults_said.borrow() == faults {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(FAULT_READ_AFTER, move || {
+            let Some(n) = weak.upgrade() else { return };
+            n.fault_timer.take();
+            ui::announce(&n.dialog, &faults);
+            n.faults_said.replace(faults);
+        });
+        self.fault_timer.replace(Some(id));
+    }
+
     fn given(&self) -> Result<Given, ()> {
         let d = self.date.text();
         let taken = if d.trim().is_empty() { None } else { Some(parse_date(&d).ok_or(())?) };
@@ -630,21 +717,43 @@ impl Naming {
         Some(names::plan(&pattern, pictures, &given, dest.as_deref(), ending))
     }
 
+    /// As `show`, once the typing rests: with many pictures, all the names at each key pressed
+    /// would hold it up.
+    fn show_typed(self: &Rc<Self>) {
+        if self.pictures.borrow().as_ref().is_none_or(|p| p.len() <= MANY) {
+            return self.show();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(TYPING_RESTS, move || {
+            if let Some(n) = weak.upgrade() {
+                n.typing.take();
+                n.show();
+            }
+        });
+        if let Some(id) = self.typing.replace(Some(id)) {
+            id.remove();
+        }
+    }
+
     /// The preview and whether the button works, as the dialog says now.
-    fn show(&self) {
+    fn show(self: &Rc<Self>) {
         for r in self.rows.borrow_mut().drain(..) {
             self.preview.remove(&r);
         }
         let pattern = self.pattern.text();
-        let bad_pattern = names::check(&pattern).err().filter(|_| !pattern.is_empty());
-        set_error(&self.pattern, bad_pattern.is_some());
-        set_error(&self.date, self.given().is_err());
+        let bad_pattern = names::check(&pattern)
+            .err()
+            .filter(|_| !pattern.is_empty())
+            .map(|token| t!("names.unknown", token = token));
+        let bad_date = self.given().is_err().then(|| t!("names.bad_date"));
+        self.pattern_fault.show(bad_pattern.as_deref());
+        self.date_fault.show(bad_date.as_deref());
+        let has_fault = bad_pattern.is_some() || bad_date.is_some();
+        self.read_out_faults([bad_pattern, bad_date].into_iter().flatten().collect());
         let plan = self.plan();
         self.go.set_sensitive(plan.as_ref().is_some_and(|p| !p.is_empty()));
-        let description = if let Some(bad) = bad_pattern {
-            t!("names.unknown", token = bad)
-        } else if self.given().is_err() {
-            t!("names.bad_date")
+        let description = if has_fault {
+            String::new() // told at the field
         } else if self.folder.borrow().is_none() && !matches!(self.job, Job::Rename(_)) {
             t!("names.choose_folder_first")
         } else if self.pictures.borrow().is_none() {
@@ -683,6 +792,14 @@ impl Naming {
                 .subtitle(glib::markup_escape_text(&base(to)))
                 .build();
             row.add_css_class("property");
+            // By name what it becomes, not only what it is.
+            let spoken: &gtk::Widget = row.upcast_ref();
+            spoken.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            spoken.update_property(&[gtk::accessible::Property::Label(&t!(
+                "names.becomes",
+                from = name_of(from),
+                to = base(to)
+            ))]);
             self.preview.add(&row);
             rows.push(row.upcast());
         }
@@ -691,14 +808,6 @@ impl Naming {
             self.preview.add(&more);
             rows.push(more.upcast());
         }
-    }
-}
-
-fn set_error(row: &adw::EntryRow, on: bool) {
-    if on {
-        row.add_css_class("error");
-    } else {
-        row.remove_css_class("error");
     }
 }
 

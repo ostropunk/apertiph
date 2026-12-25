@@ -44,7 +44,16 @@ pub fn action<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static
     action
 }
 
-/// The same for an action made already (one kept, to switch it on and off).
+/// The same for one that changes pictures, or asks to: a key held down does it once.
+pub fn action_once<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) -> gio::SimpleAction {
+    action(name, this, move |this| {
+        if !crate::keys::is_repeating() {
+            f(this);
+        }
+    })
+}
+
+/// `action` for one made already (one kept, to switch it on and off).
 pub fn on_activate<T: 'static>(action: &gio::SimpleAction, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) {
     let weak = Rc::downgrade(this);
     action.connect_activate(move |_, _| {
@@ -88,6 +97,34 @@ pub fn row_button(icon: &str, tooltip: &str, spoken: &str) -> gtk::Button {
         .build();
     b.update_property(&[gtk::accessible::Property::Label(spoken)]);
     b
+}
+
+/// Puts `button` at the end of `row`, pressed by a click on the row too.
+pub fn row_presses(row: &adw::ActionRow, button: &gtk::Button) {
+    row.add_suffix(button);
+    row.set_activatable_widget(Some(button));
+    // libadwaita names the button after the row; its own name says what it does.
+    button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+}
+
+/// Says `text` to a screen reader; `widget`: any that is on screen (the window).
+pub fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
+    let widget = widget.as_ref();
+    // Without an accessibility bus (a container, a minimal session) GTK gives widgets its test
+    // context, which can't announce, and `gtk_accessible_announce` calls it all the same: a crash
+    // (GTK 4.24). Nobody listens then anyway.
+    //
+    // SAFETY: the call gives a reference of our own, or null (`GTK_A11Y=none`), which gtk-rs'
+    // `at_context` doesn't expect.
+    let context: Option<gtk::ATContext> = unsafe {
+        use gtk::glib::translate::{ToGlibPtr, from_glib_full};
+        let accessible: &gtk::Accessible = widget.upcast_ref();
+        from_glib_full(gtk::ffi::gtk_accessible_get_at_context(accessible.to_glib_none().0))
+    };
+    if context.is_none_or(|c| c.type_().name() == "GtkTestATContext") {
+        return;
+    }
+    widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
 }
 
 /// A page's ☰ button (F10).

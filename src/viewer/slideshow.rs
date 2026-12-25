@@ -5,7 +5,7 @@ use super::*;
 /// "Slideshow" and its interval, for a page's menu (`win.slideshow`, `win.slideshow-interval`).
 pub fn slideshow_menu() -> gio::Menu {
     let section = gio::Menu::new();
-    section.append(Some("Slideshow"), Some("win.slideshow"));
+    section.append(Some(&t!("slideshow.menu")), Some("win.slideshow"));
     let every = gio::Menu::new();
     for &secs in crate::settings::INTERVALS {
         let item = gio::MenuItem::new(Some(&tn!("slideshow.seconds", secs)), None);
@@ -28,7 +28,9 @@ impl Viewer {
             self.announce(&t!("slideshow.no_pictures"));
             return;
         }
-        self.show_page();
+        if !self.showing() {
+            self.show_page();
+        }
         self.slideshow.set(Some(secs.max(1)));
         self.window.fullscreen();
         self.schedule_slide();
@@ -72,15 +74,57 @@ impl Viewer {
         let id = glib::timeout_add_seconds_local_once(secs, move || {
             let Some(v) = weak.upgrade() else { return };
             v.slideshow_timer.take();
+            // A menu or a dialog is open: it is about this picture, which stays until it closes.
+            if v.controls.is_menu_open() || v.window.visible_dialog().is_some() {
+                v.schedule_slide();
+                return;
+            }
             let n = v.files.borrow().len();
             if n == 0 {
                 v.stop_slideshow();
                 return;
             }
+            v.last_step.set(1);
             v.index.set((v.index.get() + 1) % n);
             v.show_current();
+            v.went_on_at.set(Some(Instant::now()));
         });
         *self.slideshow_timer.borrow_mut() = Some(id);
         self.update_play();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{TempDir, in_a_window};
+    use crate::viewer::window_tests::open;
+
+    /// A key pressed just as the slideshow goes on was meant for the picture before.
+    #[test]
+    fn window_viewer_a_key_just_after_a_slide_does_nothing() {
+        let folder = TempDir::new("slideshow");
+        in_a_window(async move |app| {
+            let (v, files) = open(app, folder.path(), 3).await;
+            v.start_slideshow(1);
+            assert_eq!(v.target_paths(), Ok(vec![files[0].clone()]));
+            for _ in 0..200 {
+                if v.index.get() == 1 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            assert_eq!(v.target_paths(), Err(t!("slideshow.just_went_on", name = name_of(&files[1]))));
+            // Pressed again, it is for the one shown.
+            assert_eq!(v.target_paths(), Ok(vec![files[1].clone()]));
+            for _ in 0..200 {
+                if v.index.get() == 2 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            glib::timeout_future(SEEN_AFTER + Duration::from_millis(50)).await;
+            assert_eq!(v.target_paths(), Ok(vec![files[2].clone()]));
+        });
     }
 }

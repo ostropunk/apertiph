@@ -3,8 +3,8 @@
 use super::*;
 use crate::{thumbs, turn};
 
-/// How a file was turned, and its fingerprint before and after.
-type Turned = Result<(turn::How, (String, String)), turn::Error>;
+/// How a file was turned, its fingerprint before and after, and its turns after that.
+type Turned = Result<(turn::How, (String, String), Turns), turn::Error>;
 
 impl Organiser {
     /// Turns `files` by `by` quarter turns clockwise. `viewer`: see `Change::Turned`.
@@ -26,16 +26,18 @@ impl Organiser {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let (work, all) = (files.clone(), files.clone());
+            let Some(log) = weak.upgrade().map(|o| o.turn_log.clone()) else { return };
             let results = gio::spawn_blocking(move || {
                 let cache = thumbs::Cache::default();
                 work.into_iter()
                     .map(|p| {
-                        let before = library::fingerprint_now(&p);
-                        let r = turn::turn_file(&p, by).map(|how| {
+                        let (r, after) = log.turn(&p, by, || {
+                            let before = library::fingerprint_now(&p);
+                            let how = turn::turn_file(&p, by)?;
                             cache.forget(&p);
-                            (how, (before, library::fingerprint_now(&p)))
+                            Ok((how, (before, library::fingerprint_now(&p))))
                         });
-                        (p, r)
+                        (p, r.map(|(how, prints)| (how, prints, after)))
                     })
                     .collect::<Vec<_>>()
             })
@@ -57,13 +59,13 @@ impl Organiser {
         viewer: Option<u64>,
         undone: Option<String>,
     ) {
-        let mut done = vec![];
+        let (mut done, mut after) = (vec![], vec![]);
         let mut failed = vec![];
         let mut first_error = None;
         let (mut trimmed, mut tagged) = (0, 0);
         for (p, r) in results {
             match r {
-                Ok((how, prints)) => {
+                Ok((how, prints, turns)) => {
                     if let Err(e) = self.turn_edits(&p, by, how, prints) {
                         first_error
                             .get_or_insert_with(|| t!("edit.couldnt_turn", name = name_of(&p), error = e));
@@ -71,6 +73,7 @@ impl Organiser {
                     trimmed += matches!(how, turn::How::Trimmed { .. }) as usize;
                     tagged += (how == turn::How::Tag) as usize;
                     done.push(p);
+                    after.push(turns);
                 }
                 Err(e) => {
                     first_error.get_or_insert_with(|| t!("rotate.couldnt", name = name_of(&p), error = e));
@@ -108,9 +111,11 @@ impl Organiser {
                     undo::Step::Rotate { files: done.clone(), by },
                 );
             }
-            (false, None, None) => self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by }),
+            (false, None, None) => {
+                self.tell_done(&text, undo::Step::Rotate { files: done.clone(), by });
+            }
             (true, None, _) => {}
         }
-        self.changed(Change::Turned { done, failed, by, viewer });
+        self.changed(Change::Turned { done, after, failed, by, viewer });
     }
 }

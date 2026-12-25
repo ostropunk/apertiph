@@ -52,8 +52,11 @@ pub(super) enum Step {
     },
 }
 
+/// Which change it is, from the first one made to the last.
+pub(super) type ChangeId = u64;
+
 pub(super) struct Done {
-    id: u64,
+    id: ChangeId,
     /// What was done, as the toast said it.
     text: String,
     step: Step,
@@ -62,67 +65,114 @@ pub(super) struct Done {
 #[derive(Default)]
 pub(super) struct History {
     done: RefCell<Vec<Done>>,
-    next: Cell<u64>,
+    next: Cell<ChangeId>,
+}
+
+impl History {
+    fn add(&self, text: &str, step: Step) -> ChangeId {
+        let id = self.next.get() + 1;
+        self.next.set(id);
+        let mut done = self.done.borrow_mut();
+        done.push(Done { id, text: text.to_string(), step });
+        if done.len() > KEEP {
+            done.remove(0);
+        }
+        id
+    }
+
+    /// The latest change, off the list.
+    fn take_latest(&self) -> Option<Done> {
+        self.done.borrow_mut().pop()
+    }
+
+    /// That change, off the list; None if it has been taken back.
+    fn take(&self, id: ChangeId) -> Option<Done> {
+        let mut done = self.done.borrow_mut();
+        let i = done.iter().position(|d| d.id == id)?;
+        Some(done.remove(i))
+    }
+
+    /// What was said of that change; None if it has been taken back.
+    pub(super) fn text_of(&self, id: ChangeId) -> Option<String> {
+        self.done.borrow().iter().find(|d| d.id == id).map(|d| d.text.clone())
+    }
 }
 
 impl Organiser {
     /// Says what was done, with Undo, and keeps it for Ctrl+Z.
-    pub(super) fn tell_done(self: &Rc<Self>, text: &str, step: Step) {
-        let h = &self.history;
-        let id = h.next.get() + 1;
-        h.next.set(id);
-        {
-            let mut done = h.done.borrow_mut();
-            done.push(Done { id, text: text.to_string(), step });
-            if done.len() > KEEP {
-                done.remove(0);
-            }
+    pub(super) fn tell_done(self: &Rc<Self>, text: &str, step: Step) -> ChangeId {
+        let id = self.history.add(text, step);
+        let toast = toast(text).timeout(5).build();
+        self.offer_undo(&toast, id);
+        self.toast(toast);
+        self.told_of.set(Some(id));
+        id
+    }
+
+    /// Says what went wrong with a change made a while ago: with that change's Undo, unless it has
+    /// been taken back. A toast about something newer stays, and this one comes after it.
+    pub(super) fn tell_trouble(self: &Rc<Self>, trouble: &str, of: Option<ChangeId>) {
+        let change = of.and_then(|id| Some((id, self.history.text_of(id)?)));
+        let text = match &change {
+            Some((_, what)) => t!("sentence.then", text = what, more = trouble),
+            None => trouble.to_string(),
+        };
+        let toast = toast(&text).timeout(5).build();
+        if let Some((id, _)) = change {
+            self.offer_undo(&toast, id);
         }
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(text))
-            .button_label(t!("undo.undo"))
-            .timeout(5)
-            .build();
+        if of.is_some() && self.told_of.get() == of {
+            self.toast(toast);
+            self.told_of.set(of);
+        } else {
+            self.toast_after(toast);
+        }
+    }
+
+    /// Gives a toast the Undo of the change it is about.
+    fn offer_undo(self: &Rc<Self>, toast: &adw::Toast, id: ChangeId) {
+        toast.set_button_label(Some(&t!("undo.undo")));
         let weak = Rc::downgrade(self);
         toast.connect_button_clicked(move |_| {
             if let Some(o) = weak.upgrade() {
                 o.undo_id(id);
             }
         });
-        self.toast(toast);
-        self.announce(text);
     }
 
     /// Ctrl+Z: takes back the latest change.
     pub fn undo_last(self: &Rc<Self>) {
-        let last = self.history.done.borrow_mut().pop();
-        match last {
+        match self.history.take_latest() {
             Some(d) => self.take_back(d),
             None => self.tell(&t!("undo.nothing")),
         }
     }
 
     /// A toast's Undo: takes back that change, if it hasn't been already.
-    fn undo_id(self: &Rc<Self>, id: u64) {
-        let found = {
-            let mut done = self.history.done.borrow_mut();
-            done.iter().position(|d| d.id == id).map(|i| done.remove(i))
-        };
-        if let Some(d) = found {
-            self.take_back(d);
+    fn undo_id(self: &Rc<Self>, id: ChangeId) {
+        match self.history.take(id) {
+            Some(d) => self.take_back(d),
+            None => self.tell(&t!("undo.nothing")),
         }
     }
 
     fn take_back(self: &Rc<Self>, d: Done) {
         let undone = t!("undo.undone", text = d.text);
         let conn = &self.conn;
-        let marks = |o: &Rc<Self>, r: rusqlite::Result<()>, paths: &[PathBuf]| match r {
+        let changed = |r: rusqlite::Result<()>, paths: &[PathBuf]| match &r {
             Ok(()) => {
-                o.tell(&undone);
-                o.changed(Change::Marks);
-                o.write_sidecars(paths);
+                self.tell(&undone);
+                self.changed(Change::Undone { moved: vec![], paths: paths.to_vec(), from_trash: false });
             }
-            Err(e) => o.tell(&t!("undo.couldnt", error = e)),
+            Err(e) => self.tell(&t!("undo.couldnt", error = e)),
+        };
+        // What the sidecars have too.
+        let marks = |r: rusqlite::Result<()>, paths: &[PathBuf]| {
+            let is_done = r.is_ok();
+            changed(r, paths);
+            if is_done {
+                self.write_sidecars(paths, None);
+            }
         };
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
@@ -130,21 +180,21 @@ impl Organiser {
                 let r = by_value(&before)
                     .iter()
                     .try_for_each(|(n, paths)| library::set_rating(conn, paths, *n).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                marks(r, &paths_of(before));
             }
             Step::Favourite(before) => {
                 let r = by_value(&before)
                     .iter()
                     .try_for_each(|(on, paths)| library::set_favourite(conn, paths, *on).map(|_| ()));
-                marks(self, r, &paths_of(before));
+                marks(r, &paths_of(before));
             }
             Step::Tagged { name, paths } => {
                 let r = library::remove_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                marks(r, &paths);
             }
             Step::Untagged { name, paths } => {
                 let r = library::add_tag(conn, &paths, &name).map(|_| ());
-                marks(self, r, &paths);
+                marks(r, &paths);
             }
             Step::IntoAlbum { album, paths, made } => {
                 let r = library::remove_from_album(conn, album, &paths).and_then(|_| {
@@ -152,11 +202,11 @@ impl Organiser {
                     let empty = library::albums(conn)?.iter().any(|a| a.id == album && a.count == 0);
                     if made && empty { library::delete_album(conn, album) } else { Ok(()) }
                 });
-                marks(self, r, &[]);
+                changed(r, &[]);
             }
             Step::OutOfAlbum { album, places } => {
                 let r = library::put_back_in_album(conn, album, &places);
-                marks(self, r, &[]);
+                changed(r, &paths_of(places));
             }
             Step::Moved(pairs) => self.move_back(pairs, undone),
             Step::Copied(copies) => self.trash_quietly(copies, undone),
@@ -206,7 +256,8 @@ impl Organiser {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
-            o.changed(Change::Files { moved, removed: vec![] });
+            let paths = moved.iter().map(|(_, to)| to.clone()).collect();
+            o.changed(Change::Undone { moved, paths, from_trash: false });
         });
     }
 
@@ -245,7 +296,7 @@ impl Organiser {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
             }
-            o.changed(Change::Marks);
+            o.changed(Change::Undone { moved: vec![], paths: back, from_trash: true });
         });
     }
 }
@@ -340,6 +391,54 @@ fn unescape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    /// Each id takes back its own change, whatever was made or taken back since.
+    #[test]
+    fn a_change_is_undone_by_its_own_id() {
+        let history = History::default();
+        let trashed = |name: &str| Step::Trashed(vec![PathBuf::from(name)]);
+        let first = history.add("first", trashed("1.jpg"));
+        let second = history.add("second", trashed("2.jpg"));
+        assert_eq!(history.text_of(first).as_deref(), Some("first"));
+        let taken = history.take(first).unwrap();
+        assert!(matches!(taken.step, Step::Trashed(p) if p == [PathBuf::from("1.jpg")]));
+        // Gone: not the one that is the latest now instead.
+        assert!(history.take(first).is_none() && history.text_of(first).is_none());
+        assert_eq!(history.take_latest().map(|d| d.id), Some(second));
+        assert!(history.take_latest().is_none());
+        // An id isn't used again.
+        assert!(history.add("third", trashed("3.jpg")) > second);
+    }
+
+    /// A sidecar that couldn't be written, for a change made a while ago: what was said since stays,
+    /// with its Undo, and this comes after it.
+    #[test]
+    fn window_trouble_with_an_older_change_waits() {
+        crate::testutil::in_a_window(async |app| {
+            let toasts = adw::ToastOverlay::new();
+            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
+            let conn = Rc::new(library::open_in_memory().unwrap());
+            let o = Organiser::new(conn, &window, &toasts);
+            let up =
+                || o.toasts_up.borrow().iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
+            let first = o.tell_done("first", Step::Trashed(vec![]));
+            o.tell_trouble("trouble", Some(first));
+            let with_trouble = t!("sentence.then", text = "first", more = "trouble");
+            assert_eq!(up(), [with_trouble.as_str()], "in place of what was said of it");
+            o.tell_done("second", Step::Trashed(vec![]));
+            o.tell_trouble("trouble", Some(first));
+            assert_eq!(up(), ["second", with_trouble.as_str()]);
+        });
+    }
+
+    #[test]
+    fn the_oldest_changes_are_forgotten() {
+        let history = History::default();
+        let ids: Vec<ChangeId> =
+            (0..KEEP + 2).map(|i| history.add(&i.to_string(), Step::Trashed(vec![]))).collect();
+        assert!(history.text_of(ids[1]).is_none());
+        assert_eq!(history.text_of(ids[2]).as_deref(), Some("2"));
+    }
 
     #[test]
     fn unescapes_trash_paths() {
