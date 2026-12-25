@@ -20,6 +20,20 @@ pub fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The first bytes of a file (at most `N`). None for what isn't an ordinary file: opening a pipe
+/// would wait for somebody to write to it, for ever.
+pub fn first_bytes<const N: usize>(path: &Path) -> Option<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    // (Not even if it became one just now.)
+    let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    let mut head = vec![];
+    file.take(N as u64).read_to_end(&mut head).ok()?;
+    Some(head)
+}
+
 fn there_already(to: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, t!("files.there_already", name = name_of(to)))
 }

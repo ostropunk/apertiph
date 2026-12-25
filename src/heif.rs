@@ -1,7 +1,6 @@
 //! HEIC and AVIF (phones' photos), through libheif. It applies the picture's own turn and mirror
 //! (irot, imir), so what comes out is the right way up. No GTK here.
 
-use std::io::Read;
 use std::path::Path;
 
 use image::RgbaImage;
@@ -13,9 +12,7 @@ const BRANDS: &[&[u8; 4]] =
 
 /// "HEIC" or "AVIF" if the file is one (by its contents, whatever its name).
 pub fn kind(path: &Path) -> Option<&'static str> {
-    let mut head = [0u8; 64];
-    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let head = &head[..n];
+    let head = crate::fsx::first_bytes::<64>(path)?;
     if head.get(4..8)? != b"ftyp" {
         return None;
     }

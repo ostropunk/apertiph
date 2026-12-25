@@ -171,7 +171,7 @@ pub fn scan_with(
                 let p = e.path();
                 if ft.is_dir() {
                     stack.push(p);
-                } else if changed && folder::is_picture(&p) && (ft.is_file() || p.is_file()) {
+                } else if changed && (ft.is_file() || p.is_file()) && folder::is_picture(&p) {
                     files.push(p);
                 }
             }

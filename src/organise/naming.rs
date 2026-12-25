@@ -86,7 +86,7 @@ fn pictures_under(dir: &Path) -> Vec<PathBuf> {
             }
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(p),
-                Ok(_) if crate::folder::is_picture(&p) && p.is_file() => out.push(p),
+                Ok(_) if p.is_file() && crate::folder::is_picture(&p) => out.push(p),
                 _ => {}
             }
         }
