@@ -10,6 +10,8 @@ mod input;
 mod loading;
 mod slideshow;
 mod turning;
+#[cfg(test)]
+mod window_tests;
 mod zooming;
 
 pub use slideshow::slideshow_menu;

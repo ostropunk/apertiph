@@ -392,6 +392,27 @@ mod tests {
         assert!(history.add("third", trashed("3.jpg")) > second);
     }
 
+    /// A sidecar that couldn't be written, for a change made a while ago: what was said since stays,
+    /// with its Undo, and this comes after it.
+    #[test]
+    fn window_trouble_with_an_older_change_waits() {
+        crate::testutil::in_a_window(async |app| {
+            let toasts = adw::ToastOverlay::new();
+            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
+            let conn = Rc::new(library::open_in_memory().unwrap());
+            let o = Organiser::new(conn, &window, &toasts);
+            let up =
+                || o.toasts_up.borrow().iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
+            let first = o.tell_done("first", Step::Trashed(vec![]));
+            o.tell_trouble("trouble", Some(first));
+            let with_trouble = t!("sentence.then", text = "first", more = "trouble");
+            assert_eq!(up(), [with_trouble.as_str()], "in place of what was said of it");
+            o.tell_done("second", Step::Trashed(vec![]));
+            o.tell_trouble("trouble", Some(first));
+            assert_eq!(up(), ["second", with_trouble.as_str()]);
+        });
+    }
+
     #[test]
     fn the_oldest_changes_are_forgotten() {
         let history = History::default();

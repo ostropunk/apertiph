@@ -433,6 +433,33 @@ mod tests {
         assert!(picture(6000, 4000, 254).fitted((2000, 1000)).is_none());
     }
 
+    /// Read, and its file turned before that was told: it is read once more, and is never shown as
+    /// it was.
+    #[test]
+    fn window_viewer_a_picture_turned_since_it_was_read_is_read_again() {
+        use crate::testutil::{TempDir, in_a_window};
+        let folder = TempDir::new("loading");
+        in_a_window(async move |app| {
+            let (v, files) = crate::viewer::window_tests::open(app, folder.path(), 1).await;
+            let path = &files[0];
+            let turns = v.organiser.turn_log.turn(path, 1, || Ok::<_, ()>(())).1;
+            v.cache.borrow_mut().clear();
+            let read = |turns| Read::Whole {
+                frames: vec![(picture(30, 20, 255).texture(), 0)],
+                size: (30, 20),
+                format: None,
+                info: Info::default(),
+                turns,
+                stamp: stamp_of(path),
+            };
+            v.loaded(path, read(Turns::default()), None);
+            assert!(v.ready(path).is_none(), "as it was before the turn");
+            assert!(v.loading.borrow().contains_key(path), "it is read again");
+            v.loaded(path, read(turns), None);
+            assert_eq!(v.ready(path).map(|l| l.turns), Some(turns));
+        });
+    }
+
     #[test]
     fn turned_back_is_as_before() {
         let image = RgbaImage::from_fn(3, 2, |x, y| Rgba([x as u8, y as u8, 0, 255]));

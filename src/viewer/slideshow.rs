@@ -93,3 +93,38 @@ impl Viewer {
         self.update_play();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{TempDir, in_a_window};
+    use crate::viewer::window_tests::open;
+
+    /// A key pressed just as the slideshow goes on was meant for the picture before.
+    #[test]
+    fn window_viewer_a_key_just_after_a_slide_does_nothing() {
+        let folder = TempDir::new("slideshow");
+        in_a_window(async move |app| {
+            let (v, files) = open(app, folder.path(), 3).await;
+            v.start_slideshow(1);
+            assert_eq!(v.target_paths(), Ok(vec![files[0].clone()]));
+            for _ in 0..200 {
+                if v.index.get() == 1 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            assert_eq!(v.target_paths(), Err(t!("slideshow.just_went_on", name = name_of(&files[1]))));
+            // Pressed again, it is for the one shown.
+            assert_eq!(v.target_paths(), Ok(vec![files[1].clone()]));
+            for _ in 0..200 {
+                if v.index.get() == 2 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            glib::timeout_future(SEEN_AFTER + Duration::from_millis(50)).await;
+            assert_eq!(v.target_paths(), Ok(vec![files[2].clone()]));
+        });
+    }
+}

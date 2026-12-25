@@ -2,7 +2,7 @@
 //! Needs a display and a home of its own: tests/grid.sh gives it both.
 
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{TempDir, find, in_a_window};
 
 /// Long enough for GTK to lay out, and to move the focus. (With nobody looking at it, broadway makes
 /// a frame a second.)
@@ -80,44 +80,8 @@ impl Opened {
     }
 }
 
-fn in_a_window(test: impl AsyncFnOnce(&adw::Application) + 'static) {
-    gio::resources_register_include!("snaps.gresource").unwrap();
-    let app = adw::Application::builder()
-        .application_id("org.example.SnapsTest")
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
-    let test = Cell::new(Some(test));
-    let is_done = Rc::new(Cell::new(false));
-    let done = is_done.clone();
-    app.connect_activate(move |app| {
-        let (test, app, done) = (test.take().unwrap(), app.clone(), done.clone());
-        let hold = app.hold();
-        glib::spawn_future_local(async move {
-            // Also when the test fails, which unwinds it.
-            let _end = EndsWith(app.clone());
-            test(&app).await;
-            done.set(true);
-            drop(hold);
-        });
-    });
-    app.run_with_args::<&str>(&[]);
-    assert!(is_done.get(), "see above");
-}
-
-struct EndsWith(adw::Application);
-
-impl Drop for EndsWith {
-    fn drop(&mut self) {
-        self.0.quit();
-    }
-}
-
 #[test]
-fn actions_keep_to_their_pictures() {
-    if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
-        eprintln!("no display for tests (tests/grid.sh has one): skipped");
-        return;
-    }
+fn window_grid_actions_keep_to_their_pictures() {
     let folder = TempDir::new("grid");
     let path = folder.path().canonicalize().unwrap();
     in_a_window(async move |app| {
@@ -180,18 +144,4 @@ fn actions_keep_to_their_pictures() {
             o.window.destroy();
         }
     });
-}
-
-fn find(widget: &gtk::Widget, is_it: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
-    if is_it(widget) {
-        return Some(widget.clone());
-    }
-    let mut child = widget.first_child();
-    while let Some(c) = child {
-        if let Some(found) = find(&c, is_it) {
-            return Some(found);
-        }
-        child = c.next_sibling();
-    }
-    None
 }

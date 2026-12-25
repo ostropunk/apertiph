@@ -225,8 +225,9 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   line, add-to-album (copy, move, add the folder, the question, cancel), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
-  `tests/grid.sh` needs no virtual machine: it checks the grid in a window on GTK's broadway backend, which
-  shows nothing on the desktop (what an action is for while the list changes, large text in little room).
+  `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which
+  shows nothing on the desktop: what an action is for while the list changes, large
+  text and little room, the slideshow, messages.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.
