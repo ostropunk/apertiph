@@ -113,29 +113,25 @@ impl Organiser {
         let before = library::edits(&self.conn, path).ok().flatten();
         let text = if edits.is_some() { t!("edit.kept") } else { t!("edit.removed") };
         let step = undo::Step::Edited { path: path.to_path_buf(), before };
-        if !self.set_edits(path, edits.as_ref()) {
+        if !matches!(self.set_edits(path, edits.as_ref()), Ok(true)) {
             return false;
         }
         self.tell_done(&text, step);
         true
     }
 
-    /// The same without a word when it works (Undo has its own).
-    pub(super) fn set_edits(&self, path: &Path, edits: Option<&SavedEdits>) -> bool {
-        match library::set_edits(&self.conn, path, edits) {
+    /// The same without a word when it works (Undo has its own). Ok(false): the library doesn't have the
+    /// picture.
+    pub(super) fn set_edits(&self, path: &Path, edits: Option<&SavedEdits>) -> rusqlite::Result<bool> {
+        let kept = library::set_edits(&self.conn, path, edits);
+        match &kept {
             Ok(true) => {
                 self.changed(Change::Edited(path.to_path_buf()));
-                true
             }
-            Ok(false) => {
-                self.tell(&t!("marks.not_in_library"));
-                false
-            }
-            Err(e) => {
-                self.tell(&t!("marks.couldnt_save", error = e));
-                false
-            }
+            Ok(false) => self.tell(&t!("marks.not_in_library")),
+            Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
+        kept
     }
 
     /// The picture's file was turned: its edits turn too. `prints`: the file's fingerprint

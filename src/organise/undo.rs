@@ -165,7 +165,8 @@ impl Organiser {
         }
     }
 
-    /// If the library can't be written (another program has it locked), the change stays on the list.
+    /// If the library is locked by something else, the change stays on the list, to try again. After any
+    /// other error it doesn't: one that never works would keep the older ones from being taken back.
     fn take_back(self: &Rc<Self>, d: Done) {
         let again = d.clone();
         let undone = t!("undo.undone", text = d.text);
@@ -176,7 +177,9 @@ impl Organiser {
                 self.changed(Change::Undone { moved: vec![], paths: paths.to_vec(), from_trash: false });
             }
             Err(e) => {
-                self.history.put_back(again.clone());
+                if is_locked(e) {
+                    self.history.put_back(again.clone());
+                }
                 self.tell(&t!("undo.couldnt", error = e));
             }
         };
@@ -225,13 +228,11 @@ impl Organiser {
             Step::Moved(pairs) => self.move_back(pairs, undone),
             Step::Copied(copies) => self.trash_quietly(copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
-            Step::Edited { path, before } => {
-                if self.set_edits(&path, before.as_ref()) {
-                    self.tell(&undone);
-                } else if library::known(conn, &path).unwrap_or(true) {
-                    self.history.put_back(again.clone());
-                }
-            }
+            Step::Edited { path, before } => match self.set_edits(&path, before.as_ref()) {
+                Ok(true) => self.tell(&undone),
+                Err(e) if is_locked(&e) => self.history.put_back(again.clone()),
+                _ => {}
+            },
         }
     }
 
@@ -315,6 +316,12 @@ impl Organiser {
             o.changed(Change::Undone { moved: vec![], paths: back, from_trash: true });
         });
     }
+}
+
+/// Whether the library couldn't be written only because something else was writing it.
+fn is_locked(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+    matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked))
 }
 
 /// The pictures by the value they had: one write a value, not one a picture.
@@ -500,6 +507,42 @@ mod tests {
             assert!(library::edits(&o.conn, &path).unwrap().is_none());
             o.undo_last();
             assert_eq!((ids().len(), rating()), (0, 0));
+        });
+    }
+
+    /// A change that can never be taken back doesn't stand in the way of the ones before it.
+    #[test]
+    fn window_undo_that_never_works_is_dropped() {
+        crate::testutil::in_a_window(async |app| {
+            let d = TempDir::new("undo-never");
+            let path = d.path().canonicalize().unwrap().join("a.png");
+            image::RgbImage::new(8, 8).save(&path).unwrap();
+            let conn = library::open(&d.path().join("lib/library.db")).unwrap();
+            library::add_root(&conn, path.parent().unwrap()).unwrap();
+            library::scan_with(&conn, true, &Default::default()).unwrap();
+            let toasts = adw::ToastOverlay::new();
+            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
+            let o = Organiser::new(Rc::new(conn), &window, &toasts);
+            let rating = || library::marks(&o.conn, &path).unwrap().unwrap().rating;
+            let left = || o.history.done.borrow().len();
+            library::set_rating(&o.conn, std::slice::from_ref(&path), 4).unwrap();
+            o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
+            // Its album is gone.
+            o.tell_done("out", Step::OutOfAlbum { album: 77, places: vec![(path.clone(), 1)] });
+            // The library can't keep edits any more.
+            o.tell_done("edited", Step::Edited { path: path.clone(), before: None });
+            o.conn
+                .execute_batch(
+                    "INSERT INTO edits (picture, svg, fingerprint) SELECT id, '', '' FROM pictures;
+                     CREATE TRIGGER broken BEFORE DELETE ON edits BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+                )
+                .unwrap();
+            o.undo_last();
+            assert_eq!((left(), rating()), (2, 4));
+            o.undo_last();
+            assert_eq!((left(), rating()), (1, 4));
+            o.undo_last();
+            assert_eq!((left(), rating()), (0, 0));
         });
     }
 
