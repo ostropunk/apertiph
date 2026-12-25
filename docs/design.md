@@ -185,11 +185,25 @@ screenshot or a picture about to be sent. The picture's file is never changed.
   so; nothing may be sent or exported that way. The library also keeps the fingerprint of the file
   that was edited: if the file has changed since, Snaps says to check the covers. Blurring can
   sometimes be undone by others; a solid cover can't.
-- **Tools:** Select, Text, Hide, Draw, Arrow, Shape (box, ellipse, line). A tool stays until another
+- **Tools:** Select, Text, Hide, Draw, Arrow, Shape (box, ellipse, line), Crop. A tool stays until another
   is taken; what it made is chosen, to be moved, sized or changed at once (but for freehand lines,
   so the next can start anywhere). A click chooses what is there. The choices in the bar (colour,
   size, blurred or solid, which shape) are the chosen item's, and the next one's. Everything but
   freehand drawing works by the keys alone.
+- **Crop:** in whole pixels, free or in a fixed shape (the original's, 1:1, 4:3, 3:2, 16:9), by the
+  pointer, a finger or the keys. The edit page always shows the whole picture, dark where it is
+  taken away, so it can be had back; the viewer shows only what is left. A shape is cut from the
+  middle of the crop made by hand, not from the shape before it; one that stands stays standing. The
+  shape isn't kept: an edit opened again starts with Free. A screen reader is told the size and the
+  place.
+- **Send To… and Export…** give the picture with its edits, of pixels only: no metadata, no small
+  preview of the original. One that can't be made that way (the file has changed since, the edits
+  can't be read) isn't given: Send To… then sends none of the pictures. Copies to send lie in
+  `~/.cache/snaps/sent`, for the user alone, and are removed a day later, when something is sent
+  again. A format Snaps can't write (HEIC, RAW …) becomes JPEG, or PNG for one that isn't a photo.
+  Copy To, Move To and Rename are for the original.
+- **A large picture** is shown no larger than the screen, as in the viewer; the edits are made on all
+  of its pixels, off the main thread.
 - **Text** is typed in a small field beside it and shows on the picture meanwhile; leaving the field
   keeps it, whichever way.
 - **Sizes** go by the picture's longer side, so they look the same on a small and a large one.

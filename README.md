@@ -87,19 +87,22 @@ its first picture. Pictures can also be dropped onto the window.
 **Editing.** `e` (or Edit… in the picture menu), in the viewer or on one picture chosen in the grid,
 opens the edit page; Done or Escape goes back. Take a tool and drag or click on the picture: text, a
 part to hide, freehand drawing, an arrow, or a box, an ellipse or a line (Shift: a square, a circle,
-a straight line). A click chooses what is there, to move, size, change or remove it. A blur can
+a straight line). Crop shows only a part: drag it out, then its corners, or move it from inside; free
+or in a fixed shape (the original's, 1:1, 4:3, 3:2, 16:9). A click chooses what is there, to move, size, change or remove it. A blur can
 sometimes be undone by others, so take Solid for passwords and the like. Your file is never changed:
 the library keeps the edits, and you can come back and change them. **Save a Copy…** writes a new
-picture (JPEG, PNG or WebP, without metadata). **Send To…, Export… and the grid's thumbnails still
-use the picture without its edits: send a saved copy.**
+picture (JPEG, PNG or WebP, without metadata). Send To… and Export… give such a copy too, with
+nothing of what is hidden or cropped away; if the file has changed since it was edited, they give
+nothing and say so. **Copy To, Move To, Open With and the grid's thumbnails use the picture without its
+edits.**
 
 | Key (edit page) | Does |
 |---|---|
-| s, t, h, d, a, b | the tools: Select, Text, Hide, Draw, Arrow, Shape |
-| Return | put one in the middle, or change the chosen text |
+| s, t, h, d, a, b, c | the tools: Select, Text, Hide, Draw, Arrow, Shape, Crop |
+| Return | put one in the middle, or change the chosen text; Crop: the middle half |
 | Space | choose the next item |
-| arrows / Shift+arrows | move / size the chosen item (with Ctrl by one pixel) |
-| Delete | remove it |
+| arrows / Shift+arrows | move / size the chosen item, or the crop with the Crop tool (with Ctrl by one pixel) |
+| Delete | remove it; Crop: show all of the picture again |
 | Ctrl+z / Ctrl+Shift+z | undo / redo |
 | Ctrl+s | save a copy |
 | Ctrl+Return | done |
@@ -135,7 +138,8 @@ too: the file it points to). `snaps add-to-album --choose FILE…` asks which al
 asks where they go: with the ostrobar bar installed its Share (the phone, the clipboard, and
 Wallpaper for one picture: the wallpaper of the bar's current theme). Another
 hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/settings.toml`
-(`{uris}`: file: URIs, one a line); `share-command = []` turns it off.
+(`{uris}`: file: URIs, one a line); `share-command = []` turns it off. A picture with edits goes as a
+copy that is kept for a day only: for a wallpaper, save a copy of your own and send that.
 
 Pictures are known by their ending, else by their first bytes (a download that lost its `.jpg`
 is still found); a toast then offers **Repair**, which gives it the right ending (also **Repair File

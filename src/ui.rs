@@ -107,8 +107,16 @@ pub fn row_presses(row: &adw::ActionRow, button: &gtk::Button) {
     button.reset_relation(gtk::AccessibleRelation::LabelledBy);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a screen reader was told in a test.
+    pub static ANNOUNCED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
 /// Says `text` to a screen reader; `widget`: any that is on screen (the window).
 pub fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
+    #[cfg(test)]
+    ANNOUNCED.with_borrow_mut(|announced| announced.push(text.to_owned()));
     let widget = widget.as_ref();
     // Without an accessibility bus (a container, a minimal session) GTK gives widgets its test
     // context, which can't announce, and `gtk_accessible_announce` calls it all the same: a crash

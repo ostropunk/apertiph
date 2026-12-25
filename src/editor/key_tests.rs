@@ -116,10 +116,13 @@ fn keys_edit_crop() {
         let is_cropped_to = |x, y, w, h| {
             let crop = e.now().unwrap().crop;
             assert_eq!(crop, Some(Area { x, y, w, h }));
-            assert_eq!(e.spoken(), t!("edit.spoken_crop", width = w, height = h, x = x, y = y));
+            // A screen reader was told, once.
+            let told = crate::ui::ANNOUNCED.take();
+            assert_eq!(told, [t!("edit.spoken_crop", width = w, height = h, x = x, y = y)]);
         };
         k.press("c").await;
         assert_eq!(e.spoken(), t!("edit.spoken_not_cropped", width = 30, height = 20));
+        crate::ui::ANNOUNCED.take();
         k.keys("-P shift -k Left -k Left -k Up -p shift").await;
         is_cropped_to(0, 0, 28, 19);
         k.keys("-k Right -k Down -k Down").await;
@@ -146,6 +149,7 @@ fn keys_edit_crop() {
         k.keys("-P shift -P Left -s 1200 -p Left -p shift").await;
         let Area { x: 5, y: 1, w, h } = e.now().unwrap().shown() else { panic!("moved") };
         assert!(w == h && w < 15, "{w} {h}");
+        assert!(crate::ui::ANNOUNCED.take().len() < 4, "not at each step");
         k.keys("-P ctrl -k z -p ctrl").await;
         is_cropped_to(5, 1, 19, 19);
         k.keys("-P ctrl -k Return -p ctrl").await;
