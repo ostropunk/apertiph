@@ -7,7 +7,19 @@ use std::path::Path;
 use crate::colour_profile::ColourProfile;
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::metadata::Orientation;
-use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+
+const MIB: u64 = 1024 * 1024;
+
+/// The most its decoder may take, for pixels as the file has them (151 megapixels of 16-bit RGB
+/// are 870 MiB).
+const MAX_DECODER: u64 = 2048 * MIB;
+/// The most a frame of an animation may take: 67 megapixels, eight 4K screens.
+const MAX_FRAME: u64 = 256 * MIB;
+/// What a PNG may take besides its pixels and what its file holds as it is. This is for the colour
+/// profile, which is packed: that of a small file could unpack to gigabytes. (Real ones are a few
+/// MiB at most, and in the other formats they aren't packed.)
+const MAX_PNG_PROFILE: u64 = 16 * MIB;
 
 pub struct Frame {
     pub image: RgbaImage,
@@ -38,6 +50,38 @@ fn open(path: &Path) -> Result<BufReader<File>, String> {
     File::open(path).map(BufReader::new).map_err(err)
 }
 
+/// A limit for a decoder of the image crate, which counts what it takes itself.
+fn limits(max: u64) -> Limits {
+    let mut l = Limits::no_limits();
+    l.max_alloc = Some(max);
+    l
+}
+
+/// The most a PNG's decoder may take: it counts all but the pixels. A profile too large for it is
+/// left out, and the picture is read all the same.
+fn png_limit(path: &Path) -> Result<u64, String> {
+    // The chunks (texts, mostly) are held up to three times, in buffers that double as they grow.
+    let chunks = std::fs::metadata(path).map_err(err)?.len().saturating_mul(4);
+    Ok(chunks.saturating_add(MAX_PNG_PROFILE).min(MAX_DECODER))
+}
+
+/// The same for an animated one: it counts a line of pixels for every frame too.
+fn animated_png_limit(path: &Path, width: u32) -> Result<u64, String> {
+    /// The bytes that even an empty frame has in the file.
+    const SMALLEST_FRAME: u64 = 54;
+    let most_frames = std::fs::metadata(path).map_err(err)?.len() / SMALLEST_FRAME;
+    let lines = most_frames.saturating_mul(width as u64 * 8);
+    Ok(png_limit(path)?.saturating_add(lines).min(3 * MAX_FRAME))
+}
+
+/// The decoder for a still picture, by the file's contents.
+fn still_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
+    let mut reader = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?;
+    let most = if reader.format() == Some(ImageFormat::Png) { png_limit(path)? } else { MAX_DECODER };
+    reader.limits(limits(most));
+    reader.into_decoder().map_err(err)
+}
+
 /// The ICC profile in the file.
 pub fn profile_of(decoder: &mut impl ImageDecoder) -> Option<ColourProfile> {
     decoder.icc_profile().ok().flatten().map(ColourProfile::Icc)
@@ -65,9 +109,17 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     let frames = match image_format {
         Some(ImageFormat::Gif) => Some(GifDecoder::new(open(path)?).map_err(err)?.into_frames()),
         Some(ImageFormat::Png) => {
-            let mut d = PngDecoder::new(open(path)?).map_err(err)?;
-            colours = profile_of(&mut d);
-            if d.is_apng().map_err(err)? { Some(d.apng().map_err(err)?.into_frames()) } else { None }
+            let png = |limit| PngDecoder::with_limits(open(path)?, limits(limit)).map_err(err);
+            let mut first_look = png(png_limit(path)?)?;
+            if first_look.is_apng().map_err(err)? {
+                colours = profile_of(&mut first_look);
+                let mut d = png(animated_png_limit(path, first_look.dimensions().0)?)?;
+                // A frame is made of the one before and what changed: three buffers at most.
+                d.set_limits(limits(3 * MAX_FRAME)).map_err(err)?;
+                Some(d.apng().map_err(err)?.into_frames())
+            } else {
+                None
+            }
         }
         Some(ImageFormat::WebP) => {
             let mut d = WebPDecoder::new(open(path)?).map_err(err)?;
@@ -97,7 +149,7 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
             if still { frames.into_iter().map(|f| Frame { delay_ms: 0, ..f }).collect() } else { frames };
         return Ok(Decoded { frames, format, colours });
     }
-    let mut decoder = reader.into_decoder().map_err(err)?;
+    let mut decoder = still_decoder(path)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let colours = colours.or_else(|| profile_of(&mut decoder));
     let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
@@ -116,7 +168,9 @@ pub fn is_animated(path: &Path) -> bool {
             let read = file.by_ref().take(2048).read_to_end(&mut start);
             read.is_ok() && start.windows(11).any(|w| w == b"NETSCAPE2.0")
         }
-        Some(ImageFormat::Png) => PngDecoder::new(file).is_ok_and(|d| d.is_apng().unwrap_or(false)),
+        Some(ImageFormat::Png) => png_limit(path)
+            .and_then(|most| PngDecoder::with_limits(file, limits(most)).map_err(err))
+            .is_ok_and(|d| d.is_apng().unwrap_or(false)),
         Some(ImageFormat::WebP) => WebPDecoder::new(file).is_ok_and(|d| d.has_animation()),
         _ => false,
     }
@@ -264,6 +318,67 @@ pub(crate) mod tests {
         assert_eq!(out.frames[0].delay_ms, 50);
         assert_eq!(out.frames[1].delay_ms, 100); // 5 ms is slowed down
         assert!(blueish(out.frames[1].image.get_pixel(0, 0)));
+    }
+
+    /// A PNG of one pixel, or an animation of `frames` with lines of `width`, with a colour profile
+    /// of so many zeros: they pack to a thousandth.
+    fn png_with_profile(path: &Path, profile: usize, animation: Option<(u32, u32)>) {
+        let (width, frames) = animation.unwrap_or((1, 0));
+        let mut info = png::Info::with_size(width, 1);
+        info.color_type = png::ColorType::Rgba;
+        info.icc_profile = Some(vec![0; profile].into());
+        let mut encoder = png::Encoder::with_info(File::create(path).unwrap(), info).unwrap();
+        if frames > 0 {
+            encoder.set_animated(frames, 0).unwrap();
+        }
+        let mut writer = encoder.write_header().unwrap();
+        for _ in 0..frames.max(1) {
+            writer.write_image_data(&vec![200; width as usize * 4]).unwrap();
+        }
+    }
+
+    /// A colour profile that would take far more than the file does is left out; the picture is
+    /// shown, and rotated with its profile.
+    #[test]
+    fn a_huge_colour_profile_is_left_out() {
+        let d = TempDir::new("profile");
+        let p = d.path().join("a.png");
+        let profile_kept = |p: &Path| still_decoder(p).unwrap().icc_profile().unwrap().map(|data| data.len());
+        png_with_profile(&p, 4 * MIB as usize, None);
+        assert_eq!(profile_kept(&p), Some(4 * MIB as usize));
+        png_with_profile(&p, 64 * MIB as usize, None);
+        assert!(std::fs::metadata(&p).unwrap().len() < MIB);
+        assert_eq!(profile_kept(&p), None);
+        assert_eq!(decode(&p).unwrap().frames[0].image.as_raw(), &[200; 4]);
+        crate::turn::turn_file(&p, 1).unwrap();
+        assert!(std::fs::read(&p).unwrap().windows(4).any(|kind| kind == b"iCCP"));
+        // An animation of many small, wide frames is read to its end.
+        png_with_profile(&p, 64 * MIB as usize, Some((4000, 2000)));
+        assert_eq!(decode(&p).unwrap().frames.len(), 2000);
+    }
+
+    /// Nor does it take the memory while the picture is read.
+    #[test]
+    fn a_huge_colour_profile_isnt_unpacked() {
+        // (In a process of its own, for its memory; its files may be as large as they like.)
+        let name = "decode::tests::a_huge_colour_profile_isnt_unpacked";
+        crate::testutil::with_room_for(u64::MAX, name, || {
+            let d = TempDir::new("profile-memory");
+            let p = d.path().join("a.png");
+            png_with_profile(&p, 200 * MIB as usize, None);
+            let most_used = || {
+                let status = std::fs::read_to_string("/proc/self/status").unwrap();
+                let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+                line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() * 1024
+            };
+            // From here on.
+            std::fs::write("/proc/self/clear_refs", "5").unwrap();
+            let before = most_used();
+            assert!(before < 100 * MIB, "{before}");
+            assert!(!is_animated(&p));
+            assert!(decode(&p).unwrap().colours.is_none());
+            assert!(most_used() < before + 60 * MIB, "{} MiB", (most_used() - before) / MIB);
+        });
     }
 
     /// A JPEG of `img` carrying the given EXIF fields.
