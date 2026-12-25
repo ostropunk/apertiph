@@ -129,29 +129,86 @@ impl Drop for Part {
     }
 }
 
+/// A way to give the file `from` the name `to`, unless something has that. None replaces anything,
+/// not even what gets the name at that very moment.
+type NewName = fn(from: &Path, to: &Path) -> io::Result<()>;
+
+/// The best first. Some file systems (network and FUSE ones) can't do the first, or neither of the
+/// first two.
+const NEW_NAME: [NewName; 3] = [rename_no_replace, link_then_remove, copy_then_remove];
+
 /// Renames `from` to `to`, unless something has that name.
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    first_that_works(&NEW_NAME, from, to)
+}
+
+fn first_that_works(ways: &[NewName], from: &Path, to: &Path) -> io::Result<()> {
+    let mut result = Err(io::ErrorKind::Unsupported.into());
+    for way in ways {
+        result = way(from, to);
+        match &result {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(there_already(to)),
+            // EPERM: what `link` says where there are no links.
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP | libc::EPERM | libc::EMLINK)
+                ) => {}
+            _ => return result,
+        }
+    }
+    result
+}
+
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let (cf, ct) = (c(from)?, c(to)?);
     // SAFETY: two strings that end with a zero byte and live through the call.
     let done = unsafe {
         libc::renameat2(libc::AT_FDCWD, cf.as_ptr(), libc::AT_FDCWD, ct.as_ptr(), libc::RENAME_NOREPLACE)
     };
-    if done == 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::EEXIST) => Err(there_already(to)),
-        // A file system that can't check the name itself (some network and FUSE ones).
-        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => {
-            if name_taken(to) {
-                return Err(there_already(to));
-            }
-            fs::rename(from, to)
+    if done == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn link_then_remove(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    // (If this fails, the file is there all the same, with a hidden name too.)
+    let _ = fs::remove_file(from);
+    Ok(())
+}
+
+/// Written into a file that only this call can have made. Not renamed over it: another program may
+/// have put its own there meanwhile. The one way in which the name is there before all of the file.
+fn copy_then_remove(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = File::open(from)?;
+    let mut new = File::options().write(true).create_new(true).open(to)?;
+    let written = (|| {
+        io::copy(&mut source, &mut new)?;
+        copy_attributes(&source, &new);
+        let meta = source.metadata()?;
+        let _ = new.set_permissions(meta.permissions());
+        if let Ok(modified) = meta.modified() {
+            let _ = new.set_times(fs::FileTimes::new().set_modified(modified));
         }
-        _ => Err(e),
+        new.sync_all()
+    })();
+    match written {
+        Ok(()) => {
+            let _ = fs::remove_file(from);
+        }
+        Err(_) if is_at(&new, to) => {
+            let _ = fs::remove_file(to);
+        }
+        Err(_) => {}
     }
+    written
+}
+
+/// Whether the open `file` is what has this name now.
+fn is_at(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let same = |a: &fs::Metadata, b: &fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    matches!((file.metadata(), path.symlink_metadata()), (Ok(a), Ok(b)) if same(&a, &b))
 }
 
 /// The names in the folder of `path`, onto the disk.
@@ -212,6 +269,70 @@ mod tests {
         move_file(&a, &c).unwrap();
         assert!(!a.exists());
         assert_eq!(fs::read_to_string(&c).unwrap(), "a");
+    }
+
+    fn unsupported(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(libc::EINVAL))
+    }
+
+    /// Many at once want the same name, on each kind of file system: one gets it, with all of its
+    /// file, and the others are told.
+    #[test]
+    fn one_name_is_given_once() {
+        let ways: [&[NewName]; 5] = [
+            &NEW_NAME,
+            &[unsupported, link_then_remove, copy_then_remove],
+            &[unsupported, |_, _| Err(io::Error::from_raw_os_error(libc::EPERM)), copy_then_remove],
+            &[link_then_remove],
+            &[copy_then_remove],
+        ];
+        for (nr, ways) in ways.into_iter().enumerate() {
+            let d = TempDir::new("fsx-one-name");
+            for round in 0..40 {
+                let to = d.path().join(format!("{round}.png"));
+                let start = std::sync::Barrier::new(16);
+                let write = |i: u8| {
+                    let mut part = Part::beside(&to).unwrap();
+                    part.file.write_all(&[i; 5000]).unwrap();
+                    start.wait();
+                    part.placed = first_that_works(ways, &part.path, &to)
+                        .inspect_err(|e| assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}"))
+                        .is_ok();
+                    part.placed.then_some(i)
+                };
+                let winners: Vec<u8> = std::thread::scope(|s| {
+                    let write = &write;
+                    let all: Vec<_> = (0..16).map(|i| s.spawn(move || write(i))).collect();
+                    all.into_iter().filter_map(|t| t.join().unwrap()).collect()
+                });
+                assert_eq!(winners.len(), 1, "way {nr}: {winners:?}");
+                assert!(fs::read(&to).unwrap() == [winners[0]; 5000], "way {nr}");
+            }
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 40, "way {nr}: no part is left");
+        }
+    }
+
+    /// Nor over a link, and nothing is left if the disk fills up.
+    #[test]
+    fn a_copy_that_fails_leaves_the_name_free() {
+        crate::testutil::with_room_for(20_000, "fsx::tests::a_copy_that_fails_leaves_the_name_free", || {
+            let d = TempDir::new("fsx-fails");
+            let (from, to, link) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+            let sparse = File::create(&from).unwrap();
+            sparse.set_len(20_000).unwrap();
+            std::os::unix::fs::symlink(&to, &link).unwrap();
+            for way in NEW_NAME {
+                assert_eq!(way(&from, &link).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            }
+            assert!(!to.exists());
+            // From now on no file may be as long as that one.
+            let limit = libc::rlimit { rlim_cur: 10_000, rlim_max: 20_000 };
+            // SAFETY: a plain call.
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
+            assert!(copy_then_remove(&from, &to).is_err());
+            assert!(name_taken(&from));
+            assert!(!name_taken(&to));
+        });
     }
 
     #[test]
