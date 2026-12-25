@@ -102,7 +102,7 @@ impl Editor {
         Some(match *drag {
             CropDrag::New(from) => Area::dragged_out(from, way.to, shape, size),
             CropDrag::Move(area) => area.moved_by(way.by.0, way.by.1, size),
-            CropDrag::Corner(area, nr) => area.with_corner(nr, way.to, shape, size),
+            CropDrag::Corner(area, nr) => area.with_corner(nr, way.moved(area.corners()[nr]), shape, size),
         })
     }
 

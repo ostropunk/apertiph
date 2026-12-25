@@ -76,7 +76,7 @@ fn window_edit_crop_is_dragged() {
         assert_eq!(crop(), Area { x: 200, y: 90, w: 400, h: 250 });
         // A finger that is 20 of the screen's pixels off takes the corner too, a pointer doesn't.
         let off = 20.0 / e.widgets.canvas.placement().unwrap().2;
-        e.drag((200.0 + off, 90.0 + off), (100.0, 40.0), true);
+        e.drag((200.0 + off, 90.0 + off), (100.0 + off, 40.0 + off), true);
         assert_eq!(crop(), Area { x: 100, y: 40, w: 500, h: 300 });
         e.drag((100.0 + off, 40.0 + off), (90.0 + off, 40.0 + off), false);
         assert_eq!(crop(), Area { x: 90, y: 40, w: 500, h: 300 }, "moved");

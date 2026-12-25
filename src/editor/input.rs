@@ -40,6 +40,11 @@ pub(super) struct Way {
 }
 
 impl Way {
+    /// Where a handle or corner is now: it doesn't jump to a finger that took it from beside it.
+    pub fn moved(&self, handle: Point) -> Point {
+        Point::new(handle.x + self.by.0, handle.y + self.by.1)
+    }
+
     /// Too short for a drag.
     fn is_click(&self) -> bool {
         self.by.0.hypot(self.by.1) * self.scale < CLICK
@@ -117,7 +122,10 @@ impl Editor {
             }
             Drag::Move(item) => item.moved(way.by.0, way.by.1, size),
             Drag::Crop(_) => return None,
-            Drag::Size(item, nr) => item.with_handle(*nr, way.to, way.even, size),
+            Drag::Size(item, nr) => {
+                let handle = *item.handles().get(*nr)?;
+                item.with_handle(*nr, way.moved(handle), way.even, size)
+            }
         };
         // What is hidden is whole pixels, at least one.
         let seen = !matches!(&item, Item::Hide { area, .. } if area.w < 1.0 || area.h < 1.0);
@@ -201,6 +209,10 @@ impl Editor {
         drag.connect_drag_update(move |g, dx, dy| {
             let (Some(e), Some(drag)) = (weak.upgrade(), &mut *c.borrow_mut()) else { return };
             let Some(way) = way(&e, g, dx, dy) else { return };
+            if !way.is_click() {
+                // A finger that goes right would else swipe the page away.
+                g.set_state(gtk::EventSequenceState::Claimed);
+            }
             e.preview_drag(drag, &way);
         });
         let (weak, c) = (Rc::downgrade(self), current.clone());

@@ -15,7 +15,7 @@ pub(super) struct Widgets {
     forms: adw::WrapBox,
     crop_shapes: adw::WrapBox,
     /// How large the part is that the crop leaves.
-    crop_size: gtk::Label,
+    crop_size: gtk::Inscription,
     /// Colours and sizes.
     looks: [adw::WrapBox; 2],
     /// Shown while their action can be done.
@@ -50,7 +50,7 @@ impl Widgets {
     }
 
     pub fn show_crop_size(&self, shown: Area) {
-        self.crop_size.set_label(&t!("edit.crop_size", width = shown.w, height = shown.h));
+        self.crop_size.set_text(Some(&t!("edit.crop_size", width = shown.w, height = shown.h)));
     }
 
     pub fn update(&self, s: Showing) {
@@ -211,7 +211,10 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         CropShape::Sides(w, h) => (name, name.to_string(), t!("edit.crop_sides", width = w, height = h)),
     };
     let crop_shapes = choices(&t!("edit.crop_shape"), "crop-shape", &CROP_SHAPES.map(crop_shape));
-    let crop_size = gtk::Label::builder().css_classes(["numeric", "dim-label"]).build();
+    // As wide whatever it says: a new layout of the bars would end the drag of a finger (GTK then
+    // tells the drag where the mouse is).
+    let crop_size =
+        gtk::Inscription::builder().css_classes(["numeric", "dim-label"]).min_chars(11).nat_chars(13).build();
     let [amber, blue, white, black] = COLOURS.map(|(name, _)| name);
     let colours = choices(
         &t!("edit.colour"),
