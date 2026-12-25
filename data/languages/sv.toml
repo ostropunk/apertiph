@@ -479,6 +479,7 @@ hidden_changed = "det som döljer en del av bilden har ändrats av ett annat pro
 no_picture = "det finns ingen bild i den"
 not_drawn = "redigeringarna kunde inte ritas: {error}"
 other_size = "bilden har inte samma storlek som när den redigerades"
+too_nested = "för många saker ligger inuti varandra i den"
 unreadable = "redigeringarna kan inte läsas: {error}"
 
 [thumbs]

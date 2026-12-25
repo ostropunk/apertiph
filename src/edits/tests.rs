@@ -62,7 +62,7 @@ fn fine_positions_stay_editable() {
             Item::Arrow { from: p(f, 3.0 * f), to: p(90.0 - f, f / 3.0), pen: Pen { width: f, ..PEN } },
             Item::Text { at: p(f, f), text: "a\nb\nc".into(), size: f + 1.0, colour: Colour::BLUE, turns: 1 },
             Item::Shape { outline: Outline::Ellipse(r(f, f, f / 3.0, f)), pen: PEN },
-            Item::Hide { area: r(f, f, f / 3.0, f / 7.0), cover: Cover::Blur(f) },
+            Item::Hide { area: r(f, f, f / 3.0 + 1.0, f / 7.0 + 1.0), cover: Cover::Blur(f + 8.0) },
         ];
         let svg = e.to_svg(None);
         let back = Edits::from_svg(&svg).unwrap();
@@ -108,6 +108,19 @@ fn a_changed_hide_is_refused() {
         assert_ne!(changed, svg);
         assert!(matches!(Edits::from_svg(&changed), Err(Error::HiddenChanged)), "{changed}");
     }
+    // Covers that hide nothing: without a size, turned inside out, or hardly blurred.
+    let area = |w: f64, h: f64| Rect { x: 9.0, y: 9.0, w, h };
+    for (area, cover) in [
+        (area(-5.0, 5.0), Cover::Solid(Colour::BLACK)),
+        (area(5.0, -5.0), Cover::Blur(8.0)),
+        (area(0.0, 5.0), Cover::Solid(Colour::BLACK)),
+        (area(5.0, 5.0), Cover::Blur(0.0)),
+        (area(5.0, 5.0), Cover::Blur(-8.0)),
+        (area(5.0, 5.0), Cover::Blur(1.0)),
+    ] {
+        let svg = one((40, 30), Item::Hide { area, cover }).to_svg(None);
+        assert!(matches!(Edits::from_svg(&svg), Err(Error::HiddenChanged)), "{svg}");
+    }
     let wrapped = svg.replace("<svg class", "<g><svg class").replace("</svg>\n</svg>", "</svg></g>\n</svg>");
     assert!(matches!(Edits::from_svg(&wrapped), Err(Error::HiddenChanged)), "{wrapped}");
 }
@@ -120,10 +133,13 @@ fn broken_svg_is_an_error() {
         "no".to_string(),
         "<html/>".to_string(),
         format!("<svg {ns}/>"),
-        format!(r#"<svg {ns}><image id="picture" width="0" height="3"/></svg>"#),
-        format!(r#"<svg {ns}><image id="picture" width="3" height="3" x="1"/></svg>"#),
+        format!(r#"<svg {ns} viewBox="0 0 3 3"><image id="picture" width="0" height="3"/></svg>"#),
+        format!(r#"<svg {ns} viewBox="0 0 3 3"><image id="picture" width="3" height="3" x="1"/></svg>"#),
+        format!(r#"<svg {ns}><image id="picture" width="3" height="3"/></svg>"#),
+        format!(r#"<svg {ns} viewBox="3 0 -2 2"><image id="picture" width="3" height="3"/></svg>"#),
+        format!(r#"<svg {ns} viewBox="0 0 2"><image id="picture" width="3" height="3"/></svg>"#),
         format!(r#"<svg {ns} viewBox="9 9 1 1"><image id="picture" width="3" height="3"/></svg>"#),
-        format!(r#"<svg {ns}><image id="picture" width="3" height="3"/><g>"#),
+        format!(r#"<svg {ns} viewBox="0 0 3 3"><image id="picture" width="3" height="3"/><g>"#),
     ] {
         assert!(matches!(Edits::from_svg(&svg), Err(Error::Unreadable(_))), "{svg}");
     }
@@ -432,4 +448,23 @@ fn items_are_sized_and_moved_within_the_picture() {
     let text =
         Item::Text { at: p(5.0, 40.0), text: "Hej".into(), size: 20.0, colour: Colour::BLUE, turns: 0 };
     assert!(matches!(text.moved(3.0, -2.0, size), Item::Text { at, .. } if at == p(8.0, 38.0)));
+}
+
+/// Another program's drawing, or a damaged one, may not end Snaps by how deep it goes; and one that is
+/// turned many times can still be read.
+#[test]
+fn things_inside_one_another_have_a_limit() {
+    let nested = |n: usize| {
+        let other = Item::Other(format!("{}{}", "<g>".repeat(n), "</g>".repeat(n)));
+        Edits::from_svg(&one((40, 30), other).to_svg(None))
+    };
+    for n in [1000, 20_000, 200_000] {
+        let error = nested(n).unwrap_err();
+        assert_eq!(error.to_string(), t!("edits.unreadable", error = t!("edits.too_nested")), "{n}");
+    }
+    let mut edits = nested(900).unwrap();
+    for _ in 0..40 {
+        edits.turn(1, (0, 0));
+    }
+    assert_eq!(Edits::from_svg(&edits.to_svg(None)).unwrap(), edits);
 }

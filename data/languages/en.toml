@@ -480,6 +480,7 @@ hidden_changed = "what hides a part of the picture was changed by another progra
 no_picture = "there is no picture in it"
 not_drawn = "the edits couldn't be drawn: {error}"
 other_size = "the picture isn't the size it was when it was edited"
+too_nested = "too many things lie inside one another in it"
 unreadable = "the edits can't be read: {error}"
 
 [thumbs]

@@ -10,11 +10,14 @@ use quick_xml::Reader;
 use quick_xml::escape::{escape, unescape};
 use quick_xml::events::{BytesStart, Event};
 
-use super::{Area, Colour, Cover, Edits, Error, Item, Outline, Pen, Point, Rect};
+use super::{Area, Colour, Cover, Edits, Error, Item, LEAST_BLUR, Outline, Pen, Point, Rect};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The `id` of the picture itself.
 const PICTURE: &str = "picture";
+/// How many elements may lie inside one another: each takes some of the stack when it is written or
+/// removed. Snaps writes three, and one more around another program's item each time it is turned.
+const MOST_NESTED: usize = 1000;
 /// From one line of text to the next, in font sizes.
 const LINE_HEIGHT: f64 = 1.2;
 
@@ -297,12 +300,13 @@ impl Edits {
             .filter(|(w, h)| [w, h].iter().all(|v| (1.0..=f64::from(u32::MAX)).contains(*v)))
             .ok_or_else(|| unreadable(t!("edits.no_picture")))?;
         let mut edits = Edits::new((size.0 as u32, size.1 as u32));
-        if let Some(v) = root.get("viewBox") {
-            let v = numbers(v).filter(|v| v.len() == 4).ok_or_else(|| unreadable("viewBox"))?;
-            let shown = Rect { x: v[0].round(), y: v[1].round(), w: v[2].round(), h: v[3].round() };
-            let area = shown.pixels(edits.size).ok_or_else(|| unreadable("viewBox"))?;
-            edits.crop = (area != edits.shown()).then_some(area);
-        }
+        // Without one it isn't known what was cropped away.
+        let shown = root.get("viewBox").and_then(numbers).filter(|v| v.len() == 4);
+        let area = shown
+            .map(|v| Rect { x: v[0].round(), y: v[1].round(), w: v[2].round(), h: v[3].round() })
+            .and_then(|r| r.pixels(edits.size))
+            .ok_or_else(|| unreadable("viewBox"))?;
+        edits.crop = (area != edits.shown()).then_some(area);
         let ours = ["xmlns", "width", "height", "viewBox"];
         edits.extra = root.attrs.into_iter().filter(|(k, _)| !ours.contains(&k.as_str())).collect();
         for (raw, e) in &parts {
@@ -311,13 +315,25 @@ impl Edits {
                 continue;
             }
             let ours = e.and_then(|e| item(e).filter(|i| element(i, 0).normal() == e.normal()));
-            if ours.is_none() && e.is_some_and(Element::uses_picture) {
+            let hides = ours.as_ref().is_none_or(|i| !matches!(i, Item::Hide { .. }) || hides_something(i));
+            if !hides || ours.is_none() && e.is_some_and(Element::uses_picture) {
                 return Err(Error::HiddenChanged);
             }
             edits.items.push(ours.unwrap_or_else(|| Item::Other(raw.to_string())));
         }
         Ok(edits)
     }
+}
+
+/// Snaps makes no cover without a size (one below 0 isn't drawn by other programs), and no blur that
+/// what is under it can be read through.
+fn hides_something(item: &Item) -> bool {
+    let Item::Hide { area, cover } = item else { return false };
+    let covers = match cover {
+        Cover::Solid(_) => true,
+        Cover::Blur(by) => *by >= LEAST_BLUR,
+    };
+    covers && area.w > 0.0 && area.h > 0.0
 }
 
 /// A thing in the drawing: its text as it stands there, and what that says (None for a comment).
@@ -338,6 +354,9 @@ fn parse(svg: &str) -> Result<(Element, Vec<Part<'_>>), Error> {
         }
         let closed = match event {
             Event::Start(e) => {
+                if open.len() == MOST_NESTED {
+                    return Err(unreadable(t!("edits.too_nested")));
+                }
                 open.push(start(&e)?);
                 continue;
             }

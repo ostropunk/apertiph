@@ -127,10 +127,13 @@ pub enum Cover {
     Solid(Colour),
 }
 
+/// The weakest blur (its standard deviation, in pixels) that hides something.
+const LEAST_BLUR: f64 = 8.0;
+
 impl Cover {
     /// A blur strong enough that text filling `area` can't be read.
     pub fn blur_for(area: Rect) -> Cover {
-        Cover::Blur((area.w.min(area.h) / 4.0).max(8.0))
+        Cover::Blur((area.w.min(area.h) / 4.0).max(LEAST_BLUR))
     }
 }
 
