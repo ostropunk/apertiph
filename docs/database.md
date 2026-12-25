@@ -203,6 +203,26 @@ Before that, Snaps makes a backup of the library as it was, and changes nothing 
 done so since version 8.) `snaps backups` lists the backups, and `snaps restore` goes back to one; an
 older library is then brought up to date again. Where they are: [specs.md](specs.md#paths).
 
+## Backups and disk space
+
+Each backup is a whole library file: about 7 MB with 20,000 pictures (measured 2026-12-25 with made-up
+ones, a tag each; long paths and quick edits take more).
+
+| Made | Kept |
+|---|---|
+| once a day, if something has changed | the last 7, and one a month for the 6 months before them |
+| before an upgrade | the last 3, and the first of several made less than a day after each other |
+| before going back to another | all for 30 days; then as those before an upgrade |
+| a damaged library, as it was | the last 3 |
+
+- That is 20 at the most, or about 140 MB with 20,000 pictures, and those from the last 30 days of going
+  back. There is no limit to their number, as each may hold work that is nowhere else: ten a day for a month
+  would be 2 GB more.
+- Going back makes none if there is a backup of any kind that holds the same as the present library. That
+  one is then kept for 30 days from that day, whatever its kind; its file's date tells the day.
+- The newest good one never goes, however old it is.
+- Any of them can be removed by hand.
+
 ## Examples
 
 These only read. Type them after the `sqlite3` line above, with your own names in place of the made-up

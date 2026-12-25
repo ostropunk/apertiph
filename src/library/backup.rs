@@ -94,6 +94,8 @@ const LATEST: usize = 7;
 const MONTHS: usize = 6;
 /// Of each other kind, and of damaged libraries.
 const OTHERS: usize = 3;
+/// The library the user went back from is kept for at least so long, however many there are.
+const KEPT_AFTER_RESTORE: Duration = Duration::from_secs(30 * 24 * 3600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backup {
@@ -127,6 +129,16 @@ impl Backup {
 
     fn day(&self) -> &str {
         &self.made[..10]
+    }
+
+    /// Whether it holds a library that the user went back from lately. The file's date is of the last
+    /// time (see `make`).
+    fn is_from_before_a_late_restore(&self) -> bool {
+        let Ok(date) = std::fs::metadata(&self.path).and_then(|m| m.modified()) else { return false };
+        let made = time_of(&self.made).and_then(|t| u64::try_from(t.to_unix()).ok()).unwrap_or(0);
+        let soon_after = SystemTime::UNIX_EPOCH + Duration::from_secs(made + 60);
+        (self.why == Why::BeforeRestore || date > soon_after)
+            && date.elapsed().map_or(true, |age| age < KEPT_AFTER_RESTORE)
     }
 
     /// What the user calls it by.
@@ -238,16 +250,23 @@ fn new_part(library: &Path, made: &str) -> Result<PathBuf, Error> {
     Ok(dir.join(format!("{START}{made}-{process}-{n}{PART}")))
 }
 
-/// Makes a backup of the library file at `library`, open as `conn`. Others can go on using it. If the
-/// last one made for the same reason holds the same, that is the backup.
+/// Makes a backup of the library file at `library`, open as `conn`. Others can go on using it. If there
+/// is one that holds the same, that is the backup: before going back to another, one of any kind; its
+/// file gets the date of now, and by that it is kept as long as a new one.
 pub fn make(conn: &Connection, library: &Path, why: Why) -> Result<Backup, Error> {
-    let made = made_now();
+    let (made, start) = (made_now(), SystemTime::now());
     let part = new_part(library, &made)?;
-    let done =
-        copy_whole(conn, &part).and_then(|()| match list(library).into_iter().find(|b| b.why == why) {
-            Some(last) if holds_the_same(&last, &part)? => Ok(last),
-            _ => name_it(library, &part, &made, why),
-        });
+    let done = copy_whole(conn, &part).and_then(|()| {
+        let mut others = list(library).into_iter().filter(|b| b.why == why || why == Why::BeforeRestore);
+        // (One that can't be read is no reason to have none.)
+        match others.find(|b| holds_the_same(b, &part).unwrap_or(false)) {
+            Some(same) => {
+                File::open(&same.path)?.set_modified(start)?;
+                Ok(same)
+            }
+            None => name_it(library, &part, &made, why),
+        }
+    });
     remove_part(&part);
     done
 }
@@ -337,8 +356,15 @@ fn name_it(library: &Path, part: &Path, made: &str, why: Why) -> Result<Backup, 
         }
     };
     File::open(folder(library))?.sync_all()?;
-    for old in superfluous(list(library), &made).iter().filter(|b| b.path != to) {
-        let _ = std::fs::remove_file(&old.path);
+    let mut old = superfluous(list(library), &made);
+    old.retain(|b| b.path != to && !b.is_from_before_a_late_restore());
+    if !old.is_empty() {
+        // (Those after it may have been damaged since.)
+        let newest_good = latest_good(library);
+        old.retain(|b| Some(b) != newest_good.as_ref());
+    }
+    for b in old {
+        let _ = std::fs::remove_file(&b.path);
     }
     Ok(Backup { path: to, why, made })
 }
@@ -699,8 +725,91 @@ mod tests {
         assert_eq!(list(&s.db).len(), before + 2);
     }
 
-    /// The user looks for the right one: the library from before the first is still there after the last,
-    /// however quickly it goes.
+    /// Whether a backup holds the album.
+    fn is_in_a_backup(library: &Path, album: &str) -> bool {
+        let holds = |b: &Backup| albums(&open_backup(b).unwrap()).contains(&album.to_string());
+        list(library).iter().any(holds)
+    }
+
+    fn put_date(backup: &Backup, days_ago: u64) {
+        let date = SystemTime::now() - Duration::from_secs(days_ago * 24 * 3600);
+        File::open(&backup.path).unwrap().set_modified(date).unwrap();
+    }
+
+    /// Back and forth, some work, and back and forth again: the work is in a backup, and only what is in
+    /// none yet makes a new one.
+    #[test]
+    fn work_done_between_going_back_is_kept() {
+        let (s, one) = setup("backup-work");
+        let two = make_daily_on(&s.conn, &s.db, "2026-01-02-120000".into()).unwrap().unwrap();
+        s.make_album("Three");
+        restore(&s.db, &one.name()).unwrap();
+        let three = list(&s.db).remove(0);
+        assert_eq!(three.why, Why::BeforeRestore);
+        restore(&s.db, &three.name()).unwrap();
+        assert_eq!(list(&s.db).len(), 3, "the library there was is the first backup");
+        s.make_album("The day's work");
+        for _ in 0..2 {
+            restore(&s.db, &one.name()).unwrap();
+            restore(&s.db, &two.name()).unwrap();
+        }
+        assert!(is_in_a_backup(&s.db, "The day's work"));
+        assert_eq!(list(&s.db).len(), 4);
+        // However much is tried after it, and a week later.
+        for n in 0..6 {
+            s.make_album(&format!("Tried {n}"));
+            restore(&s.db, &one.name()).unwrap();
+        }
+        assert_eq!(list(&s.db).len(), 10);
+        list(&s.db).iter().for_each(|b| put_date(b, 7));
+        s.make_album("A week later");
+        restore(&s.db, &one.name()).unwrap();
+        assert_eq!(list(&s.db).len(), 11);
+        // After a month a few are enough.
+        list(&s.db).iter().for_each(|b| put_date(b, 31));
+        s.make_album("A month later");
+        restore(&s.db, &one.name()).unwrap();
+        assert!(list(&s.db).len() < 8 && is_in_a_backup(&s.db, "A month later"));
+    }
+
+    /// The day's backup that is all there is of what the user went back from stays as long as one made for
+    /// that; and the newest good one stays when those after it have been damaged.
+    #[test]
+    fn a_backup_that_is_needed_stays() {
+        let (s, needed) = setup("backup-needed");
+        restore(&s.db, &needed.name()).unwrap();
+        let of_day = |d: u32| {
+            s.make_album(&format!("Day {d}"));
+            make_daily_on(&s.conn, &s.db, format!("2026-01-{d:02}-120000")).unwrap().unwrap()
+        };
+        let other = of_day(2);
+        put_date(&needed, 300);
+        put_date(&other, 300);
+        restore(&s.db, &needed.name()).unwrap();
+        // (From the library as the first one holds it, to another.)
+        restore(&s.db, &other.name()).unwrap();
+        // They are of one month, of which the last is kept.
+        for d in 3..=12 {
+            // (A day's backup has its day's date.)
+            put_date(&of_day(d), 300);
+        }
+        let has = |b: &Backup| list(&s.db).contains(b);
+        assert!(has(&needed) && has(&other));
+        put_date(&needed, 31);
+        of_day(13);
+        assert!(!has(&needed) && has(&other));
+
+        // Those after the other one are damaged: it is the newest good one now, however old.
+        list(&s.db).iter().filter(|b| **b != other).for_each(|b| spoil(&b.path, 4096));
+        put_date(&other, 31);
+        s.make_album("Now");
+        make(&s.conn, &s.db, Why::BeforeRestore).unwrap();
+        assert!(has(&other));
+        assert_eq!(latest_good(&s.db), Some(other));
+    }
+
+    /// The user looks for the right one: each library there was is still there after the last, however
+    /// quickly it goes.
     #[test]
     fn trying_several_keeps_the_library_there_was() {
         let (s, _) = setup("backup-try");
@@ -716,7 +825,7 @@ mod tests {
         let kept = list(&s.db).into_iter().filter(|b| b.why == Why::BeforeRestore);
         let holds = |b: &Backup| albums(&open_backup(b).unwrap()).contains(&"Not in any".to_string());
         let kept: Vec<bool> = kept.map(|b| holds(&b)).collect();
-        assert_eq!(kept, [false, false, false, true]);
+        assert_eq!(kept, [false, false, false, false, false, true]);
     }
 
     /// Those who have the library open (the window, the scanner) see the one gone back to.

@@ -294,10 +294,13 @@ imported by file management, then put in the album if one was named.
   by the user only, each checked before it counts, in `backups` next to the library:
   - before a newer Snaps changes the library's tables (without one, it doesn't), and at most once a day
     when something has changed, off the window's thread;
-  - the last 7 are kept, and one a month for the 6 months before them; and the last 3 made before
-    an upgrade, and before going back, and with them the first of several made less than a day after each
-    other: the library from before several backups were tried. One is never written over another, and one
-    from a time to come (the clock was ahead) neither counts nor goes;
+  - the last 7 are kept, and one a month for the 6 months before them; the last 3 made before an upgrade,
+    and with them the first of several made less than a day after each other;
+  - those made before going back are all kept for 30 days: each may hold work that is nowhere else. None is
+    made if a backup holds the same as the present library; that one is then kept for the 30 days
+    ([how much it can take](database.md#backups-and-disk-space));
+  - the newest good one never goes. One is never written over another, and one from a time to come (the
+    clock was ahead) neither counts nor goes;
   - the upgrade is one change, made by one Snaps while others wait: all of it, or nothing. A library from
     a newer Snaps isn't opened;
   - `snaps backups` lists them, `snaps restore BACKUP` goes back to one; the library there was is kept as
