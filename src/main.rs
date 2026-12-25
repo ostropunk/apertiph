@@ -24,6 +24,7 @@ mod settings;
 mod testutil;
 mod thumbs;
 mod turn;
+mod turn_log;
 mod ui;
 mod viewer;
 mod window;

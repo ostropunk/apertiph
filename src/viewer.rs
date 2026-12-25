@@ -27,11 +27,15 @@ use crate::canvas::Canvas;
 use crate::fsx::name_of;
 use crate::info::Info;
 use crate::organise::{self, Change, Organiser};
+use crate::turn_log::{TurnLog, Turns};
 use crate::{decode, folder, info, keys, library, ui, zoom};
 use rusqlite::Connection;
 
 /// Told the picture on screen.
 type CurrentFn = Box<dyn Fn(Option<&Path>)>;
+
+/// A file's date and size: with others, it is another picture.
+type Stamp = Option<(std::time::SystemTime, u64)>;
 
 #[derive(Clone)]
 struct Loaded {
@@ -43,6 +47,9 @@ struct Loaded {
     /// In pixels, all of them.
     size: (u32, u32),
     info: Info,
+    /// The turns its file had had when `fitted` (or the whole picture) was read, and the file then.
+    turns: Turns,
+    stamp: Stamp,
 }
 
 enum Entry {
@@ -94,7 +101,7 @@ pub struct Viewer {
     /// Told the picture on screen whenever it changes (None: none).
     on_current: RefCell<Vec<CurrentFn>>,
     /// Turning the picture on screen (see `turning`).
-    turns: turning::Turns,
+    turns: turning::TurnsOnScreen,
     /// The bar over the picture (see `controls`).
     overlay: gtk::Overlay,
     controls: controls::Controls,
@@ -161,7 +168,7 @@ impl Viewer {
             slideshow: Cell::new(None),
             slideshow_timer: RefCell::default(),
             on_current: RefCell::default(),
-            turns: turning::Turns::default(),
+            turns: turning::TurnsOnScreen::default(),
             overlay,
             controls,
             header,
@@ -418,6 +425,7 @@ impl Viewer {
         self.canvas.set_turns(0);
         self.canvas.set_zoom(None);
 
+        self.forget_if_turned(&path);
         if self.cache.borrow().contains_key(&path) {
             self.display(&path);
         } else {
@@ -524,7 +532,9 @@ impl Viewer {
                 Change::Marks => v.refresh_info(),
                 Change::Files { moved, removed } => v.files_changed(moved, removed),
                 Change::Roots(_) => {}
-                Change::Turned { done, failed, by, viewer } => v.files_turned(done, failed, *by, *viewer),
+                Change::Turned { done, after, failed, by, viewer } => {
+                    v.files_turned(done, after, failed, *by, *viewer)
+                }
             }
         });
     }

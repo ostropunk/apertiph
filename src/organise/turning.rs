@@ -3,6 +3,9 @@
 use super::*;
 use crate::{thumbs, turn};
 
+/// How a file was turned, and its turns after that.
+type Turned = Result<(turn::How, Turns), turn::Error>;
+
 impl Organiser {
     /// Turns `files` by `by` quarter turns clockwise. `viewer`: see `Change::Turned`.
     pub fn turn(self: &Rc<Self>, files: Vec<PathBuf>, by: u32, viewer: Option<u64>) {
@@ -22,15 +25,14 @@ impl Organiser {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let work = files.clone();
+            let Some(log) = weak.upgrade().map(|o| o.turn_log.clone()) else { return };
             let results = gio::spawn_blocking(move || {
                 let cache = thumbs::Cache::default();
                 work.into_iter()
                     .map(|p| {
-                        let r = turn::turn_file(&p, by);
-                        if r.is_ok() {
-                            cache.forget(&p);
-                        }
-                        (p, r)
+                        let (r, after) =
+                            log.turn(&p, by, || turn::turn_file(&p, by).inspect(|_| cache.forget(&p)));
+                        (p, r.map(|how| (how, after)))
                     })
                     .collect::<Vec<_>>()
             })
@@ -46,21 +48,22 @@ impl Organiser {
 
     fn turned(
         self: &Rc<Self>,
-        results: Vec<(PathBuf, Result<turn::How, turn::Error>)>,
+        results: Vec<(PathBuf, Turned)>,
         by: u32,
         viewer: Option<u64>,
         undone: Option<String>,
     ) {
-        let mut done = vec![];
+        let (mut done, mut after) = (vec![], vec![]);
         let mut failed = vec![];
         let mut first_error = None;
         let (mut trimmed, mut tagged) = (0, 0);
         for (p, r) in results {
             match r {
-                Ok(how) => {
+                Ok((how, turns)) => {
                     trimmed += (how == turn::How::Trimmed) as usize;
                     tagged += (how == turn::How::Tag) as usize;
                     done.push(p);
+                    after.push(turns);
                 }
                 Err(e) => {
                     first_error.get_or_insert_with(|| t!("rotate.couldnt", name = name_of(&p), error = e));
@@ -103,6 +106,6 @@ impl Organiser {
             }
             (true, None, _) => {}
         }
-        self.changed(Change::Turned { done, failed, by, viewer });
+        self.changed(Change::Turned { done, after, failed, by, viewer });
     }
 }

@@ -20,6 +20,7 @@ use rusqlite::Connection;
 use crate::fsx::{self, name_of};
 use crate::library;
 use crate::library::bring::{self, How, Outcome, Plan};
+use crate::turn_log::{TurnLog, Turns};
 use crate::ui;
 
 /// Told how bringing pictures into an album ended: what to say, or why it didn't happen.
@@ -50,7 +51,8 @@ pub enum Change {
     Roots(Vec<PathBuf>),
     /// Files turned `by` quarter turns clockwise (`done`), or not (`failed`). `viewer`: the
     /// viewer asked, for the picture it showed as its `viewer`th (it has turned it on screen).
-    Turned { done: Vec<PathBuf>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
+    /// `after`: the turns each of `done` has had then (see `turn_log`).
+    Turned { done: Vec<PathBuf>, after: Vec<Turns>, failed: Vec<PathBuf>, by: u32, viewer: Option<u64> },
 }
 
 /// The picture menu's items (`pic.*`), for a page's menu: only what can be done (Remove from
@@ -145,6 +147,8 @@ pub struct Organiser {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
+    /// The files turned while Snaps runs, for those who read them meanwhile.
+    pub turn_log: TurnLog,
     /// What was done, for Undo.
     history: undo::History,
     /// The toasts shown or waiting, and who wants to know when there are some (the viewer's bar
@@ -183,6 +187,7 @@ impl Organiser {
             window: window.clone(),
             toasts: toasts.clone(),
             listeners: RefCell::default(),
+            turn_log: TurnLog::default(),
             history: undo::History::default(),
             toasts_up: Rc::default(),
             on_toasts: Rc::default(),

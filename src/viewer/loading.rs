@@ -22,6 +22,8 @@ enum Read {
         size: (u32, u32),
         format: Option<&'static str>,
         info: Info,
+        turns: Turns,
+        stamp: Stamp,
     },
     /// The smaller one for the fitted view.
     Fitted(Option<gdk::Texture>),
@@ -79,9 +81,8 @@ impl Viewer {
         if let Some(next) = wanted.iter().find(|p| missing(p)) {
             self.load(next.clone(), None);
         } else if self.wants_every_pixel() {
-            if let Some(turns) = self.turns_in_file() {
-                self.load(current.clone(), Some(turns));
-            }
+            let quarters = self.ready(current).map(|l| l.turns.quarters);
+            self.load(current.clone(), quarters);
         }
     }
 
@@ -94,15 +95,40 @@ impl Viewer {
         only_fitted && (self.zoomed() || self.looked_at.get() == self.shown.get())
     }
 
-    /// Reads a picture. `turned`: the shown one again, whose file has been turned so far since the
-    /// smaller one was read (it comes as that one is).
-    fn load(self: &Rc<Self>, path: PathBuf, turned: Option<u32>) {
+    /// A picture that has been read.
+    fn ready(&self, path: &Path) -> Option<Rc<Loaded>> {
+        match self.cache.borrow().get(path) {
+            Some(Entry::Ready(l)) => Some(l.clone()),
+            _ => None,
+        }
+    }
+
+    /// Lets go of a picture whose file has been turned since it was read, or is being turned.
+    pub(super) fn forget_if_turned(&self, path: &Path) {
+        if self.ready(path).is_some_and(|l| self.organiser.turn_log.now(path) != Some(l.turns)) {
+            self.cache.borrow_mut().remove(path);
+        }
+    }
+
+    /// The shown picture isn't as its file is any more: it is read anew, and what is on screen
+    /// stays until then.
+    fn read_again(self: &Rc<Self>, path: &Path) {
+        self.cache.borrow_mut().remove(path);
+        self.loading.borrow_mut().remove(path);
+        self.displayed.set(0);
+        self.load_next();
+    }
+
+    /// Reads a picture. `like`: the shown one again, every pixel; it comes as its smaller one is,
+    /// which was read when the file had been turned that far.
+    fn load(self: &Rc<Self>, path: PathBuf, like: Option<u32>) {
         let number = self.reads.get() + 1;
         self.reads.set(number);
         self.loading.borrow_mut().insert(path.clone(), number);
         let (tell, told) = async_channel::bounded(2);
         let (p, screen) = (path.clone(), screen_size());
-        gio::spawn_blocking(move || read(&p, turned, screen, &tell));
+        let log = self.organiser.turn_log.clone();
+        gio::spawn_blocking(move || read(&p, like, screen, &log, &tell));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // The frames until the smaller one is there too: whether they are kept depends on
@@ -112,7 +138,7 @@ impl Viewer {
                 if v.loading.borrow().get(&path) != Some(&number) {
                     return; // The viewer was left meanwhile, or the picture is read again.
                 }
-                v.loaded(&path, part, turned);
+                v.loaded(&path, part, like);
             }
             let Some(v) = weak.upgrade() else { return };
             if v.loading.borrow().get(&path) != Some(&number) {
@@ -128,25 +154,30 @@ impl Viewer {
     }
 
     /// A part of a picture has been read.
-    fn loaded(self: &Rc<Self>, path: &Path, part: Read, turned: Option<u32>) {
+    fn loaded(self: &Rc<Self>, path: &Path, part: Read, like: Option<u32>) {
         let is_current = self.current().as_deref() == Some(path);
         if !is_current && !self.wanted().iter().any(|p| p == path) {
             return;
         }
-        let ready = |cache: &HashMap<PathBuf, Entry>| match cache.get(path) {
-            Some(Entry::Ready(l)) => Some(l.clone()),
-            _ => None,
-        };
         let entry = match part {
-            Read::Whole { frames, .. } if turned.is_some() => {
-                let before = ready(&self.cache.borrow());
-                // Turned once more meanwhile: read again when that is done.
-                let (true, Some(before)) = (is_current && self.turns_in_file() == turned, before) else {
-                    return;
-                };
+            Read::Whole { frames, size, turns, stamp, .. } if like.is_some() => {
+                let (true, Some(before)) = (is_current, self.ready(path)) else { return };
+                // Another program changed the file since: it is another picture now.
+                if size != before.size || turns == before.turns && stamp != before.stamp {
+                    return self.read_again(path);
+                }
                 Entry::Ready(Rc::new(Loaded { frames, ..Loaded::clone(&before) }))
             }
-            Read::Whole { frames, size, format, mut info } => {
+            Read::Whole { frames, size, format, mut info, turns, stamp } => {
+                // Its file has been turned since it was read, or is being turned: once more.
+                let is_turning = is_current && self.is_turning_file();
+                if is_turning || self.organiser.turn_log.now(path) != Some(turns) {
+                    self.loading.borrow_mut().remove(path);
+                    if !is_turning {
+                        self.load_next();
+                    }
+                    return;
+                }
                 info.insert_after("size", "dimensions", format!("{} × {}", size.0, size.1));
                 if let Some(f) = format {
                     info.insert_after("dimensions", "format", f);
@@ -154,10 +185,10 @@ impl Viewer {
                 if frames.len() > 1 {
                     info.insert_after("format", "frames", frames.len().to_string());
                 }
-                Entry::Ready(Rc::new(Loaded { frames, fitted: None, size, info }))
+                Entry::Ready(Rc::new(Loaded { frames, fitted: None, size, info, turns, stamp }))
             }
             Read::Fitted(fitted) => {
-                let Some(l) = ready(&self.cache.borrow()) else { return };
+                let Some(l) = self.ready(path) else { return };
                 Entry::Ready(Rc::new(Loaded { fitted, ..Loaded::clone(&l) }))
             }
             Read::Failed(e, info) => Entry::Failed(e, info),
@@ -168,6 +199,7 @@ impl Viewer {
             return;
         }
         if self.displayed.get() != self.shown.get() {
+            self.starts_unturned();
             self.display(path);
         } else {
             self.show_every_pixel();
@@ -261,25 +293,36 @@ impl Viewer {
     }
 }
 
-/// Reads a picture and tells its parts (see `Read`), on a worker thread. `turned`: quarter turns its
-/// file has had, taken back.
-fn read(path: &Path, turned: Option<u32>, screen: (u32, u32), tell: &async_channel::Sender<Read>) {
+/// The file as it is now (see `Stamp`).
+fn stamp_of(path: &Path) -> Stamp {
+    let about = std::fs::metadata(path).ok()?;
+    Some((about.modified().ok()?, about.len()))
+}
+
+/// Reads a picture and tells its parts (see `Read`), on a worker thread. `like`: see `load`.
+fn read(
+    path: &Path,
+    like: Option<u32>,
+    screen: (u32, u32),
+    log: &TurnLog,
+    tell: &async_channel::Sender<Read>,
+) {
     let started = Instant::now();
-    let decoded = decode::decode(path);
-    let mut info = info::read(path);
+    let ((stamp, decoded, mut info), turns) =
+        log.read(path, || (stamp_of(path), decode::decode(path), info::read(path)));
     let mut decoded = match decoded {
         Ok(d) => d,
         Err(e) => return drop(tell.send_blocking(Read::Failed(e, std::mem::take(&mut info)))),
     };
-    if let (Some(turns), [frame]) = (turned, &mut decoded.frames[..]) {
-        turn_back(&mut frame.image, turns);
+    if let (Some(like), [frame]) = (like, &mut decoded.frames[..]) {
+        turn_back(&mut frame.image, turns.quarters + 4 - like);
     }
     let (size, format) = (decoded.size(), decoded.format);
     glib::g_debug!("snaps", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
     let frames: Vec<_> = decoded.frames.into_iter().map(|f| (Pixels::from(f.image), f.delay_ms)).collect();
-    let still = if turned.is_none() && frames.len() == 1 { Some(frames[0].0.clone()) } else { None };
+    let still = if like.is_none() && frames.len() == 1 { Some(frames[0].0.clone()) } else { None };
     let frames = frames.iter().map(|(p, delay)| (p.texture(), *delay)).collect();
-    if tell.send_blocking(Read::Whole { frames, size, format, info }).is_err() {
+    if tell.send_blocking(Read::Whole { frames, size, format, info, turns, stamp }).is_err() {
         return;
     }
     if let Some(small) = still.and_then(|p| p.fitted(screen)) {
