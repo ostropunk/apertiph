@@ -58,6 +58,26 @@ pub fn row_button(icon: &str, tooltip: &str, spoken: &str) -> gtk::Button {
     b
 }
 
+/// Says `text` to a screen reader; `widget`: any that is on screen (the window).
+pub fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
+    let widget = widget.as_ref();
+    // Without an accessibility bus (a container, a minimal session) GTK gives widgets its test
+    // context, which can't announce, and `gtk_accessible_announce` calls it all the same: a crash
+    // (GTK 4.24). Nobody listens then anyway.
+    //
+    // SAFETY: the call gives a reference of our own, or null (`GTK_A11Y=none`), which gtk-rs'
+    // `at_context` doesn't expect.
+    let context: Option<gtk::ATContext> = unsafe {
+        use gtk::glib::translate::{ToGlibPtr, from_glib_full};
+        let accessible: &gtk::Accessible = widget.upcast_ref();
+        from_glib_full(gtk::ffi::gtk_accessible_get_at_context(accessible.to_glib_none().0))
+    };
+    if context.is_none_or(|c| c.type_().name() == "GtkTestATContext") {
+        return;
+    }
+    widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+}
+
 /// A page's ☰ button (F10).
 pub fn menu_button(menu: &gio::Menu) -> gtk::MenuButton {
     let b = gtk::MenuButton::builder()

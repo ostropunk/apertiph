@@ -209,13 +209,13 @@ impl Organiser {
 
     /// Says something to a screen reader only.
     pub fn announce(&self, text: &str) {
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        ui::announce(&self.window, text);
     }
 
     /// Says something: a toast on screen, and the same words to a screen reader.
     pub fn tell(&self, text: &str) {
         self.toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(3).build());
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        ui::announce(&self.window, text);
     }
 
     /// Says how a change of marks went; `step` (None: nothing really changed) goes on the Undo list.
