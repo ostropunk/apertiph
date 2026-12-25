@@ -3,7 +3,22 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
+
+/// Says something to a screen reader, if one could be there.
+pub fn announce(from: &impl IsA<gtk::Widget>, text: &str) {
+    let widget: &gtk::Widget = from.upcast_ref();
+    // Without an accessibility bus, GTK (4.24) gives widgets a context made for its own tests, and
+    // crashes when that is to announce something.
+    // SAFETY: the widget is alive; the context comes with a reference of ours, or is null.
+    let context: Option<gtk::ATContext> = unsafe {
+        let accessible = widget.as_ptr().cast::<gtk::ffi::GtkAccessible>();
+        glib::translate::from_glib_full(gtk::ffi::gtk_accessible_get_at_context(accessible))
+    };
+    if context.is_some_and(|c| c.type_().name() != "GtkTestATContext") {
+        widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+}
 
 /// An action that calls `f` with `this`, for as long as `this` is there.
 pub fn action<T: 'static>(name: &str, this: &Rc<T>, f: impl Fn(&Rc<T>) + 'static) -> gio::SimpleAction {

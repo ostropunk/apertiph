@@ -302,7 +302,7 @@ impl Viewer {
     }
 
     fn announce(&self, text: &str) {
-        self.window.upcast_ref::<gtk::Widget>().announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        crate::ui::announce(&self.window, text);
     }
 
     fn show_error_page(self: &Rc<Self>, title: &str, detail: &str) {
