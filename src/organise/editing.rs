@@ -107,51 +107,66 @@ impl Organiser {
         ready.into_iter().for_each(|(_, then)| then());
     }
 
-    /// Keeps a picture's edits (None: it has none any more), with Undo. False: they couldn't be
-    /// kept, which was said.
-    pub fn keep_edits(self: &Rc<Self>, path: &Path, edits: Option<SavedEdits>) -> bool {
-        let before = library::edits(&self.conn, path).ok().flatten();
-        let text = if edits.is_some() { t!("edit.kept") } else { t!("edit.removed") };
-        let step = undo::Step::Edited { path: path.to_path_buf(), before };
-        if !matches!(self.set_edits(path, edits.as_ref()), Ok(true)) {
-            return false;
-        }
-        self.tell_done(&text, step);
-        true
-    }
-
-    /// The same without a word when it works (Undo has its own). Ok(false): the library doesn't have the
-    /// picture.
-    pub(super) fn set_edits(&self, path: &Path, edits: Option<&SavedEdits>) -> rusqlite::Result<bool> {
-        let kept = library::set_edits(&self.conn, path, edits);
-        match &kept {
-            Ok(true) => {
-                self.changed(Change::Edited(path.to_path_buf()));
-            }
-            Ok(false) => self.tell(&t!("marks.not_in_library")),
-            Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
-        }
-        kept
-    }
-
-    /// The picture's file was turned: its edits turn too. `prints`: the file's fingerprint
-    /// before and after.
-    pub(super) fn turn_edits(
-        &self,
+    /// Keeps a picture's edits (None: it has none any more), with Undo; `then` is told whether they
+    /// were kept. If not, that was said.
+    pub fn keep_edits(
+        self: &Rc<Self>,
         path: &Path,
-        by: u32,
-        how: How,
-        (before, after): (String, String),
-    ) -> Result<(), String> {
-        let Some(saved) = library::edits(&self.conn, path).map_err(|e| e.to_string())? else {
-            return Ok(());
-        };
-        let mut edits = Edits::from_svg(&saved.svg).map_err(|e| e.to_string())?;
-        let lost = if let How::Trimmed { left, top } = how { (left, top) } else { (0, 0) };
-        edits.turn(by, lost);
-        // Edits of another picture than was there before the turn aren't this one's now either.
-        let fingerprint = if saved.are_made_on(&before) { after } else { saved.fingerprint };
-        let turned = SavedEdits { svg: edits.to_svg(None), fingerprint };
-        library::set_edits(&self.conn, path, Some(&turned)).map(|_| ()).map_err(|e| e.to_string())
+        edits: Option<SavedEdits>,
+        then: impl FnOnce(bool) + 'static,
+    ) {
+        let text = if edits.is_some() { t!("edit.kept") } else { t!("edit.removed") };
+        let picture = path.to_path_buf();
+        self.set_edits(path, edits, move |o, kept| {
+            let is_kept = matches!(kept, Ok(Some(_)));
+            if let Ok(Some(before)) = kept {
+                o.tell_done(&text, undo::Step::Edited { path: picture, before });
+            }
+            then(is_kept);
+        });
     }
+
+    /// The same without a word when it works (Undo has its own). `then` is given the edits it had
+    /// before; Ok(None): the library doesn't have the picture.
+    pub(super) fn set_edits(
+        self: &Rc<Self>,
+        path: &Path,
+        edits: Option<SavedEdits>,
+        then: impl FnOnce(&Rc<Self>, rusqlite::Result<Option<Option<SavedEdits>>>) + 'static,
+    ) {
+        let (picture, path) = (path.to_path_buf(), path.to_path_buf());
+        let change = move |c: &Connection| {
+            let before = library::edits(c, &picture)?;
+            Ok(library::set_edits(c, &picture, edits.as_ref())?.then_some(before))
+        };
+        self.write(change, move |o, kept| {
+            match &kept {
+                Ok(Some(_)) => o.changed(Change::Edited(path)),
+                Ok(None) => o.tell(&t!("marks.not_in_library")),
+                Err(e) => o.tell(&t!("marks.couldnt_save", error = e)),
+            }
+            then(o, kept);
+        });
+    }
+}
+
+/// The picture's file was turned: its edits turn too. `prints`: the file's fingerprint before and
+/// after.
+pub(super) fn turn_edits(
+    conn: &Connection,
+    path: &Path,
+    by: u32,
+    how: How,
+    (before, after): (String, String),
+) -> Result<(), String> {
+    let Some(saved) = library::edits(conn, path).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let mut edits = Edits::from_svg(&saved.svg).map_err(|e| e.to_string())?;
+    let lost = if let How::Trimmed { left, top } = how { (left, top) } else { (0, 0) };
+    edits.turn(by, lost);
+    // Edits of another picture than was there before the turn aren't this one's now either.
+    let fingerprint = if saved.are_made_on(&before) { after } else { saved.fingerprint };
+    let turned = SavedEdits { svg: edits.to_svg(None), fingerprint };
+    library::set_edits(conn, path, Some(&turned)).map(|_| ()).map_err(|e| e.to_string())
 }

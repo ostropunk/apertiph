@@ -51,6 +51,8 @@ struct Loaded {
     fitted: Option<gdk::Texture>,
     /// In pixels, all of them.
     size: (u32, u32),
+    /// An animation too big to keep: only its first frame is here, the rest is read as it plays.
+    long: bool,
     info: Info,
     /// Shown with its quick edits.
     edited: bool,
@@ -59,6 +61,12 @@ struct Loaded {
     /// The turns its file had had when `fitted` (or the whole picture) was read, and the file then.
     turns: Turns,
     stamp: Stamp,
+}
+
+impl Loaded {
+    fn is_animated(&self) -> bool {
+        self.long || self.frames.len() > 1
+    }
 }
 
 enum Entry {
@@ -360,6 +368,12 @@ impl Viewer {
     /// Whether the viewer page is up.
     pub fn showing(&self) -> bool {
         self.nav.visible_page().as_ref() == Some(&self.page)
+    }
+
+    /// Whether the picture itself is on screen (not still being read).
+    #[cfg(test)]
+    pub fn picture_is_up(&self) -> bool {
+        self.canvas.image_size().is_some()
     }
 
     /// `f` is told the picture on screen each time it changes (None: the viewer was left).

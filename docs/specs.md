@@ -39,6 +39,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`bring::Error`) |
+| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 
@@ -50,16 +51,16 @@ Three layers. The lower ones never use the higher ones.
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `writer` (the window's changes, on a thread of their own), `marks` (ratings, favourites, tags, albums), `bring` (pictures into an album, from inside or outside the library), `transfer` (export and import, TOML); `tests.rs` |
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `colour_profile.rs` | what a file says of its colours, and making a copy's sRGB |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
-| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
+| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept; moving and copying a picture with its sidecar |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
 | `turn_log.rs` | how far each file was turned while Snaps runs, so that a picture read meanwhile is read again |
-| `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step |
+| `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
 | `settings.rs` | `settings.toml` |
 | `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
 
@@ -72,10 +73,10 @@ Three layers. The lower ones never use the higher ones.
 | `fitted.rs` | a large picture no larger than the screens show it, for the viewer and the edit page |
 | `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `animation`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
 | `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `cropping` (the Crop tool), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
-| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file) |
+| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the "not in your library" question), `files`, `naming` (the Rename, Import and Export dialog), `sidecars` (written after a change of marks, if chosen), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file), `work` (work on files goes on to its end when the window is closed) |
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
-| `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, asking before something is taken away |
+| `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, words for a screen reader, asking before something is taken away |
 | `keys.rs`, `keys/` | every key, in one table: bindings and the shortcuts window come from it; `held` (which presses are repeats of a key held down, and what those may not do) |
 | `canvas.rs` | the widget that draws the picture |
 
@@ -101,6 +102,23 @@ How the parts are written:
 - The core's errors are typed (`rusqlite::Error`, `bring::Error`); the window turns them into
   sentences in a toast, the command line and D-Bus send them back as text.
 
+## Limits
+
+What a picture would take in memory is counted from its header before any of it is decoded
+(`decode.rs`), as every file in a folder that is shown gets a thumbnail:
+
+| Limit | Is | Because |
+|---|---|---|
+| a picture's pixels, 4 bytes each | 1 GiB (268 megapixels) | the biggest cameras give 151, phones 200 |
+| its decoder, pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
+| a PNG's colour profile, unpacked | 16 MiB, and 4 times the file | it is packed: 2 MB in the file can unpack to 2 GB. A larger one is left out, and the picture shown (its copies then take the numbers as sRGB's). In JPEG, WebP, TIFF and HEIC/AVIF it isn't packed, so never larger than the file |
+| a frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
+| an animation kept whole | 256 MiB of frames | a longer one plays too: its frames are read, one ahead, while it plays |
+| pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait, first come, first served; the pictures the user waits for (the viewer's, one being rotated) go before thumbnails and exports, each of which lets fewer than 64 pass |
+
+A picture over a limit says so in the viewer and has the plain icon in the grid. Turning a file
+has the same limits, but for TIFF, where only the tag changes.
+
 ## The library file
 
 SQLite, schema version 7 (`PRAGMA user_version`; older files are brought up to date on opening):
@@ -113,6 +131,11 @@ SQLite, schema version 7 (`PRAGMA user_version`; older files are brought up to d
 | `edits` | a picture's quick edits: the SVG drawing, and the `fingerprint` of the file they were made on, `+` and the MD5 of all of it (older edits: only the `fingerprint`, which doesn't see a change in the middle of a file over 128 KB) (version 7) |
 | `tags`, `picture_tags` | tags (a tag no picture has any more is removed) |
 | `albums`, `album_pictures` | gathered albums and their pictures, in order; `albums.folder`: the library folder pictures from outside are copied or moved into, for that album (version 3) |
+
+Many can read it while one writes (WAL). Writing waits its turn, and never for long: a scan reads the
+files first and has the library locked only while it writes what it found, some hundred pictures at a
+time. The window's own connection only reads (`query_only`); its changes go through `library::Writer`,
+one after the other, so the window never waits for the lock. A scan that fails is done again.
 
 ## Paths
 

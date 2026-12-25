@@ -1,7 +1,7 @@
 //! Settings Snaps keeps between runs: `~/.config/snaps/settings.toml`. Only what the user chose;
 //! anything missing or unreadable is the default.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_INTERVAL: u32 = 5;
 /// The slideshow intervals the menu offers, in seconds.
@@ -12,17 +12,33 @@ pub fn path() -> PathBuf {
 }
 
 fn read() -> toml::Table {
-    std::fs::read_to_string(path()).ok().and_then(|s| s.parse::<toml::Table>().ok()).unwrap_or_default()
+    read_from(&path()).unwrap_or_default()
 }
 
-fn write(t: &toml::Table) {
-    let p = path();
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+/// The settings in the file; none if there is no file yet.
+fn read_from(file: &Path) -> Result<toml::Table, String> {
+    match std::fs::read_to_string(file) {
+        Ok(s) => s.parse().map_err(|e: toml::de::Error| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
+        Err(e) => Err(e.to_string()),
     }
-    if let Err(e) = crate::fsx::write_atomic(&p, t.to_string().as_bytes(), None) {
-        gtk::glib::g_warning!("snaps", "couldn't save {}: {e}", p.display());
+}
+
+/// Saves a setting with the others in the file. A file that can't be read (a mistake typed in it,
+/// say) is left as it is: writing it anew would lose all that's in it.
+fn change(edit: impl FnOnce(&mut toml::Table)) {
+    if let Err(e) = change_in(&path(), edit) {
+        gtk::glib::g_warning!("snaps", "couldn't save {}: {e}", path().display());
     }
+}
+
+fn change_in(file: &Path, edit: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
+    let mut t = read_from(file)?;
+    edit(&mut t);
+    if let Some(dir) = file.parent() {
+        crate::fsx::make_folder(dir).map_err(|e| e.to_string())?;
+    }
+    crate::fsx::write_atomic(file, t.to_string().as_bytes(), None).map_err(|e| e.to_string())
 }
 
 /// Seconds per picture in a slideshow.
@@ -36,9 +52,9 @@ pub fn slideshow_interval() -> u32 {
 }
 
 pub fn set_slideshow_interval(secs: u32) {
-    let mut t = read();
-    t.insert("slideshow-interval".into(), toml::Value::Integer(secs.into()));
-    write(&t);
+    change(|t| {
+        t.insert("slideshow-interval".into(), toml::Value::Integer(secs.into()));
+    });
 }
 
 /// Whether ratings and tags are also written to XMP sidecars next to the pictures (off unless
@@ -48,9 +64,9 @@ pub fn sidecars() -> bool {
 }
 
 pub fn set_sidecars(on: bool) {
-    let mut t = read();
-    t.insert("xmp-sidecars".into(), toml::Value::Boolean(on));
-    write(&t);
+    change(|t| {
+        t.insert("xmp-sidecars".into(), toml::Value::Boolean(on));
+    });
 }
 
 fn flag(key: &str) -> bool {
@@ -58,9 +74,9 @@ fn flag(key: &str) -> bool {
 }
 
 fn set_flag(key: &str, on: bool) {
-    let mut t = read();
-    t.insert(key.into(), toml::Value::Boolean(on));
-    write(&t);
+    change(|t| {
+        t.insert(key.into(), toml::Value::Boolean(on));
+    });
 }
 
 fn text(key: &str) -> Option<String> {
@@ -68,9 +84,9 @@ fn text(key: &str) -> Option<String> {
 }
 
 fn set_text(key: &str, value: &str) {
-    let mut t = read();
-    t.insert(key.into(), toml::Value::String(value.into()));
-    write(&t);
+    change(|t| {
+        t.insert(key.into(), toml::Value::String(value.into()));
+    });
 }
 
 /// Whether importing moves the pictures (off: copies them).
@@ -106,7 +122,7 @@ pub fn export_folder() -> Option<PathBuf> {
     text("export-folder").map(PathBuf::from)
 }
 
-pub fn set_export_folder(dir: &std::path::Path) {
+pub fn set_export_folder(dir: &Path) {
     set_text("export-folder", &dir.to_string_lossy())
 }
 
@@ -116,9 +132,9 @@ pub fn export_size() -> u32 {
 }
 
 pub fn set_export_size(px: u32) {
-    let mut t = read();
-    t.insert("export-size".into(), toml::Value::Integer(px.into()));
-    write(&t);
+    change(|t| {
+        t.insert("export-size".into(), toml::Value::Integer(px.into()));
+    });
 }
 
 /// The language chosen in settings.toml (`language = "sv"`), if any: else the system's.
@@ -132,9 +148,9 @@ pub fn tab() -> Option<String> {
 }
 
 pub fn set_tab(key: &str) {
-    let mut t = read();
-    t.insert("tab".into(), toml::Value::String(key.into()));
-    write(&t);
+    change(|t| {
+        t.insert("tab".into(), toml::Value::String(key.into()));
+    });
 }
 
 /// How the grid is sorted.
@@ -150,10 +166,10 @@ fn sort_in(t: &toml::Table) -> crate::library::Sort {
 }
 
 pub fn set_sort(sort: crate::library::Sort) {
-    let mut t = read();
-    t.insert("sort".into(), toml::Value::String(sort.by.key().into()));
-    t.insert("sort-reverse".into(), toml::Value::Boolean(sort.reverse));
-    write(&t);
+    change(|t| {
+        t.insert("sort".into(), toml::Value::String(sort.by.key().into()));
+        t.insert("sort-reverse".into(), toml::Value::Boolean(sort.reverse));
+    });
 }
 
 /// What "Send To…" runs: a share hub's command, which asks where the pictures go. Each word on its
@@ -209,5 +225,29 @@ mod tests {
         assert_eq!(share_command_in(&table("share-command = []"), |_| true), None);
         assert_eq!(share_command_in(&table(r#"share-command = "ostrobar share""#), |_| true), None);
         assert_eq!(share_command_in(&table(r#"share-command = ["a", 1]"#), |_| true), None);
+    }
+
+    #[test]
+    fn a_mistake_in_the_file_costs_nothing() {
+        let d = crate::testutil::TempDir::new("settings");
+        let (file, target) = (d.path().join("config/settings.toml"), d.path().join("mine.toml"));
+        let set = |t: &mut toml::Table| drop(t.insert("tab".into(), "all".into()));
+        change_in(&file, set).unwrap();
+        assert_eq!(read_from(&file).unwrap().len(), 1);
+        let typed = "language = \"sv\"\nshare-command = [\"a\"\n";
+        std::fs::write(&file, typed).unwrap();
+        assert!(change_in(&file, set).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), typed);
+        // A link, to the user's dotfiles say, stays one.
+        std::fs::write(&target, "language = \"sv\"\n").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        change_in(&file, set).unwrap();
+        assert!(file.is_symlink());
+        assert_eq!(read_from(&target).unwrap().len(), 2);
+        // Its target gone (a disk that isn't there): the link is left as it is.
+        std::fs::remove_file(&target).unwrap();
+        assert!(change_in(&file, set).is_err());
+        assert!(file.is_symlink() && !target.exists());
     }
 }

@@ -23,12 +23,11 @@ impl Organiser {
             return;
         }
         self.turn_begins(&files);
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let (work, all) = (files.clone(), files.clone());
-            let Some(o) = weak.upgrade() else { return };
+            // (Edits asked to be kept just before are, first.)
+            let _ = o.writer.run(|_| Ok(())).await;
             let (log, edited) = (o.turn_log.clone(), library::edited_pictures(&o.conn));
-            drop(o);
             let results = gio::spawn_blocking(move || {
                 let cache = thumbs::Cache::default();
                 // All of a file is read only if it has edits to turn with it.
@@ -52,16 +51,44 @@ impl Organiser {
             .unwrap_or_else(|_| {
                 files.into_iter().map(|p| (p, Err(turn::Error::Picture(t!("error.stumbled"))))).collect()
             });
-            if let Some(o) = weak.upgrade() {
-                o.turned(results, by, viewer, undone);
-                o.turn_ended(&all);
-            }
+            let edits = o.turn_edits(&results, by).await;
+            o.turned(results, edits, by, viewer, undone);
+            o.turn_ended(&all);
         });
+    }
+
+    /// The files were turned: their quick edits turn too. Gives why, for each where that failed.
+    async fn turn_edits(
+        &self,
+        turned: &[(PathBuf, Turned)],
+        by: u32,
+    ) -> std::collections::HashMap<PathBuf, String> {
+        let has_edits = |p: &PathBuf| !matches!(library::edits(&self.conn, p), Ok(None));
+        let with_edits: Vec<(PathBuf, turn::How, (String, String))> = turned
+            .iter()
+            .filter(|(p, _)| has_edits(p))
+            .filter_map(|(p, r)| r.as_ref().ok().map(|(how, prints, _)| (p.clone(), *how, prints.clone())))
+            .collect();
+        if with_edits.is_empty() {
+            return Default::default();
+        }
+        let paths: Vec<PathBuf> = with_edits.iter().map(|(p, ..)| p.clone()).collect();
+        let turn_all = move |c: &Connection| {
+            let turn = |(p, how, prints): (PathBuf, _, _)| {
+                editing::turn_edits(c, &p, by, how, prints).err().map(|e| (p, e))
+            };
+            Ok(with_edits.into_iter().filter_map(turn).collect())
+        };
+        self.writer
+            .run(turn_all)
+            .await
+            .unwrap_or_else(|e: rusqlite::Error| paths.into_iter().map(|p| (p, e.to_string())).collect())
     }
 
     fn turned(
         self: &Rc<Self>,
         results: Vec<(PathBuf, Turned)>,
+        mut edits_not_turned: std::collections::HashMap<PathBuf, String>,
         by: u32,
         viewer: Option<u64>,
         undone: Option<String>,
@@ -72,8 +99,8 @@ impl Organiser {
         let (mut trimmed, mut tagged) = (0, 0);
         for (p, r) in results {
             match r {
-                Ok((how, prints, turns)) => {
-                    if let Err(e) = self.turn_edits(&p, by, how, prints) {
+                Ok((how, _, turns)) => {
+                    if let Some(e) = edits_not_turned.remove(&p) {
                         first_error
                             .get_or_insert_with(|| t!("edit.couldnt_turn", name = name_of(&p), error = e));
                     }

@@ -131,9 +131,29 @@ the library: Snaps then is just a viewer.
     Page Down and the arrows through the viewer's pictures.
 - **One message at a time:** the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
-- **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
-  fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
-  comes back.
+- **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps.
+  A picture moved out of the library or trashed keeps its marks in the library, in case it comes
+  back; one without any is forgotten after 30 days.
+- **Whose marks a file gets** when a scan finds it new, or not as the library knows it (marks:
+  rating, favourite, tags, albums). The first of these that fits:
+  1. The library knows it at this place, with these contents: its own.
+  2. A picture with the same contents is gone from another folder, or had another name, and that
+     folder is still there with other things in it: it was moved here, and brings its marks. Of
+     several, one that has marks goes before one that has none, then the one gone last. (If it has
+     no marks, and rule 3 fits too, rule 3 is followed.)
+  3. The library knows another picture at this place, which is there, or went less than a minute
+     ago: it was saved again, and keeps its marks. (Some programs delete the old file first.) A
+     picture that Snaps itself put in the trash or moved away isn't saved again: what gets its name
+     is another picture.
+  4. A picture with the same contents may be back: its folder is empty or not there (an unplugged
+     disk looks so), or was taken out of the library. This file is taken for a copy: both have the
+     marks. Of several, one with the same file name goes first, the one gone last before the others;
+     then one that has marks.
+  5. Else it is new, and has none.
+
+  The marks of a picture that is gone are never thrown away; they wait for its contents to be found.
+  A renamed folder looks like an unplugged disk too: by rule 4 its pictures have their marks all the
+  same.
 - **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
   (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
   Files can change outside Snaps, so file operations aren't kept past the session. Edits (below,
@@ -144,10 +164,18 @@ the library: Snaps then is just a viewer.
   lossless WebP and BMP by saving their pixels rotated with their other data kept, lossy WebP and
   TIFF by their orientation tag; EXIF orientation is counted, set to normal after, and the EXIF
   thumbnail's link cut. Motion photos and MPF files are refused. The viewer rotates on screen at
-  once and writes after 0.7 s of rest (or when it moves on); thumbnails are made again.
+  once and writes after 0.7 s of rest (or when it moves on, or the window is closed); thumbnails are made again.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").
+- **A move never loses a picture:** to another disk it is a copy with the file's date and extended
+  attributes, written to the disk, read back and compared; only then the original goes. If it can't
+  go (a write-protected card), both stay and Snaps says so. Stopped in the middle, there may be a
+  file too many, never one missing or half written under a picture's name. What was half written then
+  (a hidden `.snaps-….part`) is removed a day later, when Snaps scans the folder or writes in it.
+  A link that would lead nowhere from its new place isn't moved.
+- **Closing the window** never stops work on files: the window goes, Snaps ends when the work is
+  done, and the desktop's notification says how it went.
 - **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
   all name files by one pattern: plain text (prefix, suffix) around tokens, `{date}`
   (`{date:%Y%m%d}`: any strftime format), `{time}`, `{place}`, `{country}`, `{camera}`, `{name}` (the
@@ -161,8 +189,8 @@ the library: Snaps then is just a viewer.
   OpenStreetMap's Nominatim online (ODbL; sends the coordinates, one a second, answers kept in the
   library).
 - **Import** (user, 2026-12-13): pictures from a folder, camera card or phone into a library
-  folder, named by the pattern, skipping those the library already has (by fingerprint), into an
-  album if asked. Copies by default; ☰ → Move When Importing (a setting) moves them instead.
+  folder, named by the pattern, skipping those the library already has (the fingerprint finds
+  them, then every byte is compared), into an album if asked. Copies by default; ☰ → Move When Importing (a setting) moves them instead.
 - **Export** (user, 2026-12-13): the chosen pictures copied to a folder, named by the pattern;
   optionally smaller (the longest side 3840, 2048 or 1280) and as JPEG, for sharing, without the
   location then. The originals stay as they are.
@@ -241,8 +269,10 @@ Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, 
   tags and rating into XMP sidecars next to the pictures so other programs see them (off by default,
   because it writes into your folders).
 - **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
-  folder date), and a watch on the folders while it runs. A file that is gone stays in the library
-  for 30 days as missing (its tags kept, in case it comes back from a move), then is dropped.
+  folder date), and a watch on the folders while it runs. A file that is gone isn't
+  shown, and stays in the library for 30 days in case it comes back from a move. One with a rating,
+  a tag or an album, or a favourite, stays for as long as it takes: it may be on a disk that is
+  unplugged. A library folder that isn't there is looked for every 30 seconds while Snaps runs.
 - **Thumbnails:** the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file managers
   and other viewers: what they made, Snaps reuses, and the other way round.
 

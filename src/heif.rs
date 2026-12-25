@@ -1,7 +1,6 @@
 //! HEIC and AVIF (phones' photos), through libheif. It applies the picture's own turn and mirror
 //! (irot, imir), so what comes out is the right way up. No GTK here.
 
-use std::io::Read;
 use std::path::Path;
 
 use image::RgbaImage;
@@ -10,6 +9,7 @@ use libheif_rs::{
 };
 
 use crate::colour_profile::ColourProfile;
+use crate::decode::Priority;
 
 /// The brands of HEIF files with still pictures in them (ISO/IEC 23008-12, AV1 Image File Format).
 const BRANDS: &[&[u8; 4]] =
@@ -17,9 +17,7 @@ const BRANDS: &[&[u8; 4]] =
 
 /// "HEIC" or "AVIF" if the file is one (by its contents, whatever its name).
 pub fn kind(path: &Path) -> Option<&'static str> {
-    let mut head = [0u8; 64];
-    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let head = &head[..n];
+    let head = crate::fsx::first_bytes::<64>(path)?;
     if head.get(4..8)? != b"ftyp" {
         return None;
     }
@@ -55,11 +53,17 @@ fn profile_of(picture: &ImageHandle) -> Option<ColourProfile> {
 }
 
 /// The file's main picture, the right way up, and its colours.
-pub fn decode(path: &Path) -> Result<(RgbaImage, Option<ColourProfile>), String> {
+pub fn decode(path: &Path, priority: Priority) -> Result<(RgbaImage, Option<ColourProfile>), String> {
     let err = |e: libheif_rs::HeifError| e.to_string();
     let name = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
     let ctx = HeifContext::read_from_file(name).map_err(err)?;
     let handle = ctx.primary_image_handle().map_err(err)?;
+    let _room = crate::decode::room_for(
+        handle.width(),
+        handle.height(),
+        handle.width() as u64 * handle.height() as u64 * 4,
+        priority,
+    )?;
     let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(err)?;
     let planes = img.planes();
     let p = planes.interleaved.ok_or_else(|| t!("turn.no_data"))?;
@@ -124,7 +128,7 @@ pub(crate) mod tests {
                 continue;
             }
             assert_eq!(kind(&p), Some(kind_want));
-            let (out, _) = decode(&p).unwrap();
+            let (out, _) = decode(&p, Priority::Background).unwrap();
             assert_eq!(out.dimensions(), (64, 32));
             let (l, r) = (out.get_pixel(4, 16), out.get_pixel(60, 16));
             assert!(l[0] > 180 && l[2] < 80 && r[2] > 180 && r[0] < 80, "{kind_want}: {l:?} {r:?}");
@@ -164,7 +168,7 @@ pub(crate) mod tests {
             let mut file = IN_DISPLAY_P3.to_vec();
             (file[said + 1], file[said + 3]) = (colours, steps);
             std::fs::write(&p, file).unwrap();
-            let (picture, profile) = decode(&p).unwrap();
+            let (picture, profile) = decode(&p, crate::decode::Priority::UserWaits).unwrap();
             assert_eq!(profile, want, "{colours} {steps}");
             let red = picture.get_pixel(9, 9).0;
             assert!(red.iter().zip([234, 51, 35, 255]).all(|(a, b)| a.abs_diff(b) < 5), "{red:?}");

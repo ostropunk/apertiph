@@ -10,9 +10,11 @@ mod files;
 pub use files::TRASH_TAKES;
 mod naming;
 mod send;
+mod sidecars;
 mod tags;
 mod turning;
 mod undo;
+mod work;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -43,7 +45,14 @@ pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
 /// The answer to give for an outcome: what was done, and how many pictures were added.
 pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, usize), String> {
     match outcome? {
-        Outcome::Done { album, added, .. } => Ok((bring::done_text(&album, added, plan.files.len()), added)),
+        Outcome::Done { album, added, originals_stay, .. } => {
+            let text = bring::done_text(&album, added, plan.files.len());
+            let text = match originals_stay {
+                Some((n, e)) => tn!("files.originals_stay", n, text = text, error = e),
+                None => text,
+            };
+            Ok((text, added))
+        }
         Outcome::Ask { .. } => Err(t!("albums.has_to_ask")),
     }
 }
@@ -175,7 +184,9 @@ type Action = Box<dyn Fn(&Rc<Organiser>, Vec<PathBuf>)>;
 type Refill = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 pub struct Organiser {
+    /// Only for reading; what changes the library goes through `write`.
     conn: Rc<Connection>,
+    writer: library::Writer,
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
@@ -190,6 +201,11 @@ pub struct Organiser {
     editing: editing::Editing,
     /// The change that the latest toast is about, if it is about one.
     told_of: Cell<Option<undo::ChangeId>>,
+    /// Pictures whose sidecars wait until the library knows their files' new names.
+    sidecars_due: RefCell<std::collections::HashSet<i64>>,
+    /// Pieces of work going on, and whether the window was closed during one (see `work`).
+    working: Cell<usize>,
+    closed: Cell<bool>,
 }
 
 fn count(n: usize) -> String {
@@ -220,11 +236,13 @@ pub fn log_if_failed<T>(change: rusqlite::Result<T>) {
 impl Organiser {
     pub fn new(
         conn: Rc<Connection>,
+        writer: library::Writer,
         window: &adw::ApplicationWindow,
         toasts: &adw::ToastOverlay,
     ) -> Rc<Self> {
         Rc::new(Organiser {
             conn,
+            writer,
             window: window.clone(),
             toasts: toasts.clone(),
             listeners: RefCell::default(),
@@ -234,6 +252,9 @@ impl Organiser {
             on_toasts: Rc::default(),
             editing: editing::Editing::default(),
             told_of: Cell::new(None),
+            sidecars_due: RefCell::default(),
+            working: Cell::new(0),
+            closed: Cell::new(false),
         })
     }
 
@@ -298,49 +319,39 @@ impl Organiser {
     /// Says something in a toast (which a screen reader reads too).
     pub fn tell(&self, text: &str) {
         self.toast(toast(text).timeout(3).build());
+        self.notify_if_hidden(text);
     }
 
-    /// Says how a change of marks went; `step` (None: nothing really changed) goes on the Undo list.
+    /// Changes the library, off the main thread, then does what comes `after` it here. Changes are
+    /// made in the order they were asked for.
+    pub fn write<T: Send + 'static>(
+        self: &Rc<Self>,
+        change: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+        after: impl FnOnce(&Rc<Self>, rusqlite::Result<T>) + 'static,
+    ) {
+        self.run_to_end(|o| async move {
+            let done = o.writer.run(change).await;
+            after(&o, done);
+        });
+    }
+
+    /// Says how a change of marks went: how many pictures it was for, and the step that goes on the
+    /// Undo list (None: nothing really changed). Gives that step's id.
     fn report(
         self: &Rc<Self>,
-        what: rusqlite::Result<usize>,
-        paths: &[PathBuf],
-        step: Option<undo::Step>,
+        what: rusqlite::Result<(usize, Option<undo::Step>)>,
         done: impl FnOnce(usize) -> String,
-    ) {
+    ) -> Option<undo::ChangeId> {
+        let mut change = None;
         match what {
-            Ok(0) => self.tell(&t!("marks.not_in_library")),
-            Ok(n) => {
-                let change = self.finish(&done(n), step);
+            Ok((0, _)) => self.tell(&t!("marks.not_in_library")),
+            Ok((n, step)) => {
+                change = self.finish(&done(n), step);
                 self.changed(Change::Marks);
-                self.write_sidecars(paths, change);
             }
             Err(e) => self.tell(&t!("marks.couldnt_save", error = e)),
         }
-    }
-
-    /// With the setting on: the pictures' rating and tags into their XMP sidecars (off the main
-    /// thread; only a failure is told, with the Undo of the change they are written for).
-    fn write_sidecars(self: &Rc<Self>, paths: &[PathBuf], change: Option<undo::ChangeId>) {
-        if !crate::settings::sidecars() {
-            return;
-        }
-        let marks: Vec<(PathBuf, u8, Vec<String>)> = paths
-            .iter()
-            .filter_map(|p| {
-                library::marks(&self.conn, p).ok().flatten().map(|m| (p.clone(), m.rating, m.tags))
-            })
-            .collect();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let failed = gio::spawn_blocking(move || {
-                marks.iter().filter_map(|(p, r, t)| crate::xmp::write(p, *r, t).err()).collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
-            let (Some(e), Some(o)) = (failed.first(), weak.upgrade()) else { return };
-            o.tell_trouble(&t!("marks.couldnt_write_sidecar", error = e), change);
-        });
+        change
     }
 
     /// The `pic` actions, acting on what `targets` gives at the time (and on the album
@@ -365,18 +376,21 @@ impl Organiser {
             add(
                 &format!("rate-{n}"),
                 Box::new(move |o, t| {
-                    let before: Vec<(PathBuf, u8)> = t
-                        .iter()
-                        .filter_map(|p| {
-                            library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.rating))
+                    let (paths, shown) = (t.clone(), t.clone());
+                    let change = move |c: &Connection| {
+                        let mut before = vec![];
+                        for p in &paths {
+                            before.extend(library::marks(c, p)?.map(|m| (p.clone(), m.rating)));
+                        }
+                        before.retain(|(_, r)| *r != n);
+                        let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
+                        Ok((library::set_rating(c, &paths, n)?, step))
+                    };
+                    o.write_marks(t, change, move |o, r| {
+                        o.report(r, |k| match n {
+                            0 => t!("marks.rating_removed", pictures = which(&shown, k)),
+                            _ => tn!("marks.rated", n, pictures = which(&shown, k)),
                         })
-                        .filter(|(_, r)| *r != n)
-                        .collect();
-                    let step = (!before.is_empty()).then_some(undo::Step::Rating(before));
-                    let r = library::set_rating(&o.conn, &t, n);
-                    o.report(r, &t, step, |k| match n {
-                        0 => t!("marks.rating_removed", pictures = which(&t, k)),
-                        _ => tn!("marks.rated", n, pictures = which(&t, k)),
                     });
                 }),
             );
@@ -384,23 +398,27 @@ impl Organiser {
         add(
             "favourite",
             Box::new(|o, t| {
-                // All favourites already: un-favourite them; else make them all favourites.
-                let was: Vec<(PathBuf, bool)> = t
-                    .iter()
-                    .filter_map(|p| {
-                        library::marks(&o.conn, p).ok().flatten().map(|m| (p.clone(), m.favourite))
-                    })
-                    .collect();
-                let all = was.len() == t.len() && was.iter().all(|(_, f)| *f);
-                let before: Vec<(PathBuf, bool)> = was.into_iter().filter(|(_, f)| *f == all).collect();
-                let step = (!before.is_empty()).then_some(undo::Step::Favourite(before));
-                let r = library::set_favourite(&o.conn, &t, !all);
-                o.report(r, &t, step, |k| {
-                    if all {
-                        t!("marks.no_longer_favourites", pictures = which(&t, k))
-                    } else {
-                        t!("marks.favourites", pictures = which(&t, k))
+                let (paths, shown) = (t.clone(), t.clone());
+                let change = move |c: &Connection| {
+                    // All favourites already: un-favourite them; else make them all favourites.
+                    let mut was = vec![];
+                    for p in &paths {
+                        was.extend(library::marks(c, p)?.map(|m| (p.clone(), m.favourite)));
                     }
+                    let all = was.len() == paths.len() && was.iter().all(|(_, f)| *f);
+                    was.retain(|(_, f)| *f == all);
+                    let step = (!was.is_empty()).then_some(undo::Step::Favourite(was));
+                    Ok((all, (library::set_favourite(c, &paths, !all)?, step)))
+                };
+                o.write_marks(t, change, move |o, r| {
+                    let all = r.as_ref().is_ok_and(|(all, _)| *all);
+                    o.report(r.map(|(_, done)| done), |k| {
+                        if all {
+                            t!("marks.no_longer_favourites", pictures = which(&shown, k))
+                        } else {
+                            t!("marks.favourites", pictures = which(&shown, k))
+                        }
+                    })
                 });
             }),
         );
@@ -411,10 +429,15 @@ impl Organiser {
             "remove-from-album",
             Box::new(move |o, t| {
                 let Some(id) = alb() else { return };
-                let places = library::album_places(&o.conn, id, &t).unwrap_or_default();
-                let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
-                let r = library::remove_from_album(&o.conn, id, &t);
-                o.report(r, &t, step, |k| t!("marks.taken_out_of_album", pictures = which(&t, k)));
+                let paths = t.clone();
+                let change = move |c: &Connection| {
+                    let places = library::album_places(c, id, &paths)?;
+                    let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
+                    Ok((library::remove_from_album(c, id, &paths)?, step))
+                };
+                o.write(change, move |o, r| {
+                    o.report(r, |k| t!("marks.taken_out_of_album", pictures = which(&t, k)));
+                });
             }),
         );
         add("rename", Box::new(|o, t| o.rename_dialog(t)));
@@ -439,12 +462,9 @@ impl Organiser {
     /// outside the library unless `plan` says. `done` (from the command line or D-Bus) is told
     /// the end; without one, it's said in a toast.
     pub fn bring_in(self: &Rc<Self>, plan: Plan, done: Option<BringDone>) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let outcome = run_off_thread(plan.clone()).await;
-            if let Some(o) = weak.upgrade() {
-                o.settle(plan, outcome, done);
-            }
+            o.settle(plan, outcome, done);
         });
     }
 
@@ -452,6 +472,7 @@ impl Organiser {
     pub fn settle(self: &Rc<Self>, plan: Plan, outcome: Result<Outcome, String>, done: Option<BringDone>) {
         match &outcome {
             Ok(Outcome::Ask { outside, folder }) => {
+                self.window.present(); // (it may have been closed meanwhile)
                 return self.ask_how(plan, outside.clone(), folder.clone(), done);
             }
             Ok(Outcome::Done { roots_added, album_id, new, made, .. }) => {

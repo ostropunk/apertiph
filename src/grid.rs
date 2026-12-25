@@ -290,12 +290,10 @@ impl LibraryView {
 
     /// Shows a library folder. Err if the library doesn't hold it.
     pub fn show_folder(&self, path: &Path) -> Result<(), String> {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let held =
-            library::folder_tree(&self.conn).unwrap_or_default().iter().any(|n| path.starts_with(&n.path));
-        if !held || !path.is_dir() {
-            return Err(t!("library.not_a_folder", name = path.display()));
-        }
+        let roots = library::roots(&self.conn).unwrap_or_default();
+        let path = library::path_in(&roots, path)
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| t!("library.not_a_folder", name = path.display()))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
         self.show_view(View::Folder(path), name);
         Ok(())

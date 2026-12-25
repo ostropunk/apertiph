@@ -22,14 +22,19 @@ impl LibraryView {
             let weak = Rc::downgrade(v);
             v.organiser.ask_name(&t!("albums.new_title"), &t!("albums.make"), "", move |name| {
                 let Some(v) = weak.upgrade() else { return };
-                match library::create_album(&v.conn, &name) {
-                    Ok(Some(id)) => {
-                        v.organiser.tell(&t!("albums.made", name = name));
-                        v.show_view(View::Album(id), name.clone());
-                    }
-                    Ok(None) => v.organiser.tell(&t!("albums.name_taken_short")),
-                    Err(e) => v.organiser.tell(&t!("albums.couldnt_make", error = e)),
-                }
+                let (album, weak) = (name.clone(), Rc::downgrade(&v));
+                v.organiser.write(
+                    move |c| library::create_album(c, &album),
+                    move |o, r| match r {
+                        Ok(Some(id)) => {
+                            let Some(v) = weak.upgrade() else { return };
+                            v.organiser.tell(&t!("albums.made", name = name));
+                            v.show_view(View::Album(id), name.clone());
+                        }
+                        Ok(None) => o.tell(&t!("albums.name_taken_short")),
+                        Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
+                    },
+                );
             });
         });
         // A folder's pictures (the folder's path the target: the ☰ menu's is the folder shown,
@@ -157,15 +162,20 @@ impl LibraryView {
             &old,
             move |name| {
                 let Some(v) = weak.upgrade() else { return };
-                match library::rename_album(&v.conn, id, &name) {
-                    Ok(true) => {
-                        v.current.borrow_mut().1 = name.clone();
-                        v.organiser.tell(&t!("albums.renamed", name = name));
-                        v.refresh();
-                    }
-                    Ok(false) => v.organiser.tell(&t!("albums.another_has_name")),
-                    Err(e) => v.organiser.tell(&t!("files.couldnt_rename", error = e)),
-                }
+                let (album, weak) = (name.clone(), Rc::downgrade(&v));
+                v.organiser.write(
+                    move |c| library::rename_album(c, id, &album),
+                    move |o, r| match r {
+                        Ok(true) => {
+                            let Some(v) = weak.upgrade() else { return };
+                            v.current.borrow_mut().1 = name.clone();
+                            v.organiser.tell(&t!("albums.renamed", name = name));
+                            v.refresh();
+                        }
+                        Ok(false) => o.tell(&t!("albums.another_has_name")),
+                        Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
+                    },
+                );
             },
         );
     }
@@ -179,12 +189,21 @@ impl LibraryView {
                 return;
             }
             let Some(v) = weak.upgrade() else { return };
-            crate::organise::log_if_failed(library::delete_album(&v.conn, id));
-            if v.current.borrow().0 == View::Album(id) {
-                v.go_to_place(View::All, t!("place.all"));
-            }
-            v.organiser.tell(&t!("albums.deleted", name = name));
-            v.refresh();
+            let weak = Rc::downgrade(&v);
+            v.organiser.write(
+                move |c| library::delete_album(c, id),
+                move |o, r| {
+                    if let Err(e) = r {
+                        return o.tell(&t!("marks.couldnt_save", error = e));
+                    }
+                    let Some(v) = weak.upgrade() else { return };
+                    if v.current.borrow().0 == View::Album(id) {
+                        v.go_to_place(View::All, t!("place.all"));
+                    }
+                    v.organiser.tell(&t!("albums.deleted", name = name));
+                    v.refresh();
+                },
+            );
         });
     }
 

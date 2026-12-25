@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::fsx::{self, name_of};
+use crate::fsx::{self, Moved, name_of};
 use crate::{folder, library};
 
 /// Why pictures couldn't be put into the album. Shown to the user as it says.
@@ -75,6 +75,8 @@ pub enum Outcome {
         made: bool,
         /// Folders now in the library: the window's scanner watches them from now on.
         roots_added: Vec<PathBuf>,
+        /// Originals that should have moved and are still there too: how many, and why the first.
+        originals_stay: Option<(usize, String)>,
     },
     /// Some pictures are outside the library and nothing says what to do with them.
     Ask {
@@ -84,51 +86,44 @@ pub enum Outcome {
     },
 }
 
-/// `dir/name`, or `dir/stem (2).ext`… if that is taken by another file. The same picture already
-/// there (same size and fingerprint) is used as it is: sending a screenshot twice makes no copy.
-fn place_in(dir: &Path, from: &Path) -> std::io::Result<(PathBuf, bool)> {
+/// `dir/name`, or `dir/stem (2).ext`… if that is taken by another file; and whether the same
+/// picture is there already (every byte the same). It is used as it is then: sending a screenshot
+/// twice makes no copy.
+fn place_in(dir: &Path, from: &Path) -> (PathBuf, bool) {
     let name = name_of(from);
-    let to = dir.join(&name);
-    let same = |a: &Path, b: &Path| -> bool {
-        let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
-        ma.len() == mb.len()
-            && matches!(
-                (library::fingerprint(a, ma.len()), library::fingerprint(b, mb.len())),
-                (Ok(x), Ok(y)) if x == y
-            )
-    };
-    if !to.exists() {
-        return Ok((to, false));
-    }
-    if same(from, &to) {
-        return Ok((to, true));
-    }
     let p = Path::new(&name);
     let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    for n in 2.. {
-        let to = dir.join(format!("{stem} ({n}){ext}"));
-        if !to.exists() {
-            return Ok((to, false));
+    let mut to = dir.join(&name);
+    let mut n = 2;
+    while fsx::name_taken(&to) {
+        if fsx::same_contents(from, &to).unwrap_or(false) {
+            return (to, true);
         }
-        if same(from, &to) {
-            return Ok((to, true));
-        }
+        to = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
     }
-    unreachable!()
+    (to, false)
 }
 
-fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<PathBuf, Error> {
+/// Puts a picture from outside the library into `dir`: where it is now, and why its original is
+/// still there though it should have moved.
+fn copy_or_move(from: &Path, dir: &Path, moving: bool) -> Result<(PathBuf, Option<String>), Error> {
     let fail = |source| Error::File { path: from.to_path_buf(), source };
-    let (to, there) = place_in(dir, from).map_err(fail)?;
-    if there {
-        if moving {
-            std::fs::remove_file(from).map_err(fail)?;
+    let (to, there) = place_in(dir, from);
+    let stays = match (moving, there) {
+        (false, true) => None,
+        (false, false) => {
+            crate::xmp::copy_picture(from, &to).map_err(fail)?;
+            None
         }
-        return Ok(to);
-    }
-    if moving { fsx::move_file(from, &to) } else { fsx::copy_new(from, &to) }.map_err(fail)?;
-    Ok(to)
+        (true, true) => fsx::remove_duplicate(from, &to).err(),
+        (true, false) => match crate::xmp::move_picture(from, &to).map_err(fail)? {
+            Moved::Whole => None,
+            Moved::OriginalStays(e) => Some(e),
+        },
+    };
+    Ok((to, stays.map(|e| e.to_string())))
 }
 
 /// Opens the library file and does what `plan` says: for a thread of its own.
@@ -151,23 +146,27 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
             return Err(Error::NotAPicture(f.clone()));
         }
     }
-    let files: Vec<PathBuf> =
-        plan.files.iter().map(|f| f.canonicalize().unwrap_or_else(|_| f.clone())).collect();
     let roots = library::roots(conn)?;
-    let inside = |p: &Path| roots.iter().any(|r| p.starts_with(r));
-    let outside: Vec<PathBuf> = files.iter().filter(|f| !inside(f)).cloned().collect();
+    // Each picture as the library spells it, else (outside it) the file itself.
+    let inside = |p: &Path| library::path_in(&roots, p);
+    let mut paths = vec![];
+    let mut outside = vec![];
+    for f in &plan.files {
+        paths.push(inside(f).unwrap_or_else(|| {
+            let f = f.canonicalize().unwrap_or_else(|_| f.clone());
+            outside.push(f.clone());
+            f
+        }));
+    }
     let album = library::album_named(conn, &album_name)?;
     let remembered = match &album {
-        Some(a) => library::album_folder(conn, a.id)?.filter(|f| inside(f) && f.is_dir()),
+        Some(a) => library::album_folder(conn, a.id)?.and_then(|f| inside(&f)).filter(|f| f.is_dir()),
         None => None,
     };
     let to = match &plan.to {
         Some(t) => {
             let t = t.canonicalize().map_err(|source| Error::File { path: t.clone(), source })?;
-            if !inside(&t) {
-                return Err(Error::FolderOutside(t));
-            }
-            Some(t)
+            Some(inside(&t).ok_or(Error::FolderOutside(t))?)
         }
         None => remembered.clone(),
     };
@@ -181,7 +180,7 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
         None => return Ok(Outcome::Ask { outside, folder: to.or_else(|| roots.first().cloned()) }),
     };
 
-    let mut paths = files.clone();
+    let mut originals_stay: Option<(usize, String)> = None;
     let mut roots_added = vec![];
     let mut force: HashSet<PathBuf> = HashSet::new();
     match how {
@@ -198,8 +197,12 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
         }
         Some(h @ (How::Copy | How::Move)) => {
             let dir = to.clone().expect("checked above");
-            for p in paths.iter_mut().filter(|p| !inside(p)) {
-                *p = copy_or_move(p, &dir, h == How::Move)?;
+            for p in paths.iter_mut().filter(|p| outside.contains(p)) {
+                let (to, stays) = copy_or_move(p, &dir, h == How::Move)?;
+                *p = to;
+                if let Some(e) = stays {
+                    originals_stay.get_or_insert((0, e)).0 += 1;
+                }
             }
             force.insert(dir);
         }
@@ -225,7 +228,15 @@ pub fn run(conn: &mut Connection, plan: &Plan) -> Result<Outcome, Error> {
         }
     }
     let new = library::add_to_album_listed(conn, id, &paths)?;
-    Ok(Outcome::Done { album: album_name, added: new.len(), album_id: id, new, made, roots_added })
+    Ok(Outcome::Done {
+        album: album_name,
+        added: new.len(),
+        album_id: id,
+        new,
+        made,
+        roots_added,
+        originals_stay,
+    })
 }
 
 /// What `Done` says to the user.
@@ -339,8 +350,10 @@ mod tests {
     #[test]
     fn move_takes_it_out_of_where_it_was() {
         let (_d, mut conn, lib, out) = setup("bring-move");
+        std::fs::write(out.join("shot.png.xmp"), "edits").unwrap();
         run(&mut conn, &plan("Shots", &[out.join("shot.png")], Some(How::Move), Some(&lib))).unwrap();
         assert!(!out.join("shot.png").exists() && lib.join("shot.png").exists());
+        assert!(!out.join("shot.png.xmp").exists() && lib.join("shot.png.xmp").exists());
         assert_eq!(names(&conn, "Shots"), ["shot.png"]);
     }
 
@@ -369,5 +382,63 @@ mod tests {
         // A folder outside the library to copy to.
         let r = run(&mut conn, &plan("A", &[out.join("shot.png")], Some(How::Copy), Some(&out)));
         assert!(matches!(r, Err(Error::FolderOutside(_))));
+    }
+
+    /// The library folder went to another disk, and a link to it is in its place.
+    fn moved_behind_a_link(d: &TempDir, lib: &Path) -> PathBuf {
+        let big = d.path().join("big");
+        std::fs::rename(lib, &big).unwrap();
+        std::os::unix::fs::symlink(&big, lib).unwrap();
+        big
+    }
+
+    /// The picture is in the library already: nothing is moved, and nothing removed.
+    #[test]
+    fn a_library_folder_reached_through_a_link_keeps_its_picture() {
+        let (d, mut conn, lib, out) = setup("bring-link");
+        let shots = lib.join("shots");
+        std::fs::create_dir(&shots).unwrap();
+        run(&mut conn, &plan("Trip", &[out.join("shot.png")], Some(How::Copy), Some(&shots))).unwrap();
+        let big = moved_behind_a_link(&d, &lib);
+        picture(&shots.join("s.png"), 7);
+        for given in [shots.join("s.png"), big.join("shots/s.png")] {
+            run(&mut conn, &plan("Trip", &[given], Some(How::Move), None)).unwrap();
+            assert!(big.join("shots/s.png").exists());
+        }
+        assert_eq!(names(&conn, "Trip"), ["s.png", "shot.png"]);
+        // From outside, into the linked folder, however it is spelled; kept as the library spells it.
+        for (n, to) in [&shots, &big.join("shots")].into_iter().enumerate() {
+            let file = out.join(format!("{n}.png"));
+            picture(&file, 20 + n as u8);
+            run(&mut conn, &plan("Trip", &[file], Some(How::Move), Some(to))).unwrap();
+            assert!(library::known(&conn, &shots.join(format!("{n}.png"))).unwrap());
+        }
+    }
+
+    /// Two scanned pages: one size, the same edges, different in the middle. Both are kept.
+    #[test]
+    fn pictures_that_only_look_alike_are_both_kept() {
+        let (_d, mut conn, lib, out) = setup("bring-alike");
+        let page = |path: &Path, ink: u8| {
+            let mut img = image::RgbImage::from_pixel(400, 400, image::Rgb([255; 3]));
+            img.put_pixel(200, 200, image::Rgb([ink; 3]));
+            img.save(path).unwrap();
+        };
+        page(&lib.join("page.bmp"), 1);
+        page(&out.join("page.bmp"), 2);
+        library::scan(&mut conn, true).unwrap();
+        let mine = std::fs::read(out.join("page.bmp")).unwrap();
+        let print = library::fingerprint(&out.join("page.bmp"), mine.len() as u64).unwrap();
+        assert_eq!(print, library::fingerprint(&lib.join("page.bmp"), mine.len() as u64).unwrap());
+        assert!(!library::has_same_picture(&conn, &out.join("page.bmp"), &print).unwrap());
+        assert!(library::has_same_picture(&conn, &lib.join("page.bmp"), &print).unwrap());
+
+        run(&mut conn, &plan("Pages", &[out.join("page.bmp")], Some(How::Move), Some(&lib))).unwrap();
+        assert!(std::fs::read(lib.join("page (2).bmp")).unwrap() == mine);
+        assert!(std::fs::read(lib.join("page.bmp")).unwrap() != mine);
+        // The very same picture again: the one there is used, and the original goes.
+        std::fs::write(out.join("page.bmp"), &mine).unwrap();
+        run(&mut conn, &plan("Pages", &[out.join("page.bmp")], Some(How::Move), Some(&lib))).unwrap();
+        assert!(!out.join("page.bmp").exists() && !lib.join("page (3).bmp").exists());
     }
 }

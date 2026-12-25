@@ -31,7 +31,8 @@ impl Opened {
             .default_height(700)
             .content(&toasts)
             .build();
-        let organiser = Organiser::new(conn.clone(), &window, &toasts);
+        let organiser =
+            Organiser::new(conn.clone(), library::Writer::start(library::default_path()), &window, &toasts);
         let view = LibraryView::new(&window, conn, &db, organiser);
         view.set_sort(library::Sort { by: library::SortBy::Name, reverse: false });
         let nav = adw::NavigationView::new();
@@ -55,6 +56,7 @@ impl Opened {
     /// Until GTK is done with what was asked of it, also after a change of the list.
     async fn a_moment(&self) {
         glib::timeout_future(A_MOMENT).await;
+        self.view.organiser.all_done().await;
         while self.view.has_list_just_changed() {
             glib::timeout_future(Duration::from_millis(100)).await;
         }
@@ -135,6 +137,7 @@ fn window_grid_actions_keep_to_their_pictures() {
         // A menu's action, while the menu is still in the grid.
         o.open_menu_on(&paths[3]);
         act("favourite");
+        view.organiser.all_done().await;
         assert!(o.is_favourite(&paths[3]));
         o.close_menu().await;
         // The list changes under an open menu: its picture is still the one.
@@ -148,6 +151,7 @@ fn window_grid_actions_keep_to_their_pictures() {
         o.close_menu().await;
         assert!(view.focused_path().is_some());
         act("favourite");
+        view.organiser.all_done().await;
         assert!(paths[4..].iter().all(|p| !o.is_favourite(p)));
         assert_eq!(view.target_paths(), Err(t!("marks.choose_first")));
 

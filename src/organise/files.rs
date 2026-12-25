@@ -4,6 +4,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
+use crate::fsx::Moved;
+use crate::xmp;
 use undo::Step;
 
 /// As long as the window may stand still without anybody taking it for stuck.
@@ -35,53 +37,47 @@ impl Organiser {
             else {
                 return;
             };
-            let jobs = targets.clone();
-            let d = dest.clone();
-            let results = gio::spawn_blocking(move || {
-                jobs.into_iter()
-                    .map(|from| {
-                        let to = d.join(from.file_name().unwrap_or_default());
-                        let r = if moving { fsx::move_file(&from, &to) } else { fsx::copy_new(&from, &to) };
-                        let r = r.map_err(|e| e.to_string());
-                        (from, to, r)
-                    })
-                    .collect::<Vec<_>>()
+            let roots = library::roots(&o.conn).unwrap_or_default();
+            let dest = library::path_in(&roots, &dest).unwrap_or(dest);
+            o.place_all(targets, dest, moving);
+        });
+    }
+
+    /// Copies or moves files into a folder (as the library spells it).
+    pub(super) fn place_all(self: &Rc<Self>, targets: Vec<PathBuf>, dest: PathBuf, moving: bool) {
+        self.run_to_end(|o| async move {
+            let (d, roots) = (dest.clone(), library::roots(&o.conn).unwrap_or_default());
+            let batch = gio::spawn_blocking(move || {
+                let mut batch = Batch::default();
+                for from in targets {
+                    let to = d.join(from.file_name().unwrap_or_default());
+                    batch.place(from, to, moving);
+                }
+                batch
             })
             .await
-            .unwrap_or_default();
-            let roots = library::roots(&o.conn).unwrap_or_default();
-            let mut moved = vec![];
-            let mut copies = vec![];
-            let mut errors = vec![];
-            for (from, to, r) in results {
-                match r {
-                    Ok(()) if moving => {
-                        if roots.iter().any(|r| to.starts_with(r)) {
-                            log_if_failed(library::moved(&o.conn, &from, &to));
-                        } else {
-                            // Out of the library: its marks are kept a while, in case it comes back.
-                            log_if_failed(library::mark_missing(&o.conn, std::slice::from_ref(&from)));
-                        }
-                        moved.push((from, to));
+            .unwrap_or_else(|_| Batch::stumbled());
+            let moved = batch.moved.clone();
+            let follow = move |c: &Connection| {
+                moved.iter().try_for_each(|(from, to)| {
+                    if roots.iter().any(|r| to.starts_with(r)) {
+                        library::moved(c, from, to)
+                    } else {
+                        // Out of the library: its marks are kept, in case it comes back.
+                        library::mark_missing(c, std::slice::from_ref(from))
                     }
-                    Ok(()) => copies.push(to),
-                    Err(e) => errors.push(e),
-                }
-            }
+                })
+            };
+            o.keep_up(follow).await;
             let folder = name_of(&dest);
-            let done = moved.len() + copies.len();
-            let text = batch_text(done, done + errors.len(), errors.first(), || {
+            let text = batch.text(|done| {
                 if moving {
                     t!("files.moved_to", pictures = count(done), folder = folder)
                 } else {
                     t!("files.copied_to", pictures = count(done), folder = folder)
                 }
             });
-            if moving {
-                o.files_moved(&text, moved);
-            } else {
-                o.finish(&text, (!copies.is_empty()).then_some(Step::Copied(copies)));
-            }
+            o.files_placed(&text, batch);
         });
     }
 
@@ -99,17 +95,21 @@ impl Organiser {
             if !ui::confirm(&window, &heading, &body, &t!("menu.trash"), ui::Return::Confirms).await {
                 return;
             }
-            let (removed, error) = in_a_blink_or_later(move || trash(targets)).await.unwrap_or_default();
             let Some(o) = weak.upgrade() else { return };
-            log_if_failed(library::mark_missing(&o.conn, &removed));
+            let _working = o.start_work();
+            let writer = o.writer.clone();
+            let done = in_a_blink_or_later(move || trash_all(targets, &writer)).await;
+            let Trashed { pictures, files, error } = done.unwrap_or_else(Trashed::stumbled);
+            o.write_due_sidecars();
             let text = match &error {
-                Some(e) => t!("files.trashed_error", pictures = which(&removed, removed.len()), error = e),
-                None => t!("files.trashed", pictures = which(&removed, removed.len())),
+                Some(e) => t!("files.trashed_error", pictures = which(&pictures, pictures.len()), error = e),
+                None => t!("files.trashed", pictures = which(&pictures, pictures.len())),
             };
-            o.finish(&text, (!removed.is_empty()).then(|| Step::Trashed(removed.clone())));
+            let any = !pictures.is_empty();
+            o.finish(&text, any.then_some(Step::Trashed(files)));
             o.changed(match error {
-                None => Change::Deleted(removed),
-                Some(_) => Change::Files { moved: vec![], removed },
+                None => Change::Deleted(pictures),
+                Some(_) => Change::Files { moved: vec![], removed: pictures },
             });
         });
     }
@@ -132,35 +132,47 @@ impl Organiser {
     pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let plan: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().filter_map(|p| crate::folder::repaired_name(&p).map(|to| (p, to))).collect();
-        let total = plan.len();
-        let (moved, error) = self.rename_files(plan);
-        let text = match (&error, moved.len()) {
-            (Some(e), 0) => t!("files.couldnt_repair", error = e),
-            (e, n) => batch_text(n, total, e.as_ref(), || tn!("files.repaired", n)),
-        };
-        self.files_moved(&text, moved);
+        self.rename_files(plan, |o, batch| {
+            let text = match (batch.errors.first(), batch.done()) {
+                (Some(e), 0) => t!("files.couldnt_repair", error = e),
+                _ => batch.text(|n| tn!("files.repaired", n)),
+            };
+            o.files_placed(&text, batch);
+        });
     }
 
-    /// Renames files where they are, the library's records with them: those renamed (from, to),
-    /// and the first error.
+    /// Renames files where they are, the library's records with them, then does what comes `after`.
     pub(super) fn rename_files(
-        &self,
+        self: &Rc<Self>,
         plan: Vec<(PathBuf, PathBuf)>,
-    ) -> (Vec<(PathBuf, PathBuf)>, Option<String>) {
-        let mut moved = vec![];
-        let mut error = None;
-        for (from, to) in plan {
-            match fsx::move_file(&from, &to) {
-                Ok(()) => {
-                    log_if_failed(library::moved(&self.conn, &from, &to));
-                    moved.push((from, to));
+        after: impl FnOnce(&Rc<Self>, Batch) + 'static,
+    ) {
+        self.run_to_end(|o| async move {
+            let batch = gio::spawn_blocking(move || {
+                let mut batch = Batch::default();
+                for (from, to) in plan {
+                    batch.place(from, to, true);
                 }
-                Err(e) => {
-                    error.get_or_insert(e.to_string());
-                }
-            }
+                batch
+            })
+            .await
+            .unwrap_or_else(|_| Batch::stumbled());
+            let moved = batch.moved.clone();
+            o.keep_up(move |c| moved.iter().try_for_each(|(from, to)| library::moved(c, from, to))).await;
+            after(&o, batch);
+        });
+    }
+
+    /// Brings the library's records up to what was done with the files. If that fails, the next
+    /// scan does it (it knows a file by its fingerprint): told, as marks may take a while to show.
+    pub(super) async fn keep_up(
+        self: &Rc<Self>,
+        change: impl FnOnce(&Connection) -> rusqlite::Result<()> + Send + 'static,
+    ) {
+        if let Err(e) = self.writer.run(change).await {
+            self.tell(&t!("marks.couldnt_save", error = e));
         }
-        (moved, error)
+        self.write_due_sidecars();
     }
 
     /// Says how a change went: with Undo when something was done (`step`), which it gives the id
@@ -175,29 +187,142 @@ impl Organiser {
         }
     }
 
-    /// Says how moving or renaming went, and the pages follow the files that moved.
-    pub(super) fn files_moved(self: &Rc<Self>, text: &str, moved: Vec<(PathBuf, PathBuf)>) {
-        if moved.is_empty() {
+    /// Says how copying, moving or renaming went, and the pages follow the files that moved.
+    pub(super) fn files_placed(self: &Rc<Self>, text: &str, batch: Batch) {
+        let Batch { moved, copies, .. } = batch;
+        if moved.is_empty() && copies.is_empty() {
             return self.tell(text);
         }
-        self.tell_done(text, Step::Moved(moved.clone()));
-        self.changed(Change::Files { moved, removed: vec![] });
+        self.tell_done(text, Step::Placed { moved: moved.clone(), copies });
+        if !moved.is_empty() {
+            self.changed(Change::Files { moved, removed: vec![] });
+        }
     }
 }
 
-/// Puts files in the trash: those that went, and the last error.
-fn trash(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Option<String>) {
-    let mut removed = vec![];
-    let mut error = None;
+/// Puts a picture in the desktop's trash, its sidecar with it, off the main thread (it may be in
+/// the middle of being turned). Gives the files that went there.
+pub(super) async fn trash(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
+    gio::spawn_blocking(move || trash_now(picture)).await.unwrap_or_else(|_| Err(t!("error.stumbled")))
+}
+
+fn trash_now(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
+    let _alone = fsx::change_files();
+    let trash = |p: &Path| gio::File::for_path(p).trash(gio::Cancellable::NONE);
+    trash(&picture).map_err(|e| e.to_string())?;
+    let sidecar = xmp::sidecar(&picture);
+    let mut gone = vec![picture];
+    if sidecar.is_file() && trash(&sidecar).is_ok() {
+        gone.push(sidecar);
+    }
+    Ok(gone)
+}
+
+/// What went in the trash.
+#[derive(Default)]
+struct Trashed {
+    pictures: Vec<PathBuf>,
+    /// Those and their sidecars.
+    files: Vec<PathBuf>,
+    /// The last error.
+    error: Option<String>,
+}
+
+impl Trashed {
+    fn stumbled() -> Trashed {
+        Trashed { error: Some(t!("error.stumbled")), ..Trashed::default() }
+    }
+}
+
+/// Puts pictures in the trash, their records in the library with them.
+fn trash_all(pictures: Vec<PathBuf>, library: &library::Writer) -> Trashed {
     #[cfg(test)]
     std::thread::sleep(std::time::Duration::from_millis(TRASH_TAKES.load(Ordering::Relaxed)));
-    for p in paths {
-        match gio::File::for_path(&p).trash(gio::Cancellable::NONE) {
-            Ok(()) => removed.push(p),
-            Err(e) => error = Some(e.to_string()),
+    let mut done = Trashed::default();
+    for picture in pictures {
+        match trash_now(picture.clone()) {
+            Ok(files) => {
+                done.files.extend(files);
+                done.pictures.push(picture);
+            }
+            Err(e) => done.error = Some(e),
         }
     }
-    (removed, error)
+    let gone = done.pictures.clone();
+    log_if_failed(library.run_and_wait(move |c| library::mark_missing(c, &gone)));
+    done
+}
+
+/// What became of files that were copied or moved, one after the other.
+#[derive(Default)]
+pub(super) struct Batch {
+    /// (from, to)
+    pub moved: Vec<(PathBuf, PathBuf)>,
+    /// The copies made: asked for, or because the original couldn't be removed.
+    pub copies: Vec<PathBuf>,
+    /// Why each original that should have gone is still there.
+    originals_stay: Vec<String>,
+    /// Why each file that didn't get anywhere didn't.
+    pub errors: Vec<String>,
+}
+
+impl Batch {
+    /// The thread that worked on the files ended in the middle.
+    pub fn stumbled() -> Batch {
+        Batch { errors: vec![t!("error.stumbled")], ..Batch::default() }
+    }
+
+    /// Copies or moves one file.
+    pub fn place(&mut self, from: PathBuf, to: PathBuf, moving: bool) {
+        if !moving {
+            match xmp::copy_picture(&from, &to) {
+                Ok(()) => self.copies.push(to),
+                Err(e) => self.errors.push(e.to_string()),
+            }
+            return;
+        }
+        match xmp::move_picture(&from, &to) {
+            Ok(Moved::Whole) => self.moved.push((from, to)),
+            Ok(Moved::OriginalStays(e)) => {
+                self.originals_stay.push(e.to_string());
+                self.copies.push(to);
+            }
+            Err(e) => self.errors.push(e.to_string()),
+        }
+    }
+
+    /// Puts copies in the trash; why one couldn't go there is one of the errors. Gives those that
+    /// went.
+    pub async fn trash_copies(&mut self, copies: &[PathBuf]) -> Vec<PathBuf> {
+        let mut gone = vec![];
+        for copy in copies {
+            match trash(copy.clone()).await {
+                Ok(_) => gone.push(copy.clone()),
+                Err(e) => self.errors.push(e),
+            }
+        }
+        gone
+    }
+
+    /// Every file in its new place.
+    pub fn arrived(&self) -> impl Iterator<Item = &PathBuf> {
+        self.moved.iter().map(|(_, to)| to).chain(&self.copies)
+    }
+
+    pub fn done(&self) -> usize {
+        self.moved.len() + self.copies.len()
+    }
+
+    /// What to say: `all` (given how many) when every file went, else the first error; and the
+    /// originals that are still there.
+    pub fn text(&self, all: impl FnOnce(usize) -> String) -> String {
+        let done = self.done();
+        let text = batch_text(done, done + self.errors.len(), self.errors.first(), || all(done));
+        match self.originals_stay.first() {
+            Some(e) => tn!("files.originals_stay", self.originals_stay.len(), text = text, error = e),
+            None => text,
+        }
+    }
 }
 
 /// Does `work` off the main thread. What is done in a blink is waited for, and nothing else happens
@@ -223,5 +348,46 @@ pub(super) fn batch_text(
     match error {
         None => all(),
         Some(e) => t!("files.partly_done", done = done, of = total, error = e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A copy that can't go to the trash (here: it is gone already) is told of.
+    #[test]
+    fn a_copy_that_isnt_trashed_is_told_of() {
+        let d = TempDir::new("batch-copies");
+        let copies = [d.path().join("gone.jpg")];
+        let mut batch = Batch::default();
+        let gone = glib::MainContext::new().block_on(batch.trash_copies(&copies));
+        assert_eq!((gone.len(), batch.errors.len()), (0, 1));
+    }
+
+    /// Moved off a write-protected card: a copy, not a failure, and the words say so.
+    #[test]
+    fn an_original_that_stays_is_told_of() {
+        let d = TempDir::new("batch");
+        let Some(other) = TempDir::on_another_disk("batch") else { return };
+        let card = other.path().join("card");
+        std::fs::create_dir(&card).unwrap();
+        std::fs::write(card.join("a.jpg"), "a").unwrap();
+        let protect = |on| {
+            let mode = if on { 0o555 } else { 0o755 };
+            std::fs::set_permissions(&card, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        protect(true);
+        if std::fs::File::create(card.join("root-may-write")).is_ok() {
+            return;
+        }
+        let to = d.path().join("a.jpg");
+        let mut b = Batch::default();
+        b.place(card.join("a.jpg"), to.clone(), true);
+        protect(false);
+        assert_eq!((b.moved.len(), &b.copies, b.errors.len()), (0, &vec![to], 0));
+        assert_ne!(b.text(|n| format!("{n} moved")), "1 moved");
     }
 }

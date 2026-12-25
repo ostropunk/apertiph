@@ -12,13 +12,14 @@ use crate::testutil::{TempDir, in_a_window};
 const COVERED: image::Rgb<u8> = image::Rgb([0, 0, 0]);
 
 /// Cropped to 60 × 40 at (30, 20), with the first ten columns of that covered.
-fn keep_edits(o: &Rc<Organiser>, path: &Path) {
+async fn keep_edits(o: &Rc<Organiser>, path: &Path) {
     let mut edits = Edits::new((300, 200));
     edits.crop = Some(Area { x: 30, y: 20, w: 60, h: 40 });
     let area = Rect { x: 0.0, y: 0.0, w: 40.0, h: 200.0 };
     edits.items = vec![Item::Hide { area, cover: Cover::Solid(Colour::BLACK) }];
     let saved = SavedEdits { svg: edits.to_svg(None), fingerprint: library::fingerprint_now(path) };
-    assert!(o.keep_edits(path, Some(saved)));
+    o.keep_edits(path, Some(saved), |is_kept| assert!(is_kept));
+    o.all_done().await;
 }
 
 #[track_caller]
@@ -73,7 +74,7 @@ fn window_organise_send_and_export_with_the_edits() {
         until(|| list.exists()).await;
         assert_eq!(sent(&list), [path.clone(), other.clone()]);
 
-        keep_edits(o, &path);
+        keep_edits(o, &path).await;
         o.send_to(vec![path.clone(), other.clone()]);
         until(|| list.exists()).await;
         let files = sent(&list);
@@ -87,7 +88,7 @@ fn window_organise_send_and_export_with_the_edits() {
         assert_eq!(std::fs::metadata(private).unwrap().permissions().mode() & 0o777, 0o700);
 
         // Export: as large, and at most 1280; a format that can't be written as another.
-        keep_edits(o, &other);
+        keep_edits(o, &other).await;
         let made = |name: &str| out.join(name);
         o.export_all(
             vec![

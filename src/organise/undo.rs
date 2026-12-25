@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
+use super::files::Batch;
 use super::*;
+use crate::fsx::Moved;
 
 /// The most changes kept.
 const KEEP: usize = 50;
@@ -40,11 +42,12 @@ pub(super) enum Step {
         album: i64,
         places: Vec<(PathBuf, i64)>,
     },
-    /// (from, to)
-    Moved(Vec<(PathBuf, PathBuf)>),
-    /// The copies made.
-    Copied(Vec<PathBuf>),
-    /// The pictures put in the trash.
+    /// Files put somewhere else: moved or renamed (from, to), and the copies made.
+    Placed {
+        moved: Vec<(PathBuf, PathBuf)>,
+        copies: Vec<PathBuf>,
+    },
+    /// The files put in the trash: pictures and their sidecars.
     Trashed(Vec<PathBuf>),
     /// The picture's quick edits before.
     Edited {
@@ -114,6 +117,7 @@ impl Organiser {
         let toast = toast(text).timeout(5).build();
         self.offer_undo(&toast, id);
         self.toast(toast);
+        self.notify_if_hidden(text);
         self.told_of.set(Some(id));
         id
     }
@@ -136,6 +140,7 @@ impl Organiser {
         } else {
             self.toast_after(toast);
         }
+        self.notify_if_hidden(&text);
     }
 
     /// Gives a toast the Undo of the change it is about.
@@ -149,12 +154,16 @@ impl Organiser {
         });
     }
 
-    /// Ctrl+Z: takes back the latest change.
+    /// Ctrl+Z: takes back the latest change. One of the library that is still being written (it may
+    /// have to wait for a scan) counts: this waits behind it, or it would take back the one before.
     pub fn undo_last(self: &Rc<Self>) {
-        match self.history.take_latest() {
-            Some(d) => self.take_back(d),
-            None => self.tell(&t!("undo.nothing")),
-        }
+        self.write(
+            |_| Ok(()),
+            |o, _| match o.history.take_latest() {
+                Some(d) => o.take_back(d),
+                None => o.tell(&t!("undo.nothing")),
+            },
+        );
     }
 
     /// A toast's Undo: takes back that change, if it hasn't been already.
@@ -170,145 +179,137 @@ impl Organiser {
     fn take_back(self: &Rc<Self>, d: Done) {
         let again = d.clone();
         let undone = t!("undo.undone", text = d.text);
-        let conn = &self.conn;
-        let changed = |r: rusqlite::Result<()>, paths: &[PathBuf]| match &r {
-            Ok(()) => {
-                self.tell(&undone);
-                self.changed(Change::Undone { moved: vec![], paths: paths.to_vec(), from_trash: false });
-            }
-            Err(e) => {
-                if is_locked(e) {
-                    self.history.put_back(again.clone());
+        // The library as it was: written by `change`, for the pictures at `paths`.
+        type Write = Box<dyn FnOnce(&Connection) -> rusqlite::Result<()> + Send>;
+        let done = {
+            let (undone, again) = (undone.clone(), again.clone());
+            move |o: &Rc<Self>, r: rusqlite::Result<()>, paths: Vec<PathBuf>| match r {
+                Ok(()) => {
+                    o.tell(&undone);
+                    o.changed(Change::Undone { moved: vec![], paths, from_trash: false });
                 }
-                self.tell(&t!("undo.couldnt", error = e));
+                Err(e) => {
+                    if is_locked(&e) {
+                        o.history.put_back(again);
+                    }
+                    o.tell(&t!("undo.couldnt", error = e));
+                }
             }
         };
         // What the sidecars have too.
-        let marks = |r: rusqlite::Result<()>, paths: &[PathBuf]| {
-            let is_done = r.is_ok();
-            changed(r, paths);
-            if is_done {
-                self.write_sidecars(paths, None);
-            }
+        let marks = |change: Write, paths: Vec<PathBuf>| {
+            let (done, shown) = (done.clone(), paths.clone());
+            self.write_marks(paths, change, move |o, r| {
+                done(o, r, shown);
+                None
+            })
         };
         match d.step {
             Step::Rotate { files, by } => self.turn_quietly(files, 4 - by, undone),
             Step::Rating(before) => {
-                let r = by_value(&before)
-                    .iter()
-                    .try_for_each(|(n, paths)| library::set_rating(conn, paths, *n).map(|_| ()));
-                marks(r, &paths_of(before));
+                let paths = paths_of(&before);
+                let put_back = move |c: &Connection| {
+                    by_value(&before)
+                        .iter()
+                        .try_for_each(|(n, paths)| library::set_rating(c, paths, *n).map(drop))
+                };
+                marks(Box::new(put_back), paths);
             }
             Step::Favourite(before) => {
-                let r = by_value(&before)
-                    .iter()
-                    .try_for_each(|(on, paths)| library::set_favourite(conn, paths, *on).map(|_| ()));
-                marks(r, &paths_of(before));
+                let paths = paths_of(&before);
+                let put_back = move |c: &Connection| {
+                    by_value(&before)
+                        .iter()
+                        .try_for_each(|(on, paths)| library::set_favourite(c, paths, *on).map(drop))
+                };
+                marks(Box::new(put_back), paths);
             }
             Step::Tagged { name, paths } => {
-                let r = library::remove_tag(conn, &paths, &name).map(|_| ());
-                marks(r, &paths);
+                let tagged = paths.clone();
+                marks(Box::new(move |c| library::remove_tag(c, &tagged, &name).map(drop)), paths);
             }
             Step::Untagged { name, paths } => {
-                let r = library::add_tag(conn, &paths, &name).map(|_| ());
-                marks(r, &paths);
+                let untagged = paths.clone();
+                marks(Box::new(move |c| library::add_tag(c, &untagged, &name).map(drop)), paths);
             }
             Step::IntoAlbum { album, paths, made } => {
-                let r = library::remove_from_album(conn, album, &paths).and_then(|_| {
+                let take_out = move |c: &Connection| {
+                    library::remove_from_album(c, album, &paths)?;
                     // An album made for these pictures goes with them.
-                    let empty = library::albums(conn)?.iter().any(|a| a.id == album && a.count == 0);
-                    if made && empty { library::delete_album(conn, album) } else { Ok(()) }
-                });
-                changed(r, &[]);
+                    let empty = library::albums(c)?.iter().any(|a| a.id == album && a.count == 0);
+                    if made && empty { library::delete_album(c, album) } else { Ok(()) }
+                };
+                self.write(take_out, move |o, r| done(o, r, vec![]));
             }
             Step::OutOfAlbum { album, places } => {
-                let r = library::put_back_in_album(conn, album, &places);
-                changed(r, &paths_of(places));
+                let paths = paths_of(&places);
+                let put_back = move |c: &Connection| library::put_back_in_album(c, album, &places);
+                self.write(put_back, move |o, r| done(o, r, paths));
             }
-            Step::Moved(pairs) => self.move_back(pairs, undone),
-            Step::Copied(copies) => self.trash_quietly(copies, undone),
+            Step::Placed { moved, copies } => self.unplace(moved, copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
-            Step::Edited { path, before } => match self.set_edits(&path, before.as_ref()) {
-                Ok(true) => self.tell(&undone),
-                Err(e) if is_locked(&e) => self.history.put_back(again.clone()),
+            Step::Edited { path, before } => self.set_edits(&path, before, move |o, r| match r {
+                Ok(Some(_)) => o.tell(&undone),
+                Err(e) if is_locked(&e) => o.history.put_back(again),
                 _ => {}
-            },
+            }),
         }
     }
 
     /// Moves files back where they were (renamed or moved), the library's records with them.
-    fn move_back(self: &Rc<Self>, pairs: Vec<(PathBuf, PathBuf)>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let back: Vec<(PathBuf, PathBuf)> =
-                pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
-            let work = back.clone();
-            let results = gio::spawn_blocking(move || {
-                work.into_iter()
-                    .map(|(from, to)| {
-                        if to.exists() {
-                            return Err(t!("undo.there_again", name = name_of(&to)));
-                        }
-                        fsx::move_file(&from, &to).map_err(|e| e.to_string())
-                    })
-                    .collect::<Vec<_>>()
+    /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
+    fn unplace(self: &Rc<Self>, moved: Vec<(PathBuf, PathBuf)>, copies: Vec<PathBuf>, undone: String) {
+        self.run_to_end(|o| async move {
+            let mut back = gio::spawn_blocking(move || {
+                let mut back = Batch::default();
+                for (from, to) in moved {
+                    if fsx::name_taken(&from) {
+                        back.errors.push(t!("undo.there_again", name = name_of(&from)));
+                    } else {
+                        back.place(to, from, true);
+                    }
+                }
+                back
             })
             .await
-            .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
-            let mut moved = vec![];
-            let mut error = None;
-            for ((from, to), r) in back.into_iter().zip(results) {
-                match r {
-                    Ok(()) => {
-                        log_if_failed(library::moved(&o.conn, &from, &to));
-                        // Moved out of the library before: its record waits as missing.
-                        log_if_failed(library::came_back(&o.conn, std::slice::from_ref(&to)));
-                        moved.push((from, to));
-                    }
-                    Err(e) => error = Some(e),
+            .unwrap_or_else(|_| Batch::stumbled());
+            let removed = back.trash_copies(&copies).await;
+            let (moved, gone) = (back.moved.clone(), removed.clone());
+            let follow = move |c: &Connection| {
+                for (from, to) in &moved {
+                    library::moved(c, from, to)?;
+                    // Moved out of the library before: its record waits as missing.
+                    library::came_back(c, std::slice::from_ref(to))?;
                 }
-            }
-            match error {
+                library::mark_missing(c, &gone)
+            };
+            o.keep_up(follow).await;
+            let undone = if copies.is_empty() { undone } else { t!("undo.copies_in_trash", text = undone) };
+            match back.errors.first() {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
-                None => o.tell(&undone),
+                None => o.tell(&back.text(|_| undone)),
             }
-            let paths = moved.iter().map(|(_, to)| to.clone()).collect();
-            o.changed(Change::Undone { moved, paths, from_trash: false });
-        });
-    }
-
-    /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
-    fn trash_quietly(self: &Rc<Self>, copies: Vec<PathBuf>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let mut removed = vec![];
-            for p in copies {
-                if gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await.is_ok() {
-                    removed.push(p);
-                }
+            let paths = back.moved.iter().map(|(_, to)| to.clone()).collect();
+            if !removed.is_empty() {
+                o.changed(Change::Files { moved: vec![], removed });
             }
-            let Some(o) = weak.upgrade() else { return };
-            log_if_failed(library::mark_missing(&o.conn, &removed));
-            o.tell(&t!("undo.copies_in_trash", text = undone));
-            o.changed(Change::Files { moved: vec![], removed });
+            o.changed(Change::Undone { moved: back.moved, paths, from_trash: false });
         });
     }
 
     /// Pictures back from the trash, where they were.
     fn restore(self: &Rc<Self>, paths: Vec<PathBuf>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let work = paths.clone();
             let results = gio::spawn_blocking(move || {
                 work.iter().map(|p| restore_from(&trash_dirs(p), p)).collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
             let back: Vec<PathBuf> =
                 paths.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
-            log_if_failed(library::came_back(&o.conn, &back));
+            let there = back.clone();
+            o.keep_up(move |c| library::came_back(c, &there)).await;
             match results.into_iter().find_map(|r| r.err()) {
                 Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
                 None => o.tell(&undone),
@@ -324,6 +325,10 @@ fn is_locked(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked))
 }
 
+fn paths_of<V>(before: &[(PathBuf, V)]) -> Vec<PathBuf> {
+    before.iter().map(|(p, _)| p.clone()).collect()
+}
+
 /// The pictures by the value they had: one write a value, not one a picture.
 fn by_value<V: Ord + Copy>(before: &[(PathBuf, V)]) -> std::collections::BTreeMap<V, Vec<PathBuf>> {
     let mut out = std::collections::BTreeMap::<V, Vec<PathBuf>>::new();
@@ -331,10 +336,6 @@ fn by_value<V: Ord + Copy>(before: &[(PathBuf, V)]) -> std::collections::BTreeMa
         out.entry(*v).or_default().push(p.clone());
     }
     out
-}
-
-fn paths_of<V>(before: Vec<(PathBuf, V)>) -> Vec<PathBuf> {
-    before.into_iter().map(|(p, _)| p).collect()
 }
 
 /// The trash folders a file may have gone to: the home trash, and the trash at the top of
@@ -356,7 +357,7 @@ fn trash_dirs(path: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
 /// Puts `path` back from the trash: its newest entry in `dirs` (each a trash folder, and the top
 /// its entries' paths are relative to, None for absolute paths).
 fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), String> {
-    if path.exists() {
+    if fsx::name_taken(path) {
         return Err(t!("undo.there_again", name = name_of(path)));
     }
     let mut best: Option<(String, PathBuf, PathBuf)> = None; // (deleted when, info, file)
@@ -386,8 +387,13 @@ fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), 
         }
     }
     let (_, info, file) = best.ok_or_else(|| t!("undo.not_in_trash", name = name_of(path)))?;
-    std::fs::rename(&file, path).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(info);
+    match fsx::move_file(&file, path).map_err(|e| e.to_string())? {
+        Moved::Whole => {
+            let _ = std::fs::remove_file(info);
+        }
+        // It is back, and in the trash too.
+        Moved::OriginalStays(_) => {}
+    }
     Ok(())
 }
 
@@ -441,7 +447,7 @@ mod tests {
             let toasts = adw::ToastOverlay::new();
             let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
             let conn = Rc::new(library::open_in_memory().unwrap());
-            let o = Organiser::new(conn, &window, &toasts);
+            let o = Organiser::new(conn, library::Writer::start(library::default_path()), &window, &toasts);
             let up =
                 || o.toasts_up.borrow().iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
             let first = o.tell_done("first", Step::Trashed(vec![]));
@@ -454,58 +460,66 @@ mod tests {
         });
     }
 
+    /// The library at `db`, with one picture of 8 × 8, and an organiser for it.
+    fn with_a_picture(app: &adw::Application, d: &TempDir, db: &Path) -> (Rc<Organiser>, PathBuf) {
+        let path = d.path().canonicalize().unwrap().join("a.png");
+        image::RgbImage::new(8, 8).save(&path).unwrap();
+        let conn = library::open(db).unwrap();
+        library::add_root(&conn, path.parent().unwrap()).unwrap();
+        library::scan_with(&conn, true, &Default::default()).unwrap();
+        let toasts = adw::ToastOverlay::new();
+        let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
+        let reading = Rc::new(library::open_to_read(db).unwrap());
+        (Organiser::new(reading, library::Writer::start(db.to_path_buf()), &window, &toasts), path)
+    }
+
     /// Another program has the library locked: Undo says so, and can be asked for again. What only
-    /// follows the files is in the log.
+    /// follows the files is told.
     #[test]
     fn window_undo_that_failed_can_be_tried_again() {
         crate::testutil::in_a_window(async |app| {
             let d = TempDir::new("undo-locked");
-            let path = d.path().canonicalize().unwrap().join("a.png");
-            image::RgbImage::new(8, 8).save(&path).unwrap();
             let db = d.path().join("lib/library.db");
-            let conn = library::open(&db).unwrap();
-            library::add_root(&conn, path.parent().unwrap()).unwrap();
-            library::scan_with(&conn, true, &Default::default()).unwrap();
+            let (o, path) = with_a_picture(app, &d, &db);
             let other = library::open(&db).unwrap();
-            conn.pragma_update(None, "busy_timeout", 10).unwrap();
-            let toasts = adw::ToastOverlay::new();
-            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-            let o = Organiser::new(Rc::new(conn), &window, &toasts);
-            let paths = vec![path.clone()];
+            let less_patient = |c: &Connection| c.pragma_update(None, "busy_timeout", 10);
+            o.writer.run(less_patient).await.unwrap();
             let rating = || library::marks(&o.conn, &path).unwrap().unwrap().rating;
             let svg = crate::edits::Edits::new((8, 8)).to_svg(None);
             let edits = library::SavedEdits { svg, fingerprint: String::new() };
-            library::set_rating(&o.conn, &paths, 4).unwrap();
+            library::set_rating(&other, std::slice::from_ref(&path), 4).unwrap();
             o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
-            assert!(o.keep_edits(&path, Some(edits)));
+            o.keep_edits(&path, Some(edits), |is_kept| assert!(is_kept));
+            o.all_done().await;
             o.tell_done("in the trash", Step::Trashed(vec![]));
 
             other.execute_batch("BEGIN IMMEDIATE").unwrap();
             let edited = o.history.done.borrow()[1].id;
             o.undo_id(edited);
+            o.all_done().await;
             let ids = || o.history.done.borrow().iter().map(|d| d.id).collect::<Vec<_>>();
             assert_eq!(ids(), [1, 2, 3], "where it was");
             o.history.take_latest();
             o.undo_last();
+            o.all_done().await;
             o.undo_id(1);
+            o.all_done().await;
             assert_eq!((ids(), rating()), (vec![1, 2], 4));
-            let logged = Rc::new(Cell::new(0));
-            let count = logged.clone();
-            let handler =
-                glib::log_set_handler(Some("snaps"), glib::LogLevels::LEVEL_WARNING, false, false, {
-                    let count = glib::thread_guard::ThreadGuard::new(count);
-                    move |_, _, _| count.get_ref().set(count.get_ref().get() + 1)
-                });
             let to = path.with_file_name("b.png");
-            let (moved, error) = o.rename_files(vec![(path.clone(), to.clone())]);
-            assert!(moved.len() == 1 && error.is_none() && logged.get() == 1);
-            glib::log_remove_handler(Some("snaps"), handler);
+            let moved = Rc::new(Cell::new(0));
+            let m = moved.clone();
+            o.rename_files(vec![(path.clone(), to.clone())], move |_, batch| m.set(batch.moved.len()));
+            o.all_done().await;
+            assert_eq!(moved.get(), 1);
+            assert_eq!(o.toasts_up.borrow().len(), 1, "that the library doesn't know it yet");
             std::fs::rename(&to, &path).unwrap();
 
             other.execute_batch("COMMIT").unwrap();
             o.undo_last();
+            o.all_done().await;
             assert!(library::edits(&o.conn, &path).unwrap().is_none());
             o.undo_last();
+            o.all_done().await;
             assert_eq!((ids().len(), rating()), (0, 0));
         });
     }
@@ -515,34 +529,27 @@ mod tests {
     fn window_undo_that_never_works_is_dropped() {
         crate::testutil::in_a_window(async |app| {
             let d = TempDir::new("undo-never");
-            let path = d.path().canonicalize().unwrap().join("a.png");
-            image::RgbImage::new(8, 8).save(&path).unwrap();
-            let conn = library::open(&d.path().join("lib/library.db")).unwrap();
-            library::add_root(&conn, path.parent().unwrap()).unwrap();
-            library::scan_with(&conn, true, &Default::default()).unwrap();
-            let toasts = adw::ToastOverlay::new();
-            let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-            let o = Organiser::new(Rc::new(conn), &window, &toasts);
+            let db = d.path().join("lib/library.db");
+            let (o, path) = with_a_picture(app, &d, &db);
+            let conn = library::open(&db).unwrap();
             let rating = || library::marks(&o.conn, &path).unwrap().unwrap().rating;
             let left = || o.history.done.borrow().len();
-            library::set_rating(&o.conn, std::slice::from_ref(&path), 4).unwrap();
+            library::set_rating(&conn, std::slice::from_ref(&path), 4).unwrap();
             o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
             // Its album is gone.
             o.tell_done("out", Step::OutOfAlbum { album: 77, places: vec![(path.clone(), 1)] });
             // The library can't keep edits any more.
             o.tell_done("edited", Step::Edited { path: path.clone(), before: None });
-            o.conn
-                .execute_batch(
-                    "INSERT INTO edits (picture, svg, fingerprint) SELECT id, '', '' FROM pictures;
-                     CREATE TRIGGER broken BEFORE DELETE ON edits BEGIN SELECT RAISE(ABORT, 'broken'); END;",
-                )
-                .unwrap();
-            o.undo_last();
-            assert_eq!((left(), rating()), (2, 4));
-            o.undo_last();
-            assert_eq!((left(), rating()), (1, 4));
-            o.undo_last();
-            assert_eq!((left(), rating()), (0, 0));
+            conn.execute_batch(
+                "INSERT INTO edits (picture, svg, fingerprint) SELECT id, '', '' FROM pictures;
+                 CREATE TRIGGER broken BEFORE DELETE ON edits BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+            )
+            .unwrap();
+            for so_far in [(2, 4), (1, 4), (0, 0)] {
+                o.undo_last();
+                o.all_done().await;
+                assert_eq!((left(), rating()), so_far);
+            }
         });
     }
 
@@ -553,6 +560,51 @@ mod tests {
             (0..KEEP + 2).map(|i| history.add(&i.to_string(), Step::Trashed(vec![]))).collect();
         assert!(history.text_of(ids[1]).is_none());
         assert_eq!(history.text_of(ids[2]).as_deref(), Some("2"));
+    }
+
+    /// A picture goes to the trash with its sidecar, when nothing else changes files, and both come
+    /// back. (In a process of its own, with a home and so a trash of its own.)
+    #[test]
+    fn a_sidecar_goes_to_the_trash_and_back_with_its_picture() {
+        let d = TempDir::new("trash-home");
+        if std::env::var_os("SNAPS_TEST_TRASH").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "organise::undo::tests::a_sidecar_goes_to_the_trash_and_back_with_its_picture",
+                ])
+                .env("SNAPS_TEST_TRASH", "1")
+                .env("HOME", d.path())
+                .env("XDG_DATA_HOME", d.path().join("data"))
+                .env("GIO_USE_VFS", "local")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        assert_eq!(glib::user_data_dir(), home, "never the user's own trash");
+        std::fs::create_dir_all(&home).unwrap();
+        let folder = home.parent().unwrap().join("Pictures");
+        std::fs::create_dir(&folder).unwrap();
+        let picture = folder.join("a.cr2");
+        let files = [picture.clone(), crate::xmp::sidecar(&picture)];
+        for file in &files {
+            std::fs::write(file, "x").unwrap();
+        }
+        let changing = fsx::change_files();
+        let given = picture.clone();
+        let trashing =
+            std::thread::spawn(move || glib::MainContext::new().block_on(super::files::trash(given)));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(picture.exists(), "trashed in the middle of another change");
+        drop(changing);
+        assert_eq!(trashing.join().unwrap().unwrap(), files);
+        assert!(files.iter().all(|file| !file.exists()));
+        for file in &files {
+            restore_from(&trash_dirs(file), file).unwrap();
+        }
+        assert!(files.iter().all(|file| file.exists()));
     }
 
     #[test]

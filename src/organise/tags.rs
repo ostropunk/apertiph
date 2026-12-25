@@ -5,13 +5,45 @@ use super::*;
 /// The tags on other pictures offered at most; how many more there are is said.
 const OTHERS_SHOWN: usize = 40;
 
+/// Shows the dialog's tags as they are now.
+fn refill(fill: &Refill) {
+    if let Some(f) = fill.borrow().as_ref() {
+        f();
+    }
+}
+
 impl Organiser {
-    /// Tagging `targets` with `name`: those without it get it (None: all have it already).
-    fn tag_step(&self, targets: &[PathBuf], name: &str) -> Option<undo::Step> {
-        let name = library::clean_name(name)?;
-        let had = library::with_tag(&self.conn, targets, &name).unwrap_or_default();
-        let paths: Vec<PathBuf> = targets.iter().filter(|p| !had.contains(p)).cloned().collect();
-        (!paths.is_empty()).then_some(undo::Step::Tagged { name, paths })
+    /// Tags `targets` with `name`, then runs `after`.
+    fn tag(self: &Rc<Self>, targets: Vec<PathBuf>, name: &str, after: impl FnOnce() + 'static) {
+        let Some(name) = library::clean_name(name) else { return };
+        let (paths, tag) = (targets.clone(), name.clone());
+        let change = move |c: &Connection| {
+            // Undo takes it from those that didn't have it (None: all did).
+            let had = library::with_tag(c, &paths, &tag)?;
+            let new: Vec<PathBuf> = paths.iter().filter(|p| !had.contains(p)).cloned().collect();
+            let n = library::add_tag(c, &paths, &tag)?;
+            Ok((n, (!new.is_empty()).then_some(undo::Step::Tagged { name: tag, paths: new })))
+        };
+        let shown = targets.clone();
+        self.write_marks(targets, change, move |o, r| {
+            let id = o.report(r, |k| t!("tags.tagged", name = name, pictures = which(&shown, k)));
+            after();
+            id
+        });
+    }
+
+    fn untag(self: &Rc<Self>, targets: Vec<PathBuf>, name: &str, after: impl FnOnce() + 'static) {
+        let (paths, tag, name) = (targets.clone(), name.to_string(), name.to_string());
+        let change = move |c: &Connection| {
+            let had = library::with_tag(c, &paths, &tag)?;
+            let n = library::remove_tag(c, &paths, &tag)?;
+            Ok((n, (!had.is_empty()).then_some(undo::Step::Untagged { name: tag, paths: had })))
+        };
+        self.write_marks(targets, change, move |o, r| {
+            let id = o.report(r, |_| t!("tags.removed", name = name));
+            after();
+            id
+        });
     }
 
     pub(super) fn tags_dialog(self: &Rc<Self>, targets: Vec<PathBuf>) {
@@ -66,14 +98,8 @@ impl Organiser {
                 let (w, f, t, tag) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), tag.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
-                    let had = library::with_tag(&o.conn, &t, &tag).unwrap_or_default();
-                    let step =
-                        (!had.is_empty()).then(|| undo::Step::Untagged { name: tag.clone(), paths: had });
-                    let r = library::remove_tag(&o.conn, &t, &tag);
-                    o.report(r, &t, step, |_| t!("tags.removed", name = tag));
-                    if let Some(f) = f.borrow().as_ref() {
-                        f();
-                    }
+                    let f = f.clone();
+                    o.untag(t.clone(), &tag, move || refill(&f));
                 });
                 row.add_suffix(&b);
                 on.add(&row);
@@ -102,12 +128,8 @@ impl Organiser {
                 let (w, f, tg, name) = (Rc::downgrade(&o), f2.clone(), targets2.clone(), t.name.clone());
                 b.connect_clicked(move |_| {
                     let Some(o) = w.upgrade() else { return };
-                    let step = o.tag_step(&tg, &name);
-                    let r = library::add_tag(&o.conn, &tg, &name);
-                    o.report(r, &tg, step, |k| t!("tags.tagged", name = name, pictures = count(k)));
-                    if let Some(f) = f.borrow().as_ref() {
-                        f();
-                    }
+                    let f = f.clone();
+                    o.tag(tg.clone(), &name, move || refill(&f));
                 });
                 other.add(&row);
                 rows.borrow_mut().push(row);
@@ -118,9 +140,7 @@ impl Organiser {
                 rows.borrow_mut().push(row);
             }
         }));
-        if let Some(f) = fill.borrow().as_ref() {
-            f();
-        }
+        refill(&fill);
         let (weak, f) = (Rc::downgrade(self), fill.clone());
         entry.connect_apply(move |e| {
             let Some(o) = weak.upgrade() else { return };
@@ -128,15 +148,9 @@ impl Organiser {
             if library::clean_name(&text).is_none() {
                 return;
             }
-            let step = o.tag_step(&targets, &text);
-            let r = library::add_tag(&o.conn, &targets, &text);
-            o.report(r, &targets, step, |k| {
-                t!("tags.tagged", name = library::clean_name(&text).unwrap_or_default(), pictures = count(k))
-            });
+            let f = f.clone();
+            o.tag(targets.clone(), &text, move || refill(&f));
             e.set_text("");
-            if let Some(f) = f.borrow().as_ref() {
-                f();
-            }
         });
         dialog.present(Some(&self.window));
         entry.grab_focus();

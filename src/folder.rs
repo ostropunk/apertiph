@@ -48,10 +48,7 @@ pub fn repaired_name(path: &Path) -> Option<PathBuf> {
 /// The format a file's first bytes say, if it is one Snaps reads (by the image crate: HEIC and
 /// AVIF are `heif::kind`).
 pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
-    use std::io::Read;
-    let mut head = [0u8; 32];
-    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let f = image::guess_format(&head[..n]).ok()?;
+    let f = image::guess_format(&crate::fsx::first_bytes::<32>(path)?).ok()?;
     crate::decode::reads(f).then_some(f)
 }
 
@@ -65,7 +62,7 @@ pub fn pictures_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| is_picture(p) && !is_hidden(p) && p.is_file())
+        .filter(|p| !is_hidden(p) && p.is_file() && is_picture(p))
         .collect();
     sort_naturally(&mut files, |p| name_of(p));
     Ok(files)
@@ -209,6 +206,31 @@ mod tests {
         std::fs::write(d.path().join("fine.JPG"), &jpeg).unwrap();
         assert_eq!(repaired_name(&d.path().join("fine.JPG")), None);
         assert_eq!(repaired_name(&d.path().join("README")), None);
+    }
+
+    /// A pipe is no picture, and nothing waits for what may never be written to it.
+    #[test]
+    fn a_pipe_in_the_folder_holds_nothing_up() {
+        let d = TempDir::new("pipe");
+        std::fs::write(d.path().join("a.png"), b"x").unwrap();
+        for name in ["pipe", ".hidden", "pipe.png"] {
+            let made = std::process::Command::new("mkfifo").arg(d.path().join(name)).status().unwrap();
+            assert!(made.success());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = d.path().to_path_buf();
+        std::thread::spawn(move || {
+            let listed = pictures_in(&dir).unwrap();
+            let pipe = dir.join("pipe");
+            let kinds = (is_picture(&pipe), crate::heif::kind(&pipe), repaired_name(&pipe));
+            let mut conn = crate::library::open(&dir.join("library/library.db")).unwrap();
+            crate::library::add_root(&conn, &dir).unwrap();
+            let added = crate::library::scan(&mut conn, true).unwrap().added;
+            tx.send((listed, kinds, added)).unwrap();
+        });
+        let (listed, kinds, added) = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("held up");
+        assert_eq!(listed, [d.path().join("a.png")]);
+        assert_eq!((kinds, added), ((false, None, None), 1));
     }
 
     #[test]

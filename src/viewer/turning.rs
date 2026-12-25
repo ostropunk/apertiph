@@ -91,7 +91,7 @@ impl Viewer {
     }
 
     /// The file gets the turns on screen.
-    pub(super) fn flush_turns(self: &Rc<Self>) {
+    pub fn flush_turns(self: &Rc<Self>) {
         self.stop_turn_timer();
         let t = &self.turns;
         let n = t.pending.get();

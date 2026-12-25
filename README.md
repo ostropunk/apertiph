@@ -40,8 +40,9 @@ the two rotate buttons at the left of the header bar). A
 camera's orientation tag counts: a picture rotates from the way it is shown. Nothing is lost:
 JPEG is rotated losslessly (libjpeg-turbo moves its blocks; a picture whose size isn't a whole
 number of blocks loses a strip of a few pixels at one edge, and Snaps says so); PNG, lossless
-WebP and BMP have their pixels saved rotated, keeping their other data; lossy WebP and TIFF get
-only their orientation tag changed, which some apps ignore. GIF and the rest rotate on screen only.
+WebP and BMP (not the rare compressed ones) have their pixels saved rotated, keeping their other
+data; lossy WebP and TIFF, every page of it, get only their orientation tag changed, which some apps
+ignore. What another program put behind the picture in its file stays there. GIF and the rest rotate on screen only.
 Pictures holding a second picture or a video (motion photos, depth maps) aren't rotated.
 
 | Key | Does |
@@ -183,9 +184,11 @@ in `~/.local/share/snaps/languages/<code>.toml`: see [data/languages/README.md](
 **Export Library…** (or `snaps export FILE`) writes them to one TOML file; **Import Library…** (or
 `snaps import FILE`) adds them to a library again, on this computer or another. Pictures are found
 by their path, else by their fingerprint, so files moved or renamed since are still found. **Write
-XMP Sidecars** (☰, off by default) also writes each picture's rating and tags to `NAME.xmp` next
+XMP Sidecars** (☰, off by default) also writes each picture's rating and tags to `NAME.EXT.xmp` next
 to it when you change them, where darktable, digiKam and others read them; a sidecar that is
 already there (darktable's, say) keeps everything else in it.
+Whoever wrote it, a sidecar goes with its picture when Snaps renames, moves, copies, imports or
+trashes that, and back with Undo.
 
 ## Build
 
@@ -227,6 +230,9 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   pictures into albums, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
   `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
+- `tests/closing.sh`: closing the window while there is work to finish, and undo while there is, in
+  a window on GTK's broadway backend: nothing shows on the desktop. `cargo test` leaves this out, so
+  run both before each commit, as the CI does.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes

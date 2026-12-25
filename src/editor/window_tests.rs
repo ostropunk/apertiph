@@ -13,7 +13,8 @@ pub async fn open(app: &adw::Application, folder: &Path, size: (u32, u32)) -> (R
     let (toasts, nav) = (adw::ToastOverlay::new(), adw::NavigationView::new());
     toasts.set_child(Some(&nav));
     let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-    let organiser = Organiser::new(conn.clone(), &window, &toasts);
+    let organiser =
+        Organiser::new(conn.clone(), library::Writer::start(library::default_path()), &window, &toasts);
     let editor = Editor::new(&window, &nav, conn, organiser);
     // As window.rs does.
     let weak = Rc::downgrade(&editor);
@@ -332,6 +333,8 @@ fn find_all(widget: &gtk::Widget, found: &mut dyn FnMut(&gtk::Widget)) {
 impl Editor {
     /// Opens a picture and waits until it shows.
     async fn open_to_the_end(self: &Rc<Self>, path: &Path) {
+        // The one before may still be on its way out.
+        self.organiser.all_done().await;
         for _ in 0..500 {
             if !self.showing() && self.open.borrow().is_none() {
                 self.open(path.to_path_buf());

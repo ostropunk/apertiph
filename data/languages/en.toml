@@ -125,6 +125,7 @@ title_many = "Tags of {pictures}"
 title_one = "Tags of “{name}”"
 
 [files]
+changed_meanwhile = "it was moved or changed meanwhile"
 copied_to = "{pictures} copied to “{folder}”"
 copy_here = "Copy Here"
 copy_title = "Copy {pictures} to…"
@@ -134,12 +135,16 @@ misnamed = { one = "{count} picture lacks its file ending", other = "{count} pic
 move_here = "Move Here"
 move_title = "Move {pictures} to…"
 moved_to = "{pictures} moved to “{folder}”"
+not_the_same = "“{name}” and its copy aren't the same"
+originals_stay = { one = "{text}; {count} original is still there: {error}", other = "{text}; {count} originals are still there: {error}" }
 partly_done = "{done} of {of} done; {error}"
+relative_link = "“{name}” is a link that would lead nowhere from there: it stays where it is"
 rename = "Rename"
 rename_title = "Rename “{name}”"
 renamed = "Renamed to “{name}”"
 repair = "Repair"
 repaired = { one = "Repaired the name of {count} picture", other = "Repaired the names of {count} pictures" }
+same_file = "it is the same file"
 there_already = "“{name}” is there already"
 trash_body = { one = "You can get it back from the trash.", other = "You can get them back from the trash." }
 trash_many = { one = "Move {count} picture to the trash?", other = "Move {count} pictures to the trash?" }
@@ -224,7 +229,7 @@ couldnt_open = "Couldn't open the library; nothing done here is kept: {error}"
 not_a_folder = "“{name}” isn't a folder in the library"
 pictures = "Pictures"
 remove = "Remove"
-remove_body = "Its pictures stay where they are; Snaps just stops showing them here."
+remove_body = "Its pictures stay where they are; Snaps just stops showing them here. If you add it again, their ratings, tags and albums are there too."
 remove_button = "Remove Folder from Library"
 remove_button_spoken = "Remove folder from library"
 remove_title = "Remove “{name}” from the library?"
@@ -370,6 +375,7 @@ not_a_picture = "“{name}” isn't a picture Snaps can show"
 
 [turn]
 animated = "it's an animation"
+compressed_bmp = "compressed BMP"
 damaged = "the {format} file is damaged"
 extra = "it holds more than one picture (a motion photo or a depth map), which rotating would lose"
 no_data = "no picture data in it"
@@ -386,6 +392,7 @@ name_not_utf8 = "the file name isn't UTF-8"
 no_frames = "the picture has no frames"
 no_preview = "no preview in the file: {error}"
 preview_form = "the preview is in a form Snaps can't read"
+too_large = "it is too large to show: {width} × {height} pixels"
 
 [edit]
 a_blur = "Blurred part"

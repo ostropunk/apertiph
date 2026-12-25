@@ -4,15 +4,71 @@
 //! history, for one): only the rating and the tags (`xmp:Rating`, `dc:subject`) are replaced.
 //! No GTK here.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::fsx::{self, Moved};
+
 pub fn sidecar(picture: &Path) -> PathBuf {
     let mut name = picture.as_os_str().to_owned();
     name.push(".xmp");
     PathBuf::from(name)
+}
+
+/// Moves a picture (see [`fsx::move_file`]), its sidecar with it. An error means that nothing
+/// changed; so does another sidecar that has the new name.
+pub fn move_picture(from: &Path, to: &Path) -> io::Result<Moved> {
+    // The sidecar is copied first and its original goes last: stopped in the middle, or with a
+    // picture that can't go, there is one too many.
+    let copied = copy_sidecar(from, to)?;
+    let moved = fsx::move_file(from, to);
+    match &moved {
+        Ok(Moved::Whole) if copied != Copied::None => {
+            let _ = fsx::remove_duplicate(&sidecar(from), &sidecar(to));
+        }
+        Err(_) if copied == Copied::Now => {
+            let _ = fsx::remove_duplicate(&sidecar(to), &sidecar(from));
+        }
+        _ => {}
+    }
+    moved
+}
+
+/// Copies a picture (see [`fsx::copy_new`]), its sidecar with it.
+pub fn copy_picture(from: &Path, to: &Path) -> io::Result<()> {
+    let copied = copy_sidecar(from, to)?;
+    let done = fsx::copy_new(from, to);
+    if done.is_err() && copied == Copied::Now {
+        let _ = fsx::remove_duplicate(&sidecar(to), &sidecar(from));
+    }
+    done
+}
+
+#[derive(PartialEq)]
+enum Copied {
+    /// The picture has no sidecar.
+    None,
+    Now,
+    /// The very same one was there.
+    Before,
+}
+
+fn copy_sidecar(from: &Path, to: &Path) -> io::Result<Copied> {
+    let (from, to) = (sidecar(from), sidecar(to));
+    if !from.is_file() {
+        return Ok(Copied::None);
+    }
+    match fsx::copy_new(&from, &to) {
+        Ok(()) => Ok(Copied::Now),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match fsx::same_contents(&from, &to) {
+            Ok(true) => Ok(Copied::Before),
+            _ => Err(e),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// What a new sidecar starts as.
@@ -32,7 +88,7 @@ const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 /// Writes the rating and tags into the picture's sidecar. No sidecar is made for a picture with
-/// neither; one that is there gets them taken out.
+/// neither; one that is there gets them taken out. (The caller holds [`fsx::change_files`].)
 pub fn write(picture: &Path, rating: u8, tags: &[String]) -> std::io::Result<()> {
     let path = sidecar(picture);
     let old = match std::fs::read_to_string(&path) {
@@ -60,7 +116,7 @@ fn update(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xml::E
     let mut reader = Reader::from_str(xml);
     let mut writer = Writer::new(Vec::new());
     let mut first = true; // the first rdf:Description gets ours
-    let mut in_desc = 0usize; // depth inside an rdf:Description
+    let mut in_desc = 0usize; // depth inside an rdf:Description of the picture (they can be nested)
     let mut skip = 0usize; // depth inside an element being dropped
     loop {
         let ev = reader.read_event()?;
@@ -74,11 +130,11 @@ fn update(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xml::E
             continue;
         }
         match ev {
-            Event::Start(e) if is(e.name().as_ref(), b"rdf:Description") => {
+            Event::Start(e) if in_desc == 0 && is(e.name().as_ref(), b"rdf:Description") => {
                 writer.write_event(Event::Start(description(&e, first.then_some(rating))?))?;
                 in_desc = 1;
             }
-            Event::Empty(e) if is(e.name().as_ref(), b"rdf:Description") => {
+            Event::Empty(e) if in_desc == 0 && is(e.name().as_ref(), b"rdf:Description") => {
                 let start = description(&e, first.then_some(rating))?;
                 let end = BytesEnd::new("rdf:Description");
                 writer.write_event(Event::Start(start))?;
@@ -272,6 +328,20 @@ mod tests {
         assert_eq!(out.matches("xmp:Rating").count(), 1, "{out}");
     }
 
+    /// Lightroom's: a Look has a Description of its own, with a name and tags that aren't the picture's.
+    #[test]
+    fn a_nested_description_is_left_alone() {
+        let look = r#"<crs:Look><rdf:Description crs:Name="Vivid" xmp:Rating="1"><crs:Group><rdf:Alt><rdf:li>Profiles</rdf:li></rdf:Alt></crs:Group><dc:subject><rdf:Bag><rdf:li>of the look</rdf:li></rdf:Bag></dc:subject></rdf:Description></crs:Look><crs:Other><rdf:Description crs:Name="Empty"/></crs:Other>"#;
+        let x = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="2">{look}<dc:subject><rdf:Bag><rdf:li>old</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#
+        );
+        let out = update(&x, 5, &["new".into()]).unwrap();
+        assert!(out.contains(look), "{out}");
+        assert!(!out.contains(">old<"), "{out}");
+        let after = out.split(look).nth(1).unwrap();
+        assert!(after.contains("<rdf:li>new</rdf:li>") && out.contains(r#"xmp:Rating="5""#), "{out}");
+    }
+
     /// exiftool's style: the rating as an element, an empty Description elsewhere.
     #[test]
     fn rating_as_element_and_empty_description() {
@@ -283,5 +353,35 @@ mod tests {
         assert_eq!(read(&out), (Some(5), vec!["a".to_string()]));
         assert!(out.contains("<xmp:Label>Red</xmp:Label>") && out.contains(r#"tiff:Make="Canon""#), "{out}");
         assert!(!out.contains("<xmp:Rating>"), "{out}");
+    }
+
+    /// A picture's sidecar goes where it goes, under its name, and back; never over another one.
+    #[test]
+    fn a_sidecar_goes_with_its_picture() {
+        let d = crate::testutil::TempDir::new("sidecar");
+        let p = |n: &str| d.path().join(n);
+        let there = || {
+            let mut v: Vec<String> =
+                std::fs::read_dir(d.path()).unwrap().flatten().map(|e| fsx::name_of(&e.path())).collect();
+            v.sort();
+            v
+        };
+        std::fs::write(p("a.cr2"), "picture").unwrap();
+        std::fs::write(p("a.cr2.xmp"), "history").unwrap();
+        assert!(matches!(move_picture(&p("a.cr2"), &p("b.cr2")), Ok(Moved::Whole)));
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp"]);
+        assert_eq!(std::fs::read_to_string(p("b.cr2.xmp")).unwrap(), "history");
+        copy_picture(&p("b.cr2"), &p("c.cr2")).unwrap();
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2", "c.cr2.xmp"]);
+        // The picture's name is taken: its sidecar stays too.
+        std::fs::remove_file(p("c.cr2.xmp")).unwrap();
+        assert!(move_picture(&p("b.cr2"), &p("c.cr2")).is_err());
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2"]);
+        // The sidecar's name is taken by another.
+        std::fs::write(p("d.cr2.xmp"), "of another").unwrap();
+        assert!(move_picture(&p("b.cr2"), &p("d.cr2")).is_err());
+        assert!(copy_picture(&p("b.cr2"), &p("d.cr2")).is_err());
+        assert_eq!(there(), ["b.cr2", "b.cr2.xmp", "c.cr2", "d.cr2.xmp"]);
+        assert_eq!(std::fs::read_to_string(p("d.cr2.xmp")).unwrap(), "of another");
     }
 }

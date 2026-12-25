@@ -100,6 +100,8 @@ pub struct Editor {
     nudged: Cell<bool>,
     /// The question about unfinished edits is up.
     asking: Cell<bool>,
+    /// The edits are on their way into the library.
+    keeping: Cell<bool>,
 }
 
 impl Editor {
@@ -133,6 +135,7 @@ impl Editor {
             nudging: Cell::new(false),
             nudged: Cell::new(false),
             asking: Cell::new(false),
+            keeping: Cell::new(false),
         });
         editor.add_actions();
         editor.connect_input();
@@ -189,7 +192,7 @@ impl Editor {
             let read = gio::spawn_blocking(move || {
                 let fingerprint = library::whole_fingerprint_now(&p);
                 let mut decoded = decode::decode(&p)?;
-                if decoded.frames.len() != 1 {
+                if decoded.frames.len() != 1 || decoded.long {
                     return Err(t!("edit.animated"));
                 }
                 let image = Arc::new(decoded.frames.remove(0).image);
@@ -661,25 +664,45 @@ impl Editor {
         self.showing() && (writing || self.open.borrow().as_ref().is_some_and(Open::unfinished))
     }
 
-    /// Keeps the edits in the library. False: that failed (and was said).
-    fn keep(&self) -> bool {
+    /// Keeps the edits in the library, off the main thread, those made meanwhile too; then `then` is
+    /// told whether they are. (If not, that was said.)
+    fn keep(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
+        if self.keeping.get() {
+            return then(false); // the one before leaves the page
+        }
         let (path, edits) = {
             let open = self.open.borrow();
-            let Some(o) = open.as_ref() else { return true };
+            let Some(o) = open.as_ref() else { return then(true) };
             let now = o.history.now();
             if *now == o.kept && !o.outdated && !o.removed {
-                return true;
+                drop(open);
+                return then(true);
             }
             let saved = SavedEdits { svg: now.to_svg(None), fingerprint: o.fingerprint.clone() };
             (o.path.clone(), (!now.is_empty()).then_some(saved))
         };
-        self.organiser.keep_edits(&path, edits)
+        self.keeping.set(true);
+        let (weak, kept) = (Rc::downgrade(self), self.now());
+        self.organiser.keep_edits(&path.clone(), edits, move |is_kept| {
+            let Some(e) = weak.upgrade() else { return then(is_kept) };
+            e.keeping.set(false);
+            if !is_kept {
+                return then(false);
+            }
+            if let (Some(o), Some(kept)) = (e.open.borrow_mut().as_mut().filter(|o| o.path == path), kept) {
+                (o.kept, o.outdated, o.removed) = (kept, false, false);
+            }
+            e.keep(then);
+        });
     }
 
-    fn done(&self) {
-        if self.keep() {
-            self.nav.pop();
-        }
+    fn done(self: &Rc<Self>) {
+        let e = self.clone();
+        self.keep(move |is_kept| {
+            if is_kept && e.showing() {
+                e.nav.pop();
+            }
+        });
     }
 
     /// Leaves the page, asking first if edits would be lost; then `then` is told whether it was
@@ -716,17 +739,21 @@ impl Editor {
         glib::spawn_future_local(async move {
             let answer = dialog.choose_future(Some(&e.window)).await;
             e.asking.set(false);
-            let leave = match answer.as_str() {
-                "keep" => e.keep(),
-                "discard" => true,
-                _ => false,
+            let end = {
+                let e = e.clone();
+                move |leave: bool| {
+                    if !leave {
+                        e.widgets.canvas.grab_focus();
+                    } else if e.showing() {
+                        e.nav.pop();
+                    }
+                    then(leave);
+                }
             };
-            if leave {
-                e.nav.pop();
-            } else {
-                e.widgets.canvas.grab_focus();
+            match answer.as_str() {
+                "keep" => e.keep(end),
+                answer => end(answer == "discard"),
             }
-            then(leave);
         });
     }
 

@@ -7,7 +7,7 @@ use super::*;
 use crate::edits;
 use crate::names::{self, Facts, Given};
 use editing::WithEdits;
-use files::batch_text;
+use files::{Batch, batch_text};
 use undo::Step;
 
 /// What the dialog is for.
@@ -144,7 +144,7 @@ fn pictures_under(dir: &Path) -> Vec<PathBuf> {
             }
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(p),
-                Ok(_) if crate::folder::is_picture(&p) && p.is_file() => out.push(p),
+                Ok(_) if p.is_file() && crate::folder::is_picture(&p) => out.push(p),
                 _ => {}
             }
         }
@@ -504,14 +504,14 @@ impl Organiser {
         if plan.is_empty() {
             return;
         }
-        let total = plan.len();
-        let (moved, error) = self.rename_files(plan);
-        let text = match (&error, moved.len()) {
-            (Some(e), 0) => t!("files.couldnt_rename", error = e),
-            (None, 1) => t!("files.renamed", name = name_of(&moved[0].1)),
-            (e, n) => batch_text(n, total, e.as_ref(), || tn!("names.renamed_many", n)),
-        };
-        self.files_moved(&text, moved);
+        self.rename_files(plan, |o, batch| {
+            let text = match (batch.errors.first(), batch.moved.as_slice()) {
+                (Some(e), []) => t!("files.couldnt_rename", error = e),
+                (None, [(_, to)]) => t!("files.renamed", name = name_of(to)),
+                _ => batch.text(|n| tn!("names.renamed_many", n)),
+            };
+            o.files_placed(&text, batch);
+        });
     }
 
     pub(super) fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
@@ -525,9 +525,8 @@ impl Organiser {
     }
 
     fn export_now(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
-        let weak = Rc::downgrade(self);
         let plan: Vec<_> = plan.into_iter().map(|(from, to)| (self.with_edits(from), to)).collect();
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let results = gio::spawn_blocking(move || {
                 plan.into_iter()
                     .map(|(picture, to)| export_one(&picture, &to, size).map(|()| to))
@@ -535,7 +534,6 @@ impl Organiser {
             })
             .await
             .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
             let total = results.len();
             let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let done: Vec<PathBuf> = done.into_iter().flatten().collect();
@@ -543,81 +541,75 @@ impl Organiser {
             let text = batch_text(done.len(), total, error.as_ref(), || {
                 t!("names.exported", pictures = count(done.len()), folder = name_of(&dir))
             });
-            o.finish(&text, (!done.is_empty()).then_some(Step::Copied(done)));
+            o.finish(&text, (!done.is_empty()).then_some(Step::Placed { moved: vec![], copies: done }));
         });
     }
 
     fn import_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, moving: bool, album: Option<String>) {
         self.tell(&t!("names.importing", pictures = count(plan.len())));
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        self.run_to_end(|o| async move {
             let album_name = album.clone();
-            let (results, album_id) = gio::spawn_blocking(move || {
-                let results: Vec<Result<(PathBuf, PathBuf), String>> = plan
-                    .into_iter()
-                    .map(|(from, to)| {
-                        if let Some(dir) = to.parent() {
-                            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                        }
-                        let r = if moving { fsx::move_file(&from, &to) } else { fsx::copy_new(&from, &to) };
-                        r.map(|()| (from, to)).map_err(|e| e.to_string())
-                    })
-                    .collect();
+            let (batch, in_library) = gio::spawn_blocking(move || {
+                let mut batch = Batch::default();
+                for (from, to) in plan {
+                    match to.parent().map_or(Ok(()), fsx::make_folder) {
+                        Ok(()) => batch.place(from, to, moving),
+                        Err(e) => batch.errors.push(e.to_string()),
+                    }
+                }
                 // Into the library now (not when the scanner gets to them), and the album.
-                let arrived: Vec<PathBuf> = results.iter().flatten().map(|(_, to)| to.clone()).collect();
-                let album_id = library::open(&library::default_path()).ok().and_then(|conn| {
-                    let force = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
-                    log_if_failed(library::scan_with(&conn, false, &force));
-                    let name = album?;
-                    let id = match library::album_named(&conn, &name).ok()? {
-                        Some(a) => a.id,
-                        None => library::create_album(&conn, &name).ok()??,
-                    };
-                    library::add_to_album_listed(&conn, id, &arrived).ok()?;
-                    Some(id)
-                });
-                (results, album_id)
+                let arrived: Vec<PathBuf> = batch.arrived().cloned().collect();
+                let in_library = library::open(&library::default_path())
+                    .and_then(|conn| add_imported(&conn, &arrived, album.as_deref()));
+                (batch, in_library)
             })
             .await
-            .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
-            let total = results.len();
-            let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-            let done: Vec<(PathBuf, PathBuf)> = done.into_iter().flatten().collect();
-            let error = errors.into_iter().find_map(Result::err);
-            let mut text = batch_text(done.len(), total, error.as_ref(), || {
-                t!("names.imported", pictures = count(done.len()))
-            });
-            if let (Some(name), Some(_)) = (&album_name, album_id) {
-                text = t!("names.imported_album", text = text, album = name);
+            .unwrap_or_else(|_| (Batch::stumbled(), Ok(false)));
+            let mut text = batch.text(|n| t!("names.imported", pictures = count(n)));
+            match (&album_name, in_library) {
+                (Some(name), Ok(true)) => text = t!("names.imported_album", text = text, album = name),
+                (_, Ok(_)) => {}
+                // The pictures are there, and the scanner finds them; the album wasn't filled.
+                (_, Err(e)) => {
+                    text = t!("sentence.then", text = text, more = t!("bring.library_error", error = e));
+                }
             }
-            let step = if done.is_empty() {
-                None
-            } else if moving {
-                Some(Step::Moved(done))
-            } else {
-                Some(Step::Copied(done.into_iter().map(|(_, to)| to).collect()))
-            };
-            o.finish(&text, step);
+            let Batch { moved, copies, .. } = batch;
+            let any = !moved.is_empty() || !copies.is_empty();
+            o.finish(&text, any.then_some(Step::Placed { moved, copies }));
             o.changed(Change::Marks);
         });
     }
+}
+
+/// Pictures just imported: into the library, and at the end of the album with this name (made if
+/// needed). True if there is an album they are in.
+fn add_imported(conn: &Connection, arrived: &[PathBuf], album: Option<&str>) -> rusqlite::Result<bool> {
+    let folders = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    library::scan_with(conn, false, &folders)?;
+    let Some(name) = album.filter(|_| !arrived.is_empty()) else { return Ok(false) };
+    let id = match library::album_named(conn, name)? {
+        Some(a) => Some(a.id),
+        None => library::create_album(conn, name)?,
+    };
+    let Some(id) = id else { return Ok(false) };
+    library::add_to_album_listed(conn, id, arrived)?;
+    Ok(true)
 }
 
 /// One picture out: the file as it is, or with its quick edits; or (`size` > 0) at most `size` on
 /// its longest side, as JPEG. Without its metadata, but for the file as it is.
 fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        fsx::make_folder(dir).map_err(|e| e.to_string())?;
     }
     let image = match picture.finished()? {
         Some(image) if size == 0 => return edits::save_new(&image, to),
         None if size == 0 => return fsx::copy_new(&picture.path, to).map_err(|e| e.to_string()),
         Some(image) => image,
         None => {
-            let decoded = crate::decode::decode(&picture.path)?;
-            let mut image = decoded.frames.into_iter().next().ok_or_else(|| t!("decode.no_frames"))?.image;
-            if let Some(colours) = decoded.colours {
+            let (mut image, colours) = crate::decode::decode_first(&picture.path)?;
+            if let Some(colours) = colours {
                 colours.convert_to_srgb(&mut image);
             }
             image
@@ -640,13 +632,13 @@ impl Naming {
                 if !import {
                     return (read_facts(paths), 0);
                 }
-                // Those the library has already (by their fingerprint) are left out.
+                // Those the library has already (every byte the same) are left out.
                 let conn = library::open(&library::default_path()).ok();
                 let (new, known): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
                     let Some(c) = &conn else { return true };
                     let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
                     let Ok(fp) = library::fingerprint(p, size) else { return true };
-                    !library::has_fingerprint(c, &fp).unwrap_or(false)
+                    !library::has_same_picture(c, p, &fp).unwrap_or(false)
                 });
                 (read_facts(new), known.len())
             })
@@ -946,6 +938,41 @@ mod tests {
         assert_eq!(parse_date(" 2024-05-01 14:03 "), Some(d(2024, 5, 1, 14, 3)));
         assert_eq!(parse_date("2024-13-01"), None);
         assert_eq!(parse_date("yesterday"), None);
+    }
+
+    /// No room for all of it on the disk, a little or a lot short: an error, and no broken file.
+    /// (In a process of its own: what the limit is on is all its files.)
+    #[test]
+    fn an_export_without_room_fails_whole() {
+        let d = crate::testutil::TempDir::new("export-room");
+        let (from, to) = (d.path().join("a.png"), d.path().join("out/a.jpg"));
+        let pixel = |x: u32, y: u32| image::Rgb([(x * y) as u8, (x ^ y) as u8, (x + y) as u8]);
+        let picture = image::RgbImage::from_fn(300, 200, pixel);
+        if let Some(limit) = std::env::var_os("SNAPS_TEST_LIMIT") {
+            let bytes: libc::rlim_t = limit.to_str().unwrap().parse().unwrap();
+            let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+            picture.save(&from).unwrap();
+            // SAFETY: two plain calls; writing too much is then an error, not a signal.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let done = export_one(&without_edits(&from), &to, 1280);
+            let left = std::fs::read_dir(to.parent().unwrap()).unwrap().count();
+            assert_eq!((done.is_ok(), left), if bytes > 1_000_000 { (true, 1) } else { (false, 0) });
+            return;
+        }
+        picture.save(&from).unwrap();
+        export_one(&without_edits(&from), &to, 1280).unwrap();
+        let whole = std::fs::metadata(&to).unwrap().len();
+        for limit in [10_000_000, whole - 1000, whole / 2] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "organise::naming::tests::an_export_without_room_fails_whole"])
+                .env("SNAPS_TEST_LIMIT", limit.to_string())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{limit}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]

@@ -24,6 +24,9 @@ fn with_edits(
         Ok(None) => return Ok((d, false, None)),
         Err(e) => return Ok((d, false, Some(not_shown(e)))),
     };
+    if d.long {
+        return Ok((d, false, None));
+    }
     let [frame] = &mut d.frames[..] else { return Ok((d, false, None)) };
     let edits = match Edits::read(&saved, frame.image.dimensions()) {
         Ok(e) => e,
@@ -43,6 +46,8 @@ enum Read {
     /// Its frames; for a still picture also what its smaller one is to be made of.
     Whole {
         frames: Vec<(gdk::Texture, u32)>,
+        /// A long animation: the rest of its frames is read while it plays.
+        long: bool,
         size: (u32, u32),
         format: Option<&'static str>,
         info: Info,
@@ -223,7 +228,7 @@ impl Viewer {
                 }
                 Entry::Ready(Rc::new(Loaded { frames, ..Loaded::clone(&before) }))
             }
-            Read::Whole { frames, size, format, mut info, turns, stamp, edited, note, .. } => {
+            Read::Whole { frames, long, size, format, mut info, turns, stamp, edited, note, .. } => {
                 // Its file has been turned since it was read, or is being turned: once more.
                 let is_turning = is_current && self.is_turning_file();
                 if is_turning || self.organiser.turn_log.now(path) != Some(turns) {
@@ -242,6 +247,7 @@ impl Viewer {
                 }
                 Entry::Ready(Rc::new(Loaded {
                     frames,
+                    long,
                     fitted: None,
                     size,
                     info,
@@ -329,10 +335,10 @@ impl Viewer {
                     (Some(small), _) => self.canvas.set_fitted(small, l.size),
                     (None, frame) => self.canvas.set_texture(frame.map(|f| &f.0)),
                 }
-                self.begin_animation(&l);
+                self.begin_animation(&l, path);
                 self.read_every_pixel_soon();
                 if let Some(dims) = l.info.get("dimensions") {
-                    let animated = l.frames.len() > 1;
+                    let animated = l.is_animated();
                     let described =
                         if animated { t!("animation.described", size = dims) } else { dims.to_string() };
                     self.canvas.update_property(&[gtk::accessible::Property::Description(&described)]);
@@ -403,14 +409,15 @@ fn read(
     if let (Some(like), [frame]) = (like, &mut decoded.frames[..]) {
         turn_back(&mut frame.image, turns.quarters + 4 - like);
     }
-    let (size, format) = (decoded.size(), decoded.format);
+    let (size, format, long) = (decoded.size(), decoded.format, decoded.long);
     glib::g_debug!("snaps", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
     let frames: Vec<_> = decoded.frames.into_iter().map(|f| (Pixels::from(f.image), f.delay_ms)).collect();
-    let still = if like.is_none() && frames.len() == 1 { Some(frames[0].0.clone()) } else { None };
+    let still = if like.is_none() && frames.len() == 1 && !long { Some(frames[0].0.clone()) } else { None };
     let frames = frames.iter().map(|(p, delay)| (p.texture(), *delay)).collect();
     if tell
         .send_blocking(Read::Whole {
             frames,
+            long,
             size,
             format,
             info,
@@ -460,6 +467,7 @@ mod tests {
             v.cache.borrow_mut().clear();
             let read = |turns, is_turned_since_edits| Read::Whole {
                 frames: vec![(Pixels::from(RgbaImage::new(30, 20)).texture(), 0)],
+                long: false,
                 size: (30, 20),
                 format: None,
                 info: Info::default(),

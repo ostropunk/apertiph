@@ -6,6 +6,7 @@
 //! - [`schema`]: the tables, and bringing an older file up to date
 //! - [`scan`]: the library's folders, and finding what is in them
 //! - [`views`]: what the grid and the sidebar show
+//! - [`writer`]: the window's writes, off its thread
 //! - [`marks`]: what only the library knows: ratings, favourites, tags, albums
 //! - [`bring`]: putting pictures into an album by name, from inside or outside the library
 //!
@@ -20,18 +21,25 @@ mod schema;
 mod tests;
 pub mod transfer;
 mod views;
+mod writer;
 
 pub use marks::*;
 pub use scan::*;
 pub use views::*;
+pub use writer::Writer;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-/// How long a picture that disappeared is remembered, in case it comes back from a move.
+/// How long a picture that disappeared is remembered, if it has no rating, tag, album or quick edits and
+/// is no favourite. One that has is remembered until it comes back.
 pub const KEEP_MISSING_SECS: i64 = 30 * 24 * 3600;
+
+/// A file gone for less than this, and there again with other contents, is the same picture: some
+/// programs save by deleting the old file first. After it, it is another with the same name.
+pub const REWRITE_SECS: i64 = 60;
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -71,6 +79,13 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 /// transaction that only asks for the lock at its first write, after reading, fails at once then.
 pub fn begin(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+}
+
+/// The library for the window: only for reading, which never waits (see [`Writer`]).
+pub fn open_to_read(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = open(path)?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    Ok(conn)
 }
 
 /// An empty library kept in memory, for when the file can't be opened.
