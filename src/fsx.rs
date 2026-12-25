@@ -182,6 +182,11 @@ pub fn write_changed(path: &Path, bytes: &[u8], read: &Metadata) -> io::Result<(
 }
 
 fn replace(path: &Path, bytes: &[u8], mode: Option<u32>, read: Option<&Metadata>) -> io::Result<()> {
+    // Through a link: the file it leads to is replaced, not the link.
+    let path = &match fs::canonicalize(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => path.to_path_buf(),
+        real => real?,
+    };
     use std::os::unix::fs::PermissionsExt;
     let mut part = Part::beside(path)?;
     if let Ok(old) = File::open(path) {
