@@ -17,7 +17,7 @@ impl Viewer {
         self.end_animation();
         if loaded.frames.len() > 1 {
             *self.animation.borrow_mut() = Some(Animation { loaded: loaded.clone(), frame: 0, timer: None });
-            if !reduced_motion(&self.window.settings()) {
+            if !is_motion_reduced(&self.window.settings()) {
                 self.schedule_frame();
             }
         }
@@ -54,20 +54,20 @@ impl Viewer {
             Some(a) => a.timer.take(),
             None => return,
         };
-        let playing = timer.is_none();
+        let is_playing = timer.is_none();
         match timer {
             Some(timer) => timer.remove(),
             None => self.schedule_frame(),
         }
         self.update_animation_button();
-        self.announce(&if playing { t!("animation.goes_on") } else { t!("animation.paused") });
+        self.announce(&if is_playing { t!("animation.goes_on") } else { t!("animation.paused") });
     }
 
     /// The bar's button: only for an animated picture, and it says what it does now.
     pub(super) fn update_animation_button(&self) {
         let animation = self.animation.borrow();
-        let playing = animation.as_ref().is_some_and(|a| a.timer.is_some());
-        let (icon, label) = if playing {
+        let is_playing = animation.as_ref().is_some_and(|a| a.timer.is_some());
+        let (icon, label) = if is_playing {
             ("snaps-animation-pause-symbolic", t!("animation.pause"))
         } else {
             ("snaps-animation-play-symbolic", t!("animation.play"))
@@ -77,7 +77,7 @@ impl Viewer {
 }
 
 /// The system asks for less motion: no animations at all, or (GTK 4.22 on) reduced motion.
-fn reduced_motion(settings: &gtk::Settings) -> bool {
+fn is_motion_reduced(settings: &gtk::Settings) -> bool {
     let reduced = settings.find_property("gtk-interface-reduced-motion").is_some_and(|_| {
         let value = settings.property_value("gtk-interface-reduced-motion");
         glib::EnumValue::from_value(&value).is_some_and(|(_, v)| v.nick() == "reduce")

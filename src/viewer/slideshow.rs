@@ -75,7 +75,7 @@ impl Viewer {
             let Some(v) = weak.upgrade() else { return };
             v.slideshow_timer.take();
             // A menu or a dialog is open: it is about this picture, which stays until it closes.
-            if v.controls.menu_open() || v.window.visible_dialog().is_some() {
+            if v.controls.is_menu_open() || v.window.visible_dialog().is_some() {
                 v.schedule_slide();
                 return;
             }

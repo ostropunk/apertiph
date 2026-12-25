@@ -59,7 +59,7 @@ impl Viewer {
                     return glib::Propagation::Stop;
                 }
                 // On a button of the bar, Space presses that button, as everywhere.
-                if key == gdk::Key::space && !v.controls.focused() {
+                if key == gdk::Key::space && !v.controls.has_focus() {
                     v.toggle_pause();
                     return glib::Propagation::Stop;
                 }

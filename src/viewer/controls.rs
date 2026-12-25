@@ -38,7 +38,7 @@ pub(super) struct Controls {
     focused: Cell<bool>,
     menu_open: Cell<bool>,
     /// The picture menu is open.
-    picture_menu_open: Cell<bool>,
+    is_picture_menu_open: Cell<bool>,
     /// Where the pointer is over the picture (None: not over it).
     pointer: Cell<Option<(f64, f64)>>,
     /// A toast is up (on top of the picture: the pointer on it hasn't left).
@@ -113,7 +113,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         timer: RefCell::default(),
         focused: Cell::new(false),
         menu_open: Cell::new(false),
-        picture_menu_open: Cell::new(false),
+        is_picture_menu_open: Cell::new(false),
         pointer: Cell::new(None),
         toast_up: Cell::new(false),
         click: RefCell::default(),
@@ -123,7 +123,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
 
 impl Controls {
     /// The focus is on the bar.
-    pub(super) fn focused(&self) -> bool {
+    pub(super) fn has_focus(&self) -> bool {
         self.focused.get()
     }
 
@@ -137,8 +137,8 @@ impl Controls {
     }
 
     /// The bar's menu or the picture menu is open.
-    pub(super) fn menu_open(&self) -> bool {
-        self.menu_open.get() || self.picture_menu_open.get()
+    pub(super) fn is_menu_open(&self) -> bool {
+        self.menu_open.get() || self.is_picture_menu_open.get()
     }
 }
 
@@ -285,15 +285,15 @@ impl Viewer {
         let shown = self.stack.visible_child_name().as_deref() == Some("picture");
         let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
         let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(false, shown, misnamed), x, y);
-        self.controls.picture_menu_open.set(true);
+        self.controls.is_picture_menu_open.set(true);
         // Closed: the focus goes back where it was (`popup_menu`); if that was nowhere, to the
         // picture, so that the keys work.
         let weak = Rc::downgrade(self);
         menu.connect_closed(move |_| {
             let Some(v) = weak.upgrade() else { return };
-            v.controls.picture_menu_open.set(false);
+            v.controls.is_picture_menu_open.set(false);
             glib::idle_add_local_once(move || {
-                if !v.focus_on_screen() {
+                if !v.is_focus_on_screen() {
                     v.focus_page();
                 }
             });

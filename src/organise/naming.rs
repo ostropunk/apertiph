@@ -717,7 +717,6 @@ impl Naming {
         Some(names::plan(&pattern, pictures, &given, dest.as_deref(), ending))
     }
 
-    /// The preview and whether the button works, as the dialog says now.
     /// As `show`, once the typing rests: with many pictures, all the names at each key pressed
     /// would hold it up.
     fn show_typed(self: &Rc<Self>) {
@@ -736,6 +735,7 @@ impl Naming {
         }
     }
 
+    /// The preview and whether the button works, as the dialog says now.
     fn show(self: &Rc<Self>) {
         for r in self.rows.borrow_mut().drain(..) {
             self.preview.remove(&r);
@@ -748,11 +748,11 @@ impl Naming {
         let bad_date = self.given().is_err().then(|| t!("names.bad_date"));
         self.pattern_fault.show(bad_pattern.as_deref());
         self.date_fault.show(bad_date.as_deref());
-        let any_fault = bad_pattern.is_some() || bad_date.is_some();
+        let has_fault = bad_pattern.is_some() || bad_date.is_some();
         self.read_out_faults([bad_pattern, bad_date].into_iter().flatten().collect());
         let plan = self.plan();
         self.go.set_sensitive(plan.as_ref().is_some_and(|p| !p.is_empty()));
-        let description = if any_fault {
+        let description = if has_fault {
             String::new() // told at the field
         } else if self.folder.borrow().is_none() && !matches!(self.job, Job::Rename(_)) {
             t!("names.choose_folder_first")

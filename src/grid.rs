@@ -138,7 +138,7 @@ pub struct LibraryView {
     split: adw::NavigationSplitView,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
     /// The library changed while the viewer covered the page (see `library_changed`).
-    outdated: Cell<bool>,
+    is_outdated: Cell<bool>,
     /// The grid's cells, showing something or waiting for it.
     cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
     /// Pictures no thumbnail could be made of.
@@ -245,7 +245,7 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
-            outdated: Cell::new(false),
+            is_outdated: Cell::new(false),
             cells: RefCell::default(),
             unreadable: RefCell::default(),
             tile_cells: RefCell::new(vec![]),
@@ -359,7 +359,7 @@ impl LibraryView {
         let nav =
             self.page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>();
         if nav.is_some_and(|n| n.visible_page().as_ref() != Some(&self.page)) {
-            self.outdated.set(true);
+            self.is_outdated.set(true);
         } else {
             self.refresh();
         }
@@ -367,14 +367,14 @@ impl LibraryView {
 
     /// Reads the library again if it changed while the viewer covered the page.
     fn catch_up(&self) {
-        if self.outdated.get() {
+        if self.is_outdated.get() {
             self.refresh();
         }
     }
 
     /// Reads the library again: the sidebar and the grid.
     pub fn refresh(&self) {
-        self.outdated.set(false);
+        self.is_outdated.set(false);
         let tab = self.tab.get();
         let (places, empty) = places(&self.conn, tab);
         let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>();
@@ -642,11 +642,11 @@ impl LibraryView {
             }
             return;
         };
-        let comes_back = self.is_focus_away.replace(false);
+        let was_away = self.is_focus_away.replace(false);
         let frames = self.frame() - self.list_changed_at.get();
         let since = self.window.frame_clock().map_or(0, |c| glib::monotonic_time() - c.frame_time());
         let mut target = self.target.borrow_mut();
-        if comes_back || frames <= 0 || frames <= 2 && since < FRAME_TAKES {
+        if was_away || frames <= 0 || frames <= 2 && since < FRAME_TAKES {
             target.focus_landed(Some(&path));
         } else {
             target.focus_is_at(&path, self.chosen_pictures() > 0);
@@ -730,17 +730,17 @@ impl LibraryView {
         if !self.page.is_mapped() {
             return;
         }
-        let usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| {
-            let in_sidebar = f == self.sidebar_list || f.is_ancestor(&self.sidebar_list);
-            let nothing_there = in_sidebar && self.sidebar_sel.n_items() == 0
+        let is_usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| {
+            let is_in_sidebar = f == self.sidebar_list || f.is_ancestor(&self.sidebar_list);
+            let is_nothing_there = is_in_sidebar && self.sidebar_sel.n_items() == 0
                 // (An empty page's scrolled window takes the focus, without a name.)
                 || !self.grid.is_mapped() && f.is_ancestor(&self.stack);
             // (When the grid hides, GTK may have moved it on to a toast.)
-            let in_toast =
+            let is_in_toast =
                 f.ancestor(adw::ToastOverlay::static_type()).is_some() && !f.is_ancestor(&self.page);
-            f.is_mapped() && !nothing_there && !in_toast
+            f.is_mapped() && !is_nothing_there && !is_in_toast
         });
-        if !usable {
+        if !is_usable {
             self.focus_grid();
         }
     }

@@ -228,12 +228,12 @@ impl Viewer {
     }
 
     /// The focus is on the picture, or on what shows in its place.
-    fn focus_in_stack(&self) -> bool {
+    fn is_focus_in_stack(&self) -> bool {
         gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.stack))
     }
 
     /// Something that can be seen has the focus.
-    fn focus_on_screen(&self) -> bool {
+    fn is_focus_on_screen(&self) -> bool {
         gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_mapped())
     }
 
@@ -391,11 +391,11 @@ impl Viewer {
         }
         self.end_animation();
         self.update_animation_button();
-        let has_focus = self.focus_in_stack();
+        let has_focus = self.is_focus_in_stack();
         let had_focus = has_focus && self.stack.visible_child_name().as_deref() == Some("error");
         self.stack.set_visible_child_name("error");
         self.set_picture_actions(false);
-        if !had_focus && (has_focus || self.wants_focus.get() || !self.focus_on_screen()) {
+        if !had_focus && (has_focus || self.wants_focus.get() || !self.is_focus_on_screen()) {
             // It gets the focus, now or once the page is up: a screen reader says its name then.
             self.wants_focus.set(!self.error_page.child_focus(gtk::DirectionType::TabForward));
         } else {
@@ -447,7 +447,7 @@ impl Viewer {
                     // The picture hides: keep the focus in the page (else GTK drops it anywhere,
                     // and the page's keys stop working), and give it back to the picture later.
                     let had_focus = v.focus_in_page();
-                    if v.focus_in_stack() {
+                    if v.is_focus_in_stack() {
                         v.wants_focus.set(true);
                     }
                     v.stack.set_visible_child_name("loading");

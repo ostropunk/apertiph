@@ -111,8 +111,8 @@ impl Canvas {
     fn replace(&self, texture: Option<&gdk::Texture>, size: (u32, u32)) {
         let imp = self.imp();
         let had_one = imp.texture.replace(texture.cloned()).is_some();
-        let same_size = imp.size.replace(size) == size && had_one && texture.is_some();
-        if same_size { self.queue_draw() } else { self.queue_resize() }
+        let is_same_size = imp.size.replace(size) == size && had_one && texture.is_some();
+        if is_same_size { self.queue_draw() } else { self.queue_resize() }
     }
 
     /// The texture holds the picture's every pixel.

@@ -237,8 +237,8 @@ impl LibraryView {
     }
 
     /// Whether a picture could be read for its thumbnail: its cell says when it couldn't.
-    pub(super) fn set_readable(&self, path: &Path, readable: bool) {
-        let changed = if readable {
+    pub(super) fn set_readable(&self, path: &Path, can_be_read: bool) {
+        let changed = if can_be_read {
             self.unreadable.borrow_mut().remove(path)
         } else {
             self.unreadable.borrow_mut().insert(path.to_path_buf())

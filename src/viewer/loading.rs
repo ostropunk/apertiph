@@ -59,10 +59,10 @@ impl Viewer {
     pub(super) fn load_next(self: &Rc<Self>) {
         let wanted = self.wanted();
         let running = self.loading.borrow().len();
-        let missing = |p: &PathBuf| !self.cache.borrow().contains_key(p);
+        let is_missing = |p: &PathBuf| !self.cache.borrow().contains_key(p);
         let is_loading = |p: &PathBuf| self.loading.borrow().contains_key(p);
         let Some(current) = wanted.first() else { return };
-        if missing(current) {
+        if is_missing(current) {
             if !is_loading(current) && running < READ_AT_ONCE {
                 self.load(current.clone(), None);
             }
@@ -70,15 +70,15 @@ impl Viewer {
                 return; // Just opened: that one alone comes sooner.
             }
         }
-        if let Some(next) = wanted.get(1).filter(|p| missing(p) && !is_loading(p)) {
+        if let Some(next) = wanted.get(1).filter(|p| is_missing(p) && !is_loading(p)) {
             if self.loading.borrow().len() < 2 {
                 self.load(next.clone(), None);
             }
         }
-        if missing(current) || !self.loading.borrow().is_empty() {
+        if is_missing(current) || !self.loading.borrow().is_empty() {
             return;
         }
-        if let Some(next) = wanted.iter().find(|p| missing(p)) {
+        if let Some(next) = wanted.iter().find(|p| is_missing(p)) {
             self.load(next.clone(), None);
         } else if self.wants_every_pixel() {
             let quarters = self.ready(current).map(|l| l.turns.quarters);
@@ -90,9 +90,9 @@ impl Viewer {
     /// looked at.
     fn wants_every_pixel(&self) -> bool {
         let Some(path) = self.current() else { return false };
-        let only_fitted =
+        let is_only_fitted =
             matches!(self.cache.borrow().get(&path), Some(Entry::Ready(l)) if l.frames.is_empty());
-        only_fitted
+        is_only_fitted
             && (self.zoomed() || !self.canvas.has_enough_pixels() || self.looked_at.get() == self.shown.get())
     }
 
@@ -276,11 +276,11 @@ impl Viewer {
                 }
                 // The focus stays where it is (a button of the bar, a menu, the info panel): the
                 // picture takes it when just opened, and from what the picture replaces.
-                let replaced = self.focus_in_stack();
+                let had_focus = self.is_focus_in_stack();
                 self.stack.set_visible_child_name("picture");
                 self.set_picture_actions(true);
-                let wanted = replaced || self.wants_focus.get() || !self.focus_on_screen();
-                if wanted && !self.canvas.has_focus() && !self.canvas.grab_focus() {
+                let takes_focus = had_focus || self.wants_focus.get() || !self.is_focus_on_screen();
+                if takes_focus && !self.canvas.has_focus() && !self.canvas.grab_focus() {
                     // Once the picture is on screen (a widget that isn't shown can't take it).
                     let canvas = self.canvas.clone();
                     let wants = self.wants_focus.clone();

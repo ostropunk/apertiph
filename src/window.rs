@@ -86,8 +86,8 @@ impl Window {
         let (t, below, n, page) =
             (toasts.clone(), are_tabs_below.clone(), nav.downgrade(), library.page.downgrade());
         let make_room = Rc::new(move || {
-            let in_library = n.upgrade().and_then(|n| n.visible_page()) == page.upgrade();
-            if below.get() && in_library {
+            let is_in_library = n.upgrade().and_then(|n| n.visible_page()) == page.upgrade();
+            if below.get() && is_in_library {
                 t.add_css_class("snaps-above-tabs");
             } else {
                 t.remove_css_class("snaps-above-tabs");
@@ -116,8 +116,8 @@ impl Window {
             let (w, to_page) = (w.clone(), to_page.clone());
             // Once GTK has had its say: it is often nowhere for a moment.
             glib::idle_add_local_full(glib::Priority::LOW, move || {
-                let nowhere = GtkWindowExt::focus(&w).is_none();
-                if nowhere && w.is_visible() && w.visible_dialog().is_none() {
+                let is_nowhere = GtkWindowExt::focus(&w).is_none();
+                if is_nowhere && w.is_visible() && w.visible_dialog().is_none() {
                     to_page();
                 }
                 glib::ControlFlow::Break

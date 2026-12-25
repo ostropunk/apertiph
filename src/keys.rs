@@ -150,8 +150,8 @@ pub fn toast_keys(nav: &adw::NavigationView, to_page: impl Fn() + 'static) -> gt
                 .split_once('.')
                 .is_some_and(|(group, _)| group == "pic" || page.tag().is_some_and(|t| t == group))
         };
-        let pressed = |t: &gtk::ShortcutTrigger| t.trigger(&event, false) == gtk::gdk::KeyMatch::Exact;
-        let Some((_, action)) = shortcuts.iter().find(|(t, action)| of_page(action) && pressed(t)) else {
+        let is_pressed = |t: &gtk::ShortcutTrigger| t.trigger(&event, false) == gtk::gdk::KeyMatch::Exact;
+        let Some((_, action)) = shortcuts.iter().find(|(t, action)| of_page(action) && is_pressed(t)) else {
             return Proceed;
         };
         to_page();
