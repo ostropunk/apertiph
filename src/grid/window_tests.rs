@@ -515,6 +515,32 @@ fn window_grid_choice_follows_a_renamed_picture() {
     });
 }
 
+/// Find File…: the picture with the focus goes and another comes in the same change, while GTK's file
+/// dialog has the keyboard. GTK takes the focus out of the grid then; it is there when the dialog is gone.
+#[test]
+fn window_grid_focus_stays_when_another_takes_the_place() {
+    with_the_grid(async |o| {
+        let view = &o.view;
+        for (i, name) in [(7, "p07-new.png"), (12, "a.png")] {
+            o.choose(i);
+            o.a_moment().await;
+            let old = view.focused_path().unwrap();
+            let dialog = gtk::Window::builder().transient_for(&o.window).modal(true).build();
+            dialog.present();
+            o.a_moment().await;
+            assert!(!o.window.is_active(), "the dialog has the keyboard");
+            let new = old.with_file_name(name);
+            std::fs::rename(&old, &new).unwrap();
+            library::moved(&view.conn, &old, &new).unwrap();
+            view.refresh();
+            dialog.destroy();
+            o.a_moment().await;
+            assert!(view.focused_path().is_some(), "{name}: {:?}", GtkWindowExt::focus(&o.window));
+            assert_eq!(view.focused_path().as_deref(), view.target.borrow().focus(), "{name}");
+        }
+    });
+}
+
 #[test]
 fn window_grid_folders_are_never_chosen() {
     with_the_grid(async |o| {

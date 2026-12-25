@@ -171,6 +171,7 @@ impl LibraryView {
         let is_focus_lost = had_focus.is_some_and(|i| {
             changes.iter().any(|c| (c.at..c.at + c.removed).contains(&i)) && paths.contains(&before[i])
         });
+        let was_in_grid = self.focused_item().is_some();
         for change in changes {
             let added: Vec<glib::BoxedAnyObject> =
                 items[change.added].iter().cloned().map(Shown::object).collect();
@@ -205,8 +206,13 @@ impl LibraryView {
         // (While the focus is elsewhere, a picture that only comes in place of another isn't scrolled
         // to.)
         let is_choice_moved = is_focus_moved && !choose.is_empty();
-        if self.focused_item().is_some() || is_place_new || is_choice_moved || is_focus_lost {
+        if was_in_grid || self.focused_item().is_some() || is_place_new || is_choice_moved || is_focus_lost {
             self.focus_target();
+        }
+        // While a window over this one has the keyboard, GTK leaves the focus on the cell that is gone,
+        // and then takes it to the start of the page.
+        if was_in_grid && self.focused_item().is_none() && !items.is_empty() {
+            self.grid.grab_focus();
         }
         self.wait_for_list_to_settle();
         self.watch.is_list_changing.set(false);
