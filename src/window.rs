@@ -72,9 +72,10 @@ impl Window {
             if let (Some(v), Some(l)) = (wv.upgrade(), wl.upgrade()) {
                 if page == &v.page {
                     l.page.set_can_focus(true);
+                    let last = v.current();
                     v.leave();
                     w.set_title(Some("Snaps"));
-                    l.focus_grid();
+                    l.come_back_to(last.as_deref());
                 }
             }
         });

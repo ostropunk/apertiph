@@ -569,6 +569,28 @@ impl LibraryView {
         };
     }
 
+    /// From the viewer: the focus to the picture shown last, if the grid shows it. A single chosen
+    /// picture gives its choice over to it (the one chosen is most often the one that was opened),
+    /// so what the actions are for is where the focus is.
+    pub fn come_back_to(&self, last: Option<&Path>) {
+        let shown = |i: &u32| {
+            self.pictures
+                .item(*i)
+                .and_then(|o| picture_of(&o))
+                .is_some_and(|p| Some(p.path.as_path()) == last)
+        };
+        let pos = last.and_then(|_| (0..self.pictures.n_items()).find(shown));
+        let Some(pos) = pos.filter(|_| self.stack.visible_child_name().as_deref() == Some("grid")) else {
+            return self.focus_grid();
+        };
+        let mut how = gtk::ListScrollFlags::FOCUS;
+        if self.grid_sel.selection().size() == 1 {
+            how |= gtk::ListScrollFlags::SELECT;
+        }
+        self.grid.grab_focus(); // (scroll_to alone moves it only once the page is up)
+        self.grid.scroll_to(pos, how, None);
+    }
+
     /// The grid gave way to the page in its place, or came back: where the focus was may be hidden
     /// now, or hold nothing any more. With the focus nowhere no key works, not even those for the
     /// tabs: it goes to `focus_grid`'s place.
