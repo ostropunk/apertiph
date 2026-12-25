@@ -108,6 +108,11 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
 }
 
 impl Controls {
+    /// The focus is on the bar.
+    pub(super) fn focused(&self) -> bool {
+        self.focused.get()
+    }
+
     /// The bar's menu or the picture menu is open.
     pub(super) fn menu_open(&self) -> bool {
         self.menu_open.get() || self.picture_menu_open.get()
@@ -367,7 +372,11 @@ impl Viewer {
         b.set_icon_name(icon);
         b.set_tooltip_text(Some(&label));
         b.update_property(&[gtk::accessible::Property::Label(&label)]);
-        self.controls.stop.set_visible(running);
+        let stop = &self.controls.stop;
+        if !running && stop.has_focus() {
+            b.grab_focus(); // Stop goes: its focus to the button beside it.
+        }
+        stop.set_visible(running);
         tidy_lines(&self.controls.bar);
     }
 }
