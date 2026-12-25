@@ -2,7 +2,12 @@
 //! are bound from it, and the shortcuts window (`?`) lists it; keys handled in code (arrows,
 //! Escape, the grid's own) are only listed. A new key goes here, and in the README's tables.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use adw::prelude::*;
+use gtk::glib;
 
 pub struct Key {
     /// The shortcuts window's section (the key of its text).
@@ -124,6 +129,76 @@ pub fn page_keys(prefix: &str) -> gtk::ShortcutController {
     c
 }
 
+/// The keys held down, each with the time it was pressed.
+#[derive(Clone, Default)]
+struct HeldKeys(Rc<RefCell<HashMap<u32, u32>>>);
+
+impl HeldKeys {
+    /// Hears that a key (by its code) is pressed, and tells whether that is a repeat of a press
+    /// before. The same press may be heard twice (in the window and in its dialog): at one time.
+    fn is_repeat(&self, code: u32, time: u32) -> bool {
+        *self.0.borrow_mut().entry(code).or_insert(time) != time
+    }
+
+    fn let_go(&self, code: u32) {
+        self.0.borrow_mut().remove(&code);
+    }
+
+    fn let_go_of_all(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
+/// Stops the repeats of a key that is held down, where one would do more than was asked: Delete, and
+/// what presses a button (the default answer in a question, and whatever has the focus once it
+/// closes).
+pub fn stop_repeats(window: &adw::ApplicationWindow) {
+    let held = HeldKeys::default();
+    window.add_controller(repeat_stopper(&held));
+    // A dialog has its keys to itself: the window doesn't hear them.
+    let last = glib::WeakRef::<adw::Dialog>::new();
+    let h = held.clone();
+    window.connect_visible_dialog_notify(move |w| {
+        let dialog = w.visible_dialog();
+        if let Some(dialog) = dialog.filter(|d| last.upgrade().as_ref() != Some(d)) {
+            last.set(Some(&dialog));
+            dialog.add_controller(repeat_stopper(&h));
+        }
+    });
+    // A key let go of in another window isn't heard.
+    window.connect_is_active_notify(move |_| held.let_go_of_all());
+}
+
+/// Hears the keys of the widget it is given to before anything in it does.
+fn repeat_stopper(held: &HeldKeys) -> gtk::EventControllerKey {
+    use gtk::gdk::Key;
+    use gtk::glib::Propagation::{Proceed, Stop};
+    let c = gtk::EventControllerKey::new();
+    c.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let h = held.clone();
+    c.connect_key_pressed(move |c, key, code, _| {
+        let is_repeat = h.is_repeat(code, c.current_event_time());
+        let is_once = matches!(
+            key,
+            Key::Delete
+                | Key::KP_Delete
+                | Key::Return
+                | Key::KP_Enter
+                | Key::ISO_Enter
+                | Key::space
+                | Key::KP_Space
+        );
+        let focus = c.widget().and_then(|w| w.root()).and_then(|r| r.focus());
+        let is_typing = focus.is_some_and(|f| f.is::<gtk::Text>());
+        if is_repeat && is_once && !is_typing { Stop } else { Proceed }
+    });
+    let h = held.clone();
+    c.connect_key_released(move |_, _, code, _| {
+        h.let_go(code);
+    });
+    c
+}
+
 /// The keys of the pages' actions while a toast has the focus (its button): it isn't in the page,
 /// so `page_keys` doesn't hear them. `to_page` brings the focus back to the page `nav` shows, and
 /// the key does there what it always does.
@@ -201,6 +276,20 @@ fn keycap_font() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_held_down_is_told_from_one_pressed_again() {
+        let held = HeldKeys::default();
+        // Heard by the window and its dialog, then repeating.
+        assert!(!held.is_repeat(119, 1000) && !held.is_repeat(119, 1000));
+        assert!(held.is_repeat(119, 1400) && held.is_repeat(119, 1430));
+        assert!(!held.is_repeat(36, 1450), "another key");
+        held.let_go(119);
+        assert!(!held.is_repeat(119, 1500));
+        // Let go of in another window.
+        held.let_go_of_all();
+        assert!(!held.is_repeat(119, 9000));
+    }
 
     #[test]
     fn every_key_parses_and_is_bound_once() {

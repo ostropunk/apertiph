@@ -106,6 +106,7 @@ impl Window {
                 if v.showing() { v.focus_page() } else { l.focus_grid() }
             }
         };
+        crate::keys::stop_repeats(&window);
         toasts.add_controller(crate::keys::toast_keys(&nav, to_page.clone()));
         // What had the focus went away (a toast whose Undo was pressed): back to the page, where the
         // keys work.

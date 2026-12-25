@@ -68,7 +68,7 @@ Three layers. The lower ones never use the higher ones.
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, asking before something is taken away |
-| `keys.rs` | every key, in one table: bindings and the shortcuts window come from it |
+| `keys.rs` | every key, in one table: bindings and the shortcuts window come from it; repeats of a held key |
 | `canvas.rs` | the widget that draws the picture |
 
 **3. Starting, and the outside:**
