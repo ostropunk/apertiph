@@ -92,13 +92,19 @@ impl Organiser {
         self.announce(text);
     }
 
-    /// Ctrl+Z: takes back the latest change.
+    /// Ctrl+Z: takes back the latest change. One of the library that is still being written (it may
+    /// have to wait for a scan) counts: this waits behind it, or it would take back the one before.
     pub fn undo_last(self: &Rc<Self>) {
-        let last = self.history.done.borrow_mut().pop();
-        match last {
-            Some(d) => self.take_back(d),
-            None => self.tell(&t!("undo.nothing")),
-        }
+        self.write(
+            |_| Ok(()),
+            |o, _| {
+                let last = o.history.done.borrow_mut().pop();
+                match last {
+                    Some(d) => o.take_back(d),
+                    None => o.tell(&t!("undo.nothing")),
+                }
+            },
+        );
     }
 
     /// A toast's Undo: takes back that change, if it hasn't been already.

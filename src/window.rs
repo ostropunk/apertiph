@@ -325,5 +325,17 @@ mod tests {
         let rating = crate::library::marks(&conn, &rated).unwrap().unwrap().rating;
         let sidecar = std::fs::read_to_string(crate::xmp::sidecar(&rated)).unwrap();
         assert_eq!((rating, sidecar.contains("Rating=\"3\"")), (3, true), "{sidecar}");
+
+        // Undo right after a rating takes that back, not what was done before it.
+        let given = rated.clone();
+        session(move |w| {
+            w.viewer.open(&[given]);
+            for action in ["favourite", "rate-5", "undo"] {
+                w.viewer.page.activate_action(&format!("pic.{action}"), None).unwrap();
+            }
+            w.window.close();
+        });
+        let marks = crate::library::marks(&conn, &rated).unwrap().unwrap();
+        assert_eq!((marks.favourite, marks.rating), (true, 3));
     }
 }
