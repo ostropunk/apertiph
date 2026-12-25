@@ -14,7 +14,7 @@ impl LibraryView {
                 let Some(v) = weak.upgrade() else { return };
                 match ev {
                     Event::Busy(b) => v.busy.set_visible(b),
-                    Event::Changed => v.refresh(),
+                    Event::Changed => v.library_changed(),
                     Event::Misnamed(paths) => v.organiser.offer_repair(paths),
                     Event::Error(e) => glib::g_warning!("snaps", "library: {e}"),
                 }
@@ -187,7 +187,7 @@ impl LibraryView {
                 Change::Turned { done, .. } => v.thumbs_changed(done),
                 _ => {}
             }
-            v.refresh();
+            v.library_changed();
         });
     }
 }

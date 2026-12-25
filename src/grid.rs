@@ -122,6 +122,8 @@ pub struct LibraryView {
     tab_bar: adw::ViewSwitcherBar,
     side_page: adw::NavigationPage,
     last_view: RefCell<HashMap<Tab, (View, String)>>,
+    /// The library changed while the viewer covered the page (see `library_changed`).
+    outdated: Cell<bool>,
     /// The grid's cells, showing something or waiting for it.
     cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
     /// Pictures no thumbnail could be made of.
@@ -222,6 +224,7 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
+            outdated: Cell::new(false),
             cells: RefCell::default(),
             unreadable: RefCell::default(),
             tile_cells: RefCell::new(vec![]),
@@ -260,6 +263,7 @@ impl LibraryView {
     /// The pictures the grid shows, in order, and where a slideshow of them starts: the first
     /// chosen one, else the first.
     pub fn shown_pictures(&self) -> (Vec<PathBuf>, usize) {
+        self.catch_up();
         let files: Vec<PathBuf> = (0..self.pictures.n_items())
             .filter_map(|i| self.pictures.item(i))
             .filter_map(|o| picture_of(&o))
@@ -318,8 +322,28 @@ impl LibraryView {
         }
     }
 
+    /// The library changed: reads it again, or, while the viewer covers the page, before it shows
+    /// next (`catch_up`).
+    pub(super) fn library_changed(&self) {
+        let nav =
+            self.page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>();
+        if nav.is_some_and(|n| n.visible_page().as_ref() != Some(&self.page)) {
+            self.outdated.set(true);
+        } else {
+            self.refresh();
+        }
+    }
+
+    /// Reads the library again if it changed while the viewer covered the page.
+    fn catch_up(&self) {
+        if self.outdated.get() {
+            self.refresh();
+        }
+    }
+
     /// Reads the library again: the sidebar and the grid.
     pub fn refresh(&self) {
+        self.outdated.set(false);
         let tab = self.tab.get();
         let (places, empty) = places(&self.conn, tab);
         let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>().unwrap();
@@ -580,6 +604,7 @@ impl LibraryView {
     /// picture gives its choice over to it (the one chosen is most often the one that was opened),
     /// so what the actions are for is where the focus is.
     pub fn come_back_to(&self, last: Option<&Path>) {
+        self.catch_up();
         let shown = |i: &u32| {
             self.pictures
                 .item(*i)
