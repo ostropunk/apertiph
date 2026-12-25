@@ -91,8 +91,8 @@ the library: Snaps then is just a viewer.
   and in the viewer for the one shown. Each action says what it did in a short note at the bottom
   (also read out by a screen reader).
 - **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps (the
-  fingerprint finds it). A picture moved out of the library or trashed is kept 30 days, in case it
-  comes back.
+  fingerprint finds it). A picture moved out of the library or trashed keeps its marks in
+  the library, in case it comes back; one without any is forgotten after 30 days.
 - **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
   (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
   Files can change outside Snaps, so file operations aren't kept past the session. Later edit
@@ -158,8 +158,10 @@ Without `--copy`, `--move` or `--add-folder` (or `how` over D-Bus), Snaps asks, 
   tags and rating into XMP sidecars next to the pictures so other programs see them (off by default,
   because it writes into your folders).
 - **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
-  folder date), and a watch on the folders while it runs. A file that is gone stays in the library
-  for 30 days as missing (its tags kept, in case it comes back from a move), then is dropped.
+  folder date), and a watch on the folders while it runs. A file that is gone isn't
+  shown, and stays in the library for 30 days in case it comes back from a move. One with a rating,
+  a tag or an album, or a favourite, stays for as long as it takes: it may be on a disk that is
+  unplugged. A library folder that isn't there is looked for every 30 seconds while Snaps runs.
 - **Thumbnails:** the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file managers
   and other viewers: what they made, Snaps reuses, and the other way round.
 

@@ -571,3 +571,51 @@ fn only_the_same_picture_gets_its_marks_back() {
     let rating = |x: &Path| marks(&conn, x).unwrap().unwrap().rating;
     assert_eq!((rating(&p[0]), rating(&p[1]), rating(&p[2])), (0, 5, 5));
 }
+
+/// Unplugged for longer than anything is kept: with the disk back, the pictures show again with
+/// all that only the library knows. The same for a folder taken out of the library and added again.
+#[test]
+fn an_unplugged_disk_costs_nothing() {
+    let (d, mut conn, root) = setup("lib-unplugged");
+    let p = [root.join("top.png"), root.join("2024/below.png"), root.join("2024/tagged.png")];
+    for (i, x) in p.iter().enumerate() {
+        picture(x, i as u8);
+    }
+    scan(&mut conn, false).unwrap();
+    let album = create_album(&conn, "Trip").unwrap().unwrap();
+    set_rating(&conn, &p[..2], 4).unwrap();
+    add_to_album(&conn, album, &p[..2]).unwrap();
+    add_tag(&conn, &p[2..], "Cat").unwrap();
+    let before: Vec<_> = p.iter().map(|x| marks(&conn, x).unwrap()).collect();
+    let months_go_by = |conn: &mut Connection| {
+        scan(conn, true).unwrap(); // (all of it happens within a second here)
+        assert!(names(conn, None).is_empty(), "not shown while they are away");
+        conn.execute("UPDATE pictures SET missing_since = missing_since - ?1", [KEEP_MISSING_SECS * 12])
+            .unwrap();
+        scan(conn, true).unwrap();
+    };
+    let all_back = |conn: &mut Connection| {
+        scan(conn, true).unwrap();
+        assert_eq!(names(conn, None), ["below.png", "tagged.png", "top.png"]);
+        assert_eq!(p.iter().map(|x| marks(conn, x).unwrap()).collect::<Vec<_>>(), before);
+        assert_eq!(folder_tree(conn).unwrap()[0].total(), 3);
+    };
+    let away = d.path().join("away");
+    // The folder is gone with its disk; then it is there, but empty (where a disk is mounted).
+    for empty in [false, true] {
+        std::fs::rename(&root, &away).unwrap();
+        if empty {
+            std::fs::create_dir(&root).unwrap();
+        }
+        months_go_by(&mut conn);
+        if empty {
+            std::fs::remove_dir(&root).unwrap();
+        }
+        std::fs::rename(&away, &root).unwrap();
+        all_back(&mut conn);
+    }
+    remove_root(&conn, &root).unwrap();
+    months_go_by(&mut conn);
+    add_root(&conn, &root).unwrap();
+    all_back(&mut conn);
+}

@@ -48,6 +48,12 @@ pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Whether a library folder isn't there now: it can't be read, or is empty (the place where a disk
+/// that is unplugged was).
+pub fn is_away(root: &Path) -> bool {
+    std::fs::read_dir(root).map_or(true, |mut entries| entries.next().is_none())
+}
+
 /// Stops keeping track of a folder. Its pictures count as missing (so what only the library knows
 /// about them survives a while), unless another folder in the library still holds them.
 pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
@@ -154,11 +160,12 @@ pub fn scan_with(
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
             let Some(dir_s) = text(&dir).map(str::to_string) else { continue };
+            // One that can't be read now (its disk unplugged) is gone for now, like its pictures.
+            let Ok(meta) = std::fs::metadata(&dir) else { continue };
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             if !seen.insert(dir_s.clone()) {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(&dir) else { continue };
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             let mtime = mtime_of(&meta);
             let changed = full || force.contains(&dir) || known_folders.get(&dir_s) != Some(&mtime);
             let mut files = vec![];
@@ -230,7 +237,15 @@ pub fn scan_with(
             }
         }
     }
-    tx.execute("DELETE FROM pictures WHERE missing_since < ?1", [now() - KEEP_MISSING_SECS])?;
+    // Gone for long, and nothing only the library knows would go with it. (Whether a picture was
+    // deleted, or its disk is in a drawer, can't be told: a marked one is kept for as long as it
+    // takes.)
+    tx.execute(
+        "DELETE FROM pictures WHERE missing_since < ?1 AND rating = 0 AND NOT favourite
+         AND NOT EXISTS (SELECT 1 FROM picture_tags WHERE picture = id)
+         AND NOT EXISTS (SELECT 1 FROM album_pictures WHERE picture = id)",
+        [now() - KEEP_MISSING_SECS],
+    )?;
     tx.commit()?;
     Ok(report)
 }

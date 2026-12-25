@@ -30,7 +30,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
-/// How long a picture that disappeared is remembered, in case it comes back from a move.
+/// How long a picture that disappeared is remembered, if it has no rating, tag or album and is no
+/// favourite. One that has is remembered until it comes back.
 pub const KEEP_MISSING_SECS: i64 = 30 * 24 * 3600;
 
 /// A file gone for less than this, and there again with other contents, is the same picture: some
