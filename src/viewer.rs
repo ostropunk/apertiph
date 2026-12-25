@@ -2,6 +2,7 @@
 //! Here: its state, opening, showing and stepping; the rest is in viewer/: `build` (widgets),
 //! `loading`, `zooming`, `slideshow`, `info_panel`, `input`.
 
+mod animation;
 mod build;
 mod controls;
 mod info_panel;
@@ -64,8 +65,9 @@ pub struct Viewer {
     index: Cell<usize>,
     cache: RefCell<HashMap<PathBuf, Entry>>,
     loading: RefCell<HashSet<PathBuf>>,
-    /// Bumped whenever another picture is shown; a running animation stops when it changes.
+    /// Bumped whenever another picture is shown.
     shown: Cell<u64>,
+    animation: RefCell<Option<animation::Animation>>,
     pending_scroll: Cell<(Option<f64>, Option<f64>)>,
     pointer: Cell<Option<(f64, f64)>>,
     wheel: Cell<f64>,
@@ -130,6 +132,7 @@ impl Viewer {
             cache: RefCell::default(),
             loading: RefCell::default(),
             shown: Cell::new(0),
+            animation: RefCell::default(),
             pending_scroll: Cell::new((None, None)),
             pointer: Cell::new(None),
             wheel: Cell::new(0.0),
@@ -218,6 +221,7 @@ impl Viewer {
     pub fn leave(self: &Rc<Self>) {
         self.settle_turns();
         self.stop_slideshow();
+        self.end_animation();
         self.tell_current(None);
         self.wants_focus.set(false);
         self.shown.set(self.shown.get() + 1);
@@ -343,6 +347,8 @@ impl Viewer {
         if let Some(inner) = self.error_page.first_child() {
             inner.update_property(&[gtk::accessible::Property::Label(&text)]);
         }
+        self.end_animation();
+        self.update_animation_button();
         let replaced = self.focus_in_stack();
         self.stack.set_visible_child_name("error");
         self.set_picture_actions(false);
@@ -354,6 +360,7 @@ impl Viewer {
 
     fn show_current(self: &Rc<Self>) {
         self.settle_turns();
+        self.end_animation();
         self.shown.set(self.shown.get() + 1);
         self.tell_current(self.current().as_deref());
         self.schedule_slide();

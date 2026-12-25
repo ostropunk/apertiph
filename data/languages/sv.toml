@@ -255,6 +255,13 @@ month_7 = "juli"
 month_8 = "augusti"
 month_9 = "september"
 
+[animation]
+described = "{size}, rörlig"
+goes_on = "Animeringen spelas"
+pause = "Pausa animeringen"
+paused = "Animeringen är pausad"
+play = "Spela animeringen"
+
 [viewer]
 already_there = "Redan där"
 cant_open = "Kan inte öppna det här"
@@ -398,6 +405,7 @@ no_rating = "Inget betyg"
 open_folder = "Öppna mapp"
 open_picture = "Öppna bild"
 open_the_picture = "Öppna bilden"
+pause_the_animation = "Pausa en rörlig bild, eller spela den"
 pause_the_slideshow = "Pausa bildspelet"
 picture_menu = "Bildmeny (där pekaren eller fokus är)"
 previous_picture = "Föregående bild"

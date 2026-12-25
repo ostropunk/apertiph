@@ -1,5 +1,5 @@
 //! Loading pictures off the main thread, keeping the shown one and its neighbours decoded,
-//! and putting the loaded one on screen (animated ones frame by frame).
+//! and putting the loaded one on screen.
 
 use super::*;
 
@@ -90,8 +90,12 @@ impl Viewer {
                 let l = l.clone();
                 drop(cache);
                 self.canvas.set_texture(Some(&l.frames[0].0));
+                self.begin_animation(&l);
                 if let Some(dims) = l.info.get("dimensions") {
-                    self.canvas.update_property(&[gtk::accessible::Property::Description(dims)]);
+                    let animated = l.frames.len() > 1;
+                    let described =
+                        if animated { t!("animation.described", size = dims) } else { dims.to_string() };
+                    self.canvas.update_property(&[gtk::accessible::Property::Description(&described)]);
                 }
                 // The focus stays where it is (a button of the bar, a menu, the info panel): the
                 // picture takes it when just opened, and from what the picture replaces.
@@ -114,9 +118,6 @@ impl Viewer {
                 }
                 self.set_info(Some(&l.info));
                 self.update_zoom_label();
-                if l.frames.len() > 1 {
-                    self.animate(self.shown.get(), l, 0);
-                }
             }
             Entry::Failed(e, info) => {
                 let (e, info) = (e.clone(), info.clone());
@@ -126,15 +127,5 @@ impl Viewer {
                 self.set_info(Some(&info));
             }
         }
-    }
-
-    pub(super) fn animate(self: &Rc<Self>, shown: u64, l: Rc<Loaded>, frame: usize) {
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(l.frames[frame].1 as u64), move || {
-            let Some(v) = weak.upgrade().filter(|v| v.shown.get() == shown) else { return };
-            let next = (frame + 1) % l.frames.len();
-            v.canvas.set_texture(Some(&l.frames[next].0));
-            v.animate(shown, l, next);
-        });
     }
 }

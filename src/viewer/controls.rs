@@ -21,6 +21,8 @@ pub(super) struct Controls {
     /// Stepping (previous, next) and rotating: only when they can.
     steps: [gtk::Button; 2],
     rotate: [gtk::Button; 2],
+    /// Pauses or plays an animated picture.
+    animation: gtk::Button,
     /// The fade in and out.
     fade: adw::TimedAnimation,
     shown: Cell<bool>,
@@ -66,6 +68,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     let next = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
     let left = button("snaps-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
     let right = button("snaps-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
+    let animation = button("snaps-animation-play-symbolic", &t!("animation.play"), "viewer.play-animation");
+    animation.set_visible(false);
     let line = || gtk::Separator::new(gtk::Orientation::Vertical);
     bar.append(&previous);
     bar.append(&play);
@@ -74,6 +78,8 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     bar.append(&line());
     bar.append(&left);
     bar.append(&right);
+    bar.append(&line());
+    bar.append(&animation);
     for (i, w) in more.iter().enumerate() {
         // A line before zoom, and before the rest.
         if i <= 1 {
@@ -91,6 +97,7 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
         stop,
         steps: [previous, next],
         rotate: [left, right],
+        animation,
         fade,
         shown: Cell::new(false),
         any: Cell::new(false),
@@ -113,6 +120,15 @@ impl Controls {
         self.focused.get()
     }
 
+    pub(super) fn show_animation_button(&self, on: bool, icon: &str, label: &str) {
+        let b = &self.animation;
+        b.set_icon_name(icon);
+        b.set_tooltip_text(Some(label));
+        b.update_property(&[gtk::accessible::Property::Label(label)]);
+        b.set_visible(on);
+        tidy_lines(&self.bar);
+    }
+
     /// The bar's menu or the picture menu is open.
     pub(super) fn menu_open(&self) -> bool {
         self.menu_open.get() || self.picture_menu_open.get()
@@ -122,6 +138,7 @@ impl Controls {
 impl Viewer {
     pub(super) fn connect_controls(self: &Rc<Self>) {
         self.actions.add_action(&ui::action("play-pause", self, |v| v.play_pause()));
+        self.actions.add_action(&ui::action("play-animation", self, |v| v.toggle_animation()));
         self.actions.add_action(&ui::action("stop-slideshow", self, |v| v.stop_slideshow()));
 
         // The pointer near the bar brings it; away from it, the bar goes after a moment.

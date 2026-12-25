@@ -256,6 +256,13 @@ month_7 = "July"
 month_8 = "August"
 month_9 = "September"
 
+[animation]
+described = "{size}, animated"
+goes_on = "The animation plays"
+pause = "Pause the animation"
+paused = "Animation paused"
+play = "Play the animation"
+
 [viewer]
 already_there = "Already there"
 cant_open = "Can't open this"
@@ -399,6 +406,7 @@ no_rating = "No rating"
 open_folder = "Open folder"
 open_picture = "Open picture"
 open_the_picture = "Open the picture"
+pause_the_animation = "Pause an animated picture, or play it"
 pause_the_slideshow = "Pause the slideshow"
 picture_menu = "Picture menu (where the pointer or focus is)"
 previous_picture = "Previous picture"

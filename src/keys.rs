@@ -98,6 +98,7 @@ pub const KEYS: &[Key] = &[
     key(WINDOW, "keys.slideshow", "win.slideshow", &["F5"], "F5"),
     // Space pauses only while a slideshow runs (viewer::connect_input).
     listed(WINDOW, "keys.pause_the_slideshow", "space"),
+    key(WINDOW, "keys.pause_the_animation", "viewer.play-animation", &["p"], "p"),
     key(WINDOW, "keys.keyboard_shortcuts", "win.shortcuts", &["question", "<Ctrl>question"], "question"),
     key(WINDOW, "keys.close", "win.close", &["<Ctrl>w", "q"], "q"),
 ];
