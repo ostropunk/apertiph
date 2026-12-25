@@ -161,7 +161,7 @@ impl Edits {
     }
 }
 
-fn corners(r: Rect) -> [Point; 4] {
+pub(super) fn corners(r: Rect) -> [Point; 4] {
     let (a, d) = r.corners();
     [a, Point::new(d.x, a.y), Point::new(a.x, d.y), d]
 }

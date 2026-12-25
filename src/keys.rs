@@ -102,6 +102,7 @@ pub const KEYS: &[Key] = &[
     key(EDITING, "keys.edit_draw", "edit.draw", &["d"], "d"),
     key(EDITING, "keys.edit_arrow", "edit.arrow", &["a"], "a"),
     key(EDITING, "keys.edit_shape", "edit.shape", &["b"], "b"),
+    key(EDITING, "keys.edit_crop", "edit.crop", &["c"], "c"),
     key(EDITING, "keys.edit_put", "edit.put", &["Return", "KP_Enter"], "Return"),
     key(EDITING, "keys.edit_next", "edit.next", &["space"], "space"),
     // In code (editor::input): Ctrl moves and sizes by one pixel.

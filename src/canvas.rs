@@ -27,6 +27,10 @@ mod imp {
         /// above that what is just being changed.
         pub drawing: RefCell<super::Layer>,
         pub live: RefCell<super::Layer>,
+        /// The part that a crop leaves, in the picture's pixels: all around it is dark.
+        pub cropped_to: Cell<Option<graphene::Rect>>,
+        /// This much (in the widget's pixels) stays free around a picture that is fitted.
+        pub free_edge: Cell<f64>,
         /// Around the edit page's chosen item, on top of that.
         pub frame: RefCell<super::Frame>,
     }
@@ -85,6 +89,10 @@ mod imp {
                 for layer in [&self.drawing, &self.live] {
                     layer.borrow_mut().draw(snapshot, picture, seen, sharp);
                 }
+            }
+            if let Some(shown) = self.cropped_to.get() {
+                let s = scale as f32;
+                shade_around(snapshot, &shown.scale(s, s).offset_r(x as f32, y as f32), &picture);
             }
             draw_frame(snapshot, &self.frame.borrow(), (x, y), scale);
         }
@@ -152,6 +160,26 @@ fn render(
     Ok(gdk::MemoryTexture::new(w, h, format, &bytes, stride).upcast())
 }
 
+/// What a crop takes away is dark, and a thin line shows where, on dark pictures too.
+fn shade_around(snapshot: &gtk::Snapshot, shown: &graphene::Rect, picture: &graphene::Rect) {
+    let (left, top) = (picture.x(), picture.y());
+    let (right, bottom) = (left + picture.width(), top + picture.height());
+    let (shown_right, shown_bottom) = (shown.x() + shown.width(), shown.y() + shown.height());
+    for (x, y, to_x, to_y) in [
+        (left, top, right, shown.y()),
+        (left, shown_bottom, right, bottom),
+        (left, shown.y(), shown.x(), shown_bottom),
+        (shown_right, shown.y(), right, shown_bottom),
+    ] {
+        if to_x > x && to_y > y {
+            let area = graphene::Rect::new(x, y, to_x - x, to_y - y);
+            snapshot.append_color(&gdk::RGBA::BLACK.with_alpha(0.7), &area);
+        }
+    }
+    let line = gsk::RoundedRect::from_rect(shown.inset_r(-1.0, -1.0), 0.0);
+    snapshot.append_border(&line, &[1.0; 4], &[gdk::RGBA::WHITE; 4]);
+}
+
 /// A line around something in the picture and the squares to size it by, in the picture's pixels.
 #[derive(Default)]
 pub struct Frame {
@@ -205,7 +233,9 @@ impl Canvas {
     pub fn placement(&self) -> Option<(f64, f64, f64)> {
         let (w, h) = self.image_size()?;
         let (vw, vh) = (self.width() as f64, self.height() as f64);
-        let scale = self.zoom().unwrap_or_else(|| zoom::fit_scale(w, h, vw, vh));
+        let free = 2.0 * self.imp().free_edge.get();
+        let fitted = || zoom::fit_scale(w, h, (vw - free).max(1.0), (vh - free).max(1.0));
+        let scale = self.zoom().unwrap_or_else(fitted);
         // Whole pixels for the picture's corner, so 1:1 stays sharp.
         let edge = |view: f64, length: f64| ((view - length * scale) / 2.0).max(0.0).round();
         Some((edge(vw, w), edge(vh, h), scale))
@@ -219,6 +249,17 @@ impl Canvas {
     /// Above that, what is just being changed.
     pub fn set_live(&self, drawing: Option<Handle>) {
         self.imp().live.replace(Layer { drawing, drawn: None });
+        self.queue_draw();
+    }
+
+    /// Shows that only this part is left; None: all of it.
+    pub fn set_cropped_to(&self, shown: Option<graphene::Rect>) {
+        self.imp().cropped_to.set(shown);
+        self.queue_draw();
+    }
+
+    pub fn set_free_edge(&self, pixels: f64) {
+        self.imp().free_edge.set(pixels);
         self.queue_draw();
     }
 

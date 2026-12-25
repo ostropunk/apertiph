@@ -6,6 +6,8 @@ use crate::edits::{even, inside};
 
 /// How near a handle counts as on it, on screen.
 const NEAR: f64 = 12.0;
+/// The same for a finger, which hides what it points at.
+const NEAR_FOR_A_FINGER: f64 = 28.0;
 /// How near a line counts as on it, on screen.
 const REACH: f64 = 6.0;
 /// Shorter than this (on screen), a drag was a click.
@@ -15,7 +17,7 @@ const STROKE: f64 = 1.5;
 
 /// What a drag does.
 #[derive(Clone)]
-enum Drag {
+pub(super) enum Drag {
     /// Something new from here.
     New(Point),
     /// A freehand line, so far.
@@ -24,16 +26,24 @@ enum Drag {
     Move(Item),
     /// It is sized by this handle.
     Size(Item, usize),
+    Crop(cropping::CropDrag),
 }
 
 /// Where a drag is now.
-struct Way {
-    to: Point,
+pub(super) struct Way {
+    pub to: Point,
     /// How far from its start, in the picture.
-    by: (f64, f64),
-    scale: f64,
+    pub by: (f64, f64),
+    pub scale: f64,
     /// Shift: a square, a circle, a straight line.
-    even: bool,
+    pub even: bool,
+}
+
+impl Way {
+    /// Too short for a drag.
+    fn is_click(&self) -> bool {
+        self.by.0.hypot(self.by.1) * self.scale < CLICK
+    }
 }
 
 impl Editor {
@@ -44,8 +54,9 @@ impl Editor {
     }
 
     /// The chosen item's handle at `p`.
-    fn handle_at(&self, item: &Item, p: Point, scale: f64) -> Option<usize> {
-        let near = |h: &Point| (h.x - p.x).abs().max((h.y - p.y).abs()) * scale <= NEAR;
+    /// `reach`: how near counts as on it, in the picture.
+    fn handle_at(&self, item: &Item, p: Point, reach: f64) -> Option<usize> {
+        let near = |h: &Point| (h.x - p.x).abs().max((h.y - p.y).abs()) <= reach;
         // The last first: a tiny one grows the way it is read.
         item.handles().iter().rposition(near)
     }
@@ -63,11 +74,12 @@ impl Editor {
         self.open.borrow().as_ref()?.history.now().item_at(p, REACH / scale)
     }
 
-    fn drag_from(&self, x: f64, y: f64) -> Option<Drag> {
+    pub(super) fn drag_from(&self, x: f64, y: f64, is_touch: bool) -> Option<Drag> {
         let (p, scale) = self.point(x, y)?;
+        let reach = if is_touch { NEAR_FOR_A_FINGER } else { NEAR } / scale;
         // The chosen one first: it may lie under another.
         if let Some((_, item)) = self.chosen_item() {
-            if let Some(nr) = self.handle_at(&item, p, scale) {
+            if let Some(nr) = self.handle_at(&item, p, reach) {
                 return Some(Drag::Size(item, nr));
             }
             if self.moves(&item, p, scale) {
@@ -75,6 +87,7 @@ impl Editor {
             }
         }
         match self.style.get().tool {
+            Tool::Crop => self.crop_drag_from(p, reach).map(Drag::Crop),
             Tool::Draw => Some(Drag::Stroke(vec![p])),
             Tool::Select => {
                 self.choose(self.item_at(p, scale));
@@ -103,6 +116,7 @@ impl Editor {
                 Item::Draw { points: points.clone(), pen: style.pen(size) }
             }
             Drag::Move(item) => item.moved(way.by.0, way.by.1, size),
+            Drag::Crop(_) => return None,
             Drag::Size(item, nr) => item.with_handle(*nr, way.to, way.even, size),
         };
         // What is hidden is whole pixels, at least one.
@@ -110,9 +124,45 @@ impl Editor {
         seen.then_some(item)
     }
 
-    /// A click that dragged nothing, at a place on the canvas.
-    fn clicked(self: &Rc<Self>, drag: &Drag, x: f64, y: f64) {
-        let Some((p, scale)) = self.point(x, y) else { return };
+    /// Shows what the drag has made so far.
+    pub(super) fn preview_drag(&self, drag: &mut Drag, way: &Way) {
+        // A freehand line counts from its start, however short it stays.
+        if way.is_click() && !matches!(drag, Drag::Stroke(_)) {
+            return;
+        }
+        if let Drag::Crop(crop) = drag {
+            return self.preview_crop(crop, way);
+        }
+        if let Some(item) = self.dragged(drag, way) {
+            let new = matches!(drag, Drag::New(_) | Drag::Stroke(_));
+            self.preview(self.chosen.get().filter(|_| !new), &item);
+            if let Drag::Stroke(_) = drag {
+                self.frame(None);
+            }
+        }
+    }
+
+    pub(super) fn end_drag(self: &Rc<Self>, mut drag: Drag, way: &Way) {
+        let item = self.dragged(&mut drag, way);
+        match (&drag, item) {
+            // Not chosen: the next one starts anywhere, also on this one.
+            (Drag::Stroke(_), Some(item)) => self.push(item),
+            _ if way.is_click() => {
+                let start = Point::new(way.to.x - way.by.0, way.to.y - way.by.1);
+                self.clicked(&drag, start, way.scale);
+            }
+            (Drag::Crop(crop), _) => self.end_crop_drag(crop, way),
+            (Drag::New(_), Some(item)) => self.add(item),
+            (_, Some(item)) => self.replace(item, false),
+            _ => {}
+        }
+        if self.writing.borrow().is_none() {
+            self.end_preview();
+        }
+    }
+
+    /// A click that dragged nothing, at `p`.
+    fn clicked(self: &Rc<Self>, drag: &Drag, p: Point, scale: f64) {
         let tool = self.style.get().tool;
         if let Drag::New(_) = drag {
             let at = self.item_at(p, scale);
@@ -132,10 +182,12 @@ impl Editor {
         let drag = gtk::GestureDrag::new();
         let current: Rc<RefCell<Option<Drag>>> = Rc::default();
         let (weak, c) = (Rc::downgrade(self), current.clone());
-        drag.connect_drag_begin(move |_, x, y| {
+        drag.connect_drag_begin(move |g, x, y| {
             let Some(e) = weak.upgrade() else { return };
             e.widgets.canvas.grab_focus();
-            let drag = e.drag_from(x, y);
+            let device = g.current_event_device();
+            let is_touch = device.is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
+            let drag = e.drag_from(x, y, is_touch);
             e.dragging.set(drag.is_some());
             *c.borrow_mut() = drag;
         });
@@ -149,39 +201,14 @@ impl Editor {
         drag.connect_drag_update(move |g, dx, dy| {
             let (Some(e), Some(drag)) = (weak.upgrade(), &mut *c.borrow_mut()) else { return };
             let Some(way) = way(&e, g, dx, dy) else { return };
-            // A freehand line counts from its start, however short it stays.
-            if dx.hypot(dy) >= CLICK || matches!(drag, Drag::Stroke(_)) {
-                if let Some(item) = e.dragged(drag, &way) {
-                    let new = matches!(drag, Drag::New(_) | Drag::Stroke(_));
-                    e.preview(e.chosen.get().filter(|_| !new), &item);
-                    if let Drag::Stroke(_) = drag {
-                        e.frame(None);
-                    }
-                }
-            }
+            e.preview_drag(drag, &way);
         });
         let (weak, c) = (Rc::downgrade(self), current.clone());
         drag.connect_drag_end(move |g, dx, dy| {
-            let (Some(e), Some(mut drag)) = (weak.upgrade(), c.take()) else { return };
+            let (Some(e), Some(drag)) = (weak.upgrade(), c.take()) else { return };
             e.dragging.set(false);
             let Some(way) = way(&e, g, dx, dy) else { return };
-            let click = dx.hypot(dy) < CLICK;
-            let item = e.dragged(&mut drag, &way);
-            match (&drag, item) {
-                // Not chosen: the next one starts anywhere, also on this one.
-                (Drag::Stroke(_), Some(item)) => e.push(item),
-                (Drag::New(_) | Drag::Move(_) | Drag::Size(..), _) if click => {
-                    if let Some((x, y)) = g.start_point() {
-                        e.clicked(&drag, x, y);
-                    }
-                }
-                (Drag::New(_), Some(item)) => e.add(item),
-                (_, Some(item)) => e.replace(item, false),
-                _ => {}
-            }
-            if e.writing.borrow().is_none() {
-                e.end_preview();
-            }
+            e.end_drag(drag, &way);
         });
         // The system took the pointer: nothing was dragged.
         let weak = Rc::downgrade(self);
@@ -212,12 +239,17 @@ impl Editor {
             let Some((p, scale)) = e.point(x, y) else { return };
             let tool = e.style.get().tool;
             let chosen = e.chosen_item().map(|(_, item)| item);
-            let handle = chosen.as_ref().and_then(|i| e.handle_at(i, p, scale));
+            let reach = NEAR / scale;
+            let handle = match &chosen {
+                Some(item) => e.handle_at(item, p, reach),
+                None => e.crop_corner_at(p, reach),
+            };
             let cursor = match (&chosen, handle) {
                 (Some(i), Some(_)) if i.is_line() => "pointer",
-                (Some(_), Some(0 | 3)) => "nwse-resize",
-                (Some(_), Some(_)) => "nesw-resize",
+                (_, Some(0 | 3)) => "nwse-resize",
+                (_, Some(_)) => "nesw-resize",
                 (Some(i), None) if e.moves(i, p, scale) => "move",
+                _ if e.is_on_crop(p) => "move",
                 _ if tool == Tool::Select => {
                     if e.item_at(p, scale).is_some() {
                         "move"
@@ -261,30 +293,42 @@ impl Editor {
         self.page.add_controller(escape);
     }
 
-    /// An arrow key on the chosen item: moves it, with Shift sizes it (its lower right corner, or
+    /// An arrow key on the chosen item, or the crop: moves it, with Shift sizes it (its lower right corner, or
     /// where a line ends), with Ctrl by one pixel.
     fn arrow(self: &Rc<Self>, key: gdk::Key, state: gdk::ModifierType) -> bool {
         let Some((dx, dy)) = keys::arrow(key) else { return false };
         if self.writing.borrow().is_some() || self.dragging.get() {
             return false;
         }
-        let (Some((_, item)), Some(size)) = (self.chosen_item(), self.size()) else { return false };
+        let Some(size) = self.size() else { return false };
         let one = state.contains(gdk::ModifierType::CONTROL_MASK);
         let by = if one { 1.0 } else { (f64::from(size.0.max(size.1)) / 100.0).round().max(1.0) };
-        if state.contains(gdk::ModifierType::SHIFT_MASK) {
+        let is_sizing = state.contains(gdk::ModifierType::SHIFT_MASK);
+        if self.crop_in_hand().is_some() {
+            self.nudge_crop(dx * by, dy * by, is_sizing);
+        } else if let Some((_, item)) = self.chosen_item() {
+            self.nudge_item(&item, (dx * by, dy * by), is_sizing, size);
+        } else {
+            return false;
+        }
+        // It shows, and is said, when the keys rest.
+        self.show_soon();
+        self.nudged.set(true);
+        true
+    }
+
+    fn nudge_item(self: &Rc<Self>, item: &Item, (dx, dy): (f64, f64), is_sizing: bool, size: (u32, u32)) {
+        if is_sizing {
             let handles = item.handles();
-            let (Some(first), Some(last)) = (handles.first(), handles.last()) else { return true };
-            let mut to = Point::new(last.x + dx * by, last.y + dy * by);
+            let (Some(first), Some(last)) = (handles.first(), handles.last()) else { return };
+            let mut to = Point::new(last.x + dx, last.y + dy);
             if !item.is_line() {
                 // Never past the corner across.
                 to = Point::new(to.x.max(first.x + 1.0), to.y.max(first.y + 1.0));
             }
             self.replace(item.with_handle(handles.len() - 1, to, false, size), true);
         } else {
-            self.replace(item.moved(dx * by, dy * by, size), true);
+            self.replace(item.moved(dx, dy, size), true);
         }
-        self.show_soon();
-        self.nudged.set(true);
-        true
     }
 }

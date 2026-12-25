@@ -10,6 +10,7 @@ pub(super) enum Tool {
     Draw,
     Arrow,
     Shape,
+    Crop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,19 +23,28 @@ pub(super) enum Form {
 /// A choice's name in the actions, and what it is.
 type Named<T> = (&'static str, T);
 
-pub(super) const TOOLS: [Named<Tool>; 6] = [
+pub(super) const TOOLS: [Named<Tool>; 7] = [
     ("select", Tool::Select),
     ("text", Tool::Text),
     ("hide", Tool::Hide),
     ("draw", Tool::Draw),
     ("arrow", Tool::Arrow),
     ("shape", Tool::Shape),
+    ("crop", Tool::Crop),
 ];
 pub(super) const COVERS: [Named<bool>; 2] = [("blur", false), ("solid", true)];
 pub(super) const FORMS: [Named<Form>; 3] =
     [("box", Form::Box), ("ellipse", Form::Ellipse), ("line", Form::Line)];
 pub(super) const COLOURS: [Named<Colour>; 4] =
     [("amber", Colour::AMBER), ("blue", Colour::BLUE), ("white", Colour::WHITE), ("black", Colour::BLACK)];
+pub(super) const CROP_SHAPES: [Named<CropShape>; 6] = [
+    ("free", CropShape::Free),
+    ("original", CropShape::Original),
+    ("1:1", CropShape::Sides(1, 1)),
+    ("4:3", CropShape::Sides(4, 3)),
+    ("3:2", CropShape::Sides(3, 2)),
+    ("16:9", CropShape::Sides(16, 9)),
+];
 /// How much larger than small.
 pub(super) const SIZES: [Named<f64>; 3] = [("small", 1.0), ("medium", 2.0), ("large", 4.0)];
 
@@ -57,11 +67,19 @@ pub(super) struct Style {
     pub colour: Colour,
     /// One of `SIZES`.
     pub size: f64,
+    pub crop_shape: CropShape,
 }
 
 impl Default for Style {
     fn default() -> Style {
-        Style { tool: Tool::Hide, solid: false, form: Form::Box, colour: Colour::AMBER, size: 2.0 }
+        Style {
+            tool: Tool::Hide,
+            solid: false,
+            form: Form::Box,
+            colour: Colour::AMBER,
+            size: 2.0,
+            crop_shape: CropShape::Free,
+        }
     }
 }
 
@@ -76,13 +94,14 @@ fn text_size(size: f64, (w, h): (u32, u32)) -> f64 {
 
 impl Style {
     /// Each choice's action, and the name of what is chosen.
-    pub fn names(&self) -> [(&'static str, &'static str); 5] {
+    pub fn names(&self) -> [(&'static str, &'static str); 6] {
         [
             ("tool", name(&TOOLS, &self.tool)),
             ("cover", name(&COVERS, &self.solid)),
             ("form", name(&FORMS, &self.form)),
             ("colour", name(&COLOURS, &self.colour)),
             ("size", name(&SIZES, &self.size)),
+            ("crop-shape", name(&CROP_SHAPES, &self.crop_shape)),
         ]
     }
 
@@ -112,7 +131,7 @@ impl Style {
             }
             Tool::Arrow => Item::Arrow { from: a, to: b, pen },
             Tool::Shape => Item::Shape { outline: self.outline(a, b), pen },
-            Tool::Select | Tool::Text | Tool::Draw => return None,
+            Tool::Select | Tool::Text | Tool::Draw | Tool::Crop => return None,
         })
     }
 
@@ -155,6 +174,7 @@ impl Style {
             "form" => self.form = named(&FORMS, to).unwrap_or(self.form),
             "colour" => self.colour = named(&COLOURS, to).unwrap_or(self.colour),
             "size" => self.size = named(&SIZES, to).unwrap_or(self.size),
+            "crop-shape" => self.crop_shape = named(&CROP_SHAPES, to).unwrap_or(self.crop_shape),
             _ => {}
         }
         match (what, item) {

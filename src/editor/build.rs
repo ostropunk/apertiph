@@ -2,7 +2,7 @@
 
 use super::*;
 use image::Rgba;
-use tools::{COLOURS, COVERS, FORMS, SIZES, TOOLS};
+use tools::{COLOURS, COVERS, CROP_SHAPES, FORMS, SIZES, TOOLS};
 
 pub(super) struct Widgets {
     pub title: adw::WindowTitle,
@@ -13,6 +13,9 @@ pub(super) struct Widgets {
     tools: adw::WrapBox,
     covers: adw::WrapBox,
     forms: adw::WrapBox,
+    crop_shapes: adw::WrapBox,
+    /// How large the part is that the crop leaves.
+    crop_size: gtk::Label,
     /// Colours and sizes.
     looks: [adw::WrapBox; 2],
     /// Shown while their action can be done.
@@ -40,8 +43,14 @@ impl Widgets {
         self.tools.set_visible(tool.is_some());
         self.covers.set_visible(tool == Some(Tool::Hide));
         self.forms.set_visible(tool == Some(Tool::Shape));
-        let looks = !matches!(tool, None | Some(Tool::Select | Tool::Hide));
+        self.crop_shapes.set_visible(tool == Some(Tool::Crop));
+        self.crop_size.set_visible(tool == Some(Tool::Crop));
+        let looks = !matches!(tool, None | Some(Tool::Select | Tool::Hide | Tool::Crop));
         self.looks.iter().for_each(|l| l.set_visible(looks));
+    }
+
+    pub fn show_crop_size(&self, shown: Area) {
+        self.crop_size.set_label(&t!("edit.crop_size", width = shown.w, height = shown.h));
     }
 
     pub fn update(&self, s: Showing) {
@@ -99,7 +108,8 @@ fn choices(name: &str, action: &str, choices: &[(&str, String, String)]) -> adw:
         // heard instead of a name given to it.
         let (inside, spoken) = match tools::named(&COLOURS, target) {
             Some(colour) => (swatch(colour).upcast::<gtk::Widget>(), label),
-            None if tools::named(&SIZES, target).is_some() => (gtk::Label::new(Some(label)).upcast(), note),
+            // Letters for a size, and numbers for a shape.
+            None if note_says_more(target) => (gtk::Label::new(Some(label)).upcast(), note),
             None => (gtk::Label::new(Some(label)).upcast(), label),
         };
         button.set_child(Some(&inside));
@@ -107,6 +117,12 @@ fn choices(name: &str, action: &str, choices: &[(&str, String, String)]) -> adw:
         group.append(&button);
     }
     group
+}
+
+/// Whether a choice's label is only a sign, which its note says in words.
+fn note_says_more(target: &str) -> bool {
+    tools::named(&SIZES, target).is_some()
+        || matches!(tools::named(&CROP_SHAPES, target), Some(CropShape::Sides(..)))
 }
 
 /// A dot of the colour, with a ring that stands out from it.
@@ -122,6 +138,9 @@ fn swatch(colour: Colour) -> gtk::Image {
     dot.set_accessible_role(gtk::AccessibleRole::Presentation);
     dot
 }
+
+/// What of a handle at the picture's edge is outside it, and room to take hold of it there.
+const HANDLES_REACH: f64 = 12.0;
 
 /// How high a bar along the bottom is, while its buttons fit in one line.
 const BAR_HEIGHT: i32 = 46;
@@ -148,6 +167,8 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     canvas.set_focusable(true);
     canvas.set_hexpand(true);
     canvas.set_vexpand(true);
+    // The handles at the picture's own corners are whole, and can be taken hold of.
+    canvas.set_free_edge(HANDLES_REACH);
     let spinner = ui::spinner();
     let stack = gtk::Stack::new();
     stack.add_named(&spinner, Some("loading"));
@@ -157,7 +178,7 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     let undo = ui::icon_button("snaps-undo-symbolic", &t!("edit.undo"), "edit.undo");
     let redo = ui::icon_button("snaps-redo-symbolic", &t!("edit.redo"), "edit.redo");
     let delete = word_button(&t!("edit.delete"), &t!("edit.delete_note"), "edit.delete");
-    let [select, text, hide, draw, arrow, shape] = TOOLS.map(|(name, _)| name);
+    let [select, text, hide, draw, arrow, shape, crop] = TOOLS.map(|(name, _)| name);
     let tools = choices(
         &t!("edit.tools"),
         "tool",
@@ -168,6 +189,7 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
             (draw, t!("edit.draw"), t!("edit.draw_note")),
             (arrow, t!("edit.arrow"), t!("edit.arrow_note")),
             (shape, t!("edit.shape"), t!("edit.shape_note")),
+            (crop, t!("edit.crop"), t!("edit.crop_note")),
         ],
     );
     let [blur, solid] = COVERS.map(|(name, _)| name);
@@ -183,6 +205,13 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         "form",
         &[same(square, t!("edit.box")), same(ellipse, t!("edit.ellipse")), same(line, t!("edit.line"))],
     );
+    let crop_shape = |(name, shape): (&'static str, CropShape)| match shape {
+        CropShape::Free => (name, t!("edit.crop_free"), t!("edit.crop_free_note")),
+        CropShape::Original => (name, t!("edit.crop_original"), t!("edit.crop_original_note")),
+        CropShape::Sides(w, h) => (name, name.to_string(), t!("edit.crop_sides", width = w, height = h)),
+    };
+    let crop_shapes = choices(&t!("edit.crop_shape"), "crop-shape", &CROP_SHAPES.map(crop_shape));
+    let crop_size = gtk::Label::builder().css_classes(["numeric", "dim-label"]).build();
     let [amber, blue, white, black] = COLOURS.map(|(name, _)| name);
     let colours = choices(
         &t!("edit.colour"),
@@ -205,7 +234,8 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         ],
     );
     let row = adw::WrapBox::builder().child_spacing(12).line_spacing(6).align(0.5).hexpand(true).build();
-    [&covers, &forms, &colours, &sizes].iter().for_each(|b| row.append(*b));
+    [&covers, &forms, &crop_shapes, &colours, &sizes].iter().for_each(|b| row.append(*b));
+    row.append(&crop_size);
     // Always as high, so the picture stays where it is when they change.
     let options = bar();
     options.append(&row);
@@ -243,6 +273,8 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
         tools,
         covers,
         forms,
+        crop_shapes,
+        crop_size,
         looks,
         shown_with,
         done,

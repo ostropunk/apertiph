@@ -2,6 +2,7 @@
 //! picture and never change its file; the library keeps them, one SVG drawing a picture.
 //!
 //! - here: the items, turning them with their picture, and the steps back and forward
+//! - [`crop`]: which part shows
 //! - [`svg`]: reading and writing the drawing
 //! - [`draw`]: the picture with its edits, as pixels
 //! - [`touch`]: where the items are, for choosing, moving and sizing them
@@ -9,6 +10,7 @@
 //! Positions are pixels of the picture the way Snaps shows it (its camera's turn applied), from
 //! its top left corner. No GTK widgets here.
 
+mod crop;
 mod draw;
 mod save;
 mod svg;
@@ -16,6 +18,7 @@ mod svg;
 mod tests;
 mod touch;
 
+pub use crop::CropShape;
 pub use save::save;
 pub use touch::{even, inside};
 

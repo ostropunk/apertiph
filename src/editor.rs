@@ -1,8 +1,9 @@
 //! The edit page: quick edits on one picture (see `edits`), over the grid or the viewer, whichever
-//! opened it. Here: opening, the steps, drawing, and leaving; in editor/: `build` (widgets), `input`
-//! (pointer and keys), `tools` (what they make and how it looks) and `writing` (text).
+//! opened it. Here: opening, the steps, drawing, and leaving; in editor/: `build` (widgets), `cropping`,
+//! `input` (pointer and keys), `tools` (what they make and how it looks) and `writing` (text).
 
 mod build;
+mod cropping;
 mod input;
 #[cfg(test)]
 mod key_tests;
@@ -23,7 +24,7 @@ use image::RgbaImage;
 use rusqlite::Connection;
 
 use crate::canvas::{Canvas, Frame};
-use crate::edits::{self, Colour, Cover, Edits, History, Item, Outline, Pen, Point, Rect};
+use crate::edits::{self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect};
 use crate::fsx::name_of;
 use crate::library::{self, SavedEdits};
 use crate::organise::Organiser;
@@ -82,6 +83,8 @@ pub struct Editor {
     chosen: Cell<Option<usize>>,
     style: Cell<Style>,
     writing: RefCell<Option<writing::Writing>>,
+    /// The crop as last made by hand, which the shapes are cut from; None: as it is now.
+    cut_from: Cell<Option<Area>>,
     /// The pointer drags something: the keys wait.
     dragging: Cell<bool>,
     /// The canvas shows something as it would be (`preview`), not the edits as they are.
@@ -118,6 +121,7 @@ impl Editor {
             chosen: Cell::new(None),
             style: Cell::default(),
             writing: RefCell::default(),
+            cut_from: Cell::new(None),
             dragging: Cell::new(false),
             previewing: Cell::new(false),
             nudging: Cell::new(false),
@@ -264,6 +268,7 @@ impl Editor {
             let Some(o) = open.as_mut().filter(|o| *o.history.now() != edits) else { return };
             if nudge && self.nudging.get() { o.history.amend(edits) } else { o.history.change(edits) }
         }
+        self.cut_from.set(None);
         self.nudging.set(nudge);
         if nudge {
             if let Some((i, item)) = self.chosen_item() {
@@ -280,6 +285,7 @@ impl Editor {
         if !done {
             return;
         }
+        self.cut_from.set(None);
         self.choose(None);
         self.show_now();
     }
@@ -292,6 +298,10 @@ impl Editor {
 
     fn choose(&self, item: Option<usize>) {
         self.chosen.set(item);
+        // The keys and the handles are for the item now, not for the crop.
+        if item.is_some() && self.style.get().tool == Tool::Crop {
+            self.style.set(Style { tool: Tool::Select, ..self.style.get() });
+        }
         self.nudging.set(false);
         if let (Some((_, item)), Some(size)) = (self.chosen_item(), self.size()) {
             let mut style = self.style.get();
@@ -302,8 +312,11 @@ impl Editor {
         self.organiser.announce(&self.spoken());
     }
 
-    /// The chosen item in words.
+    /// The chosen item, or the crop while it is sized, in words.
     fn spoken(&self) -> String {
+        if let Some(shown) = self.crop_in_hand() {
+            return self.spoken_crop(shown);
+        }
         let Some((i, item)) = self.chosen_item() else { return t!("edit.spoken_none") };
         let what = match &item {
             Item::Hide { cover: Cover::Blur(_), .. } => t!("edit.a_blur"),
@@ -362,6 +375,9 @@ impl Editor {
     }
 
     fn delete(self: &Rc<Self>) {
+        if self.crop_in_hand().is_some() {
+            return self.remove_crop();
+        }
         let (Some((i, _)), Some(mut edits)) = (self.chosen_item(), self.now()) else { return };
         edits.items.remove(i);
         self.change(edits, false);
@@ -391,6 +407,9 @@ impl Editor {
         let mut chosen = self.chosen_item().map(|(_, item)| item);
         style.set(what, to, chosen.as_mut(), size);
         self.style.set(style);
+        if what == "crop-shape" {
+            self.cut_crop();
+        }
         if let Some(item) = chosen {
             self.replace(item, false);
         }
@@ -404,6 +423,9 @@ impl Editor {
             return;
         }
         let (Some(size), style) = (self.size(), self.style.get()) else { return };
+        if style.tool == Tool::Crop {
+            return self.crop_in_the_middle();
+        }
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         if style.tool == Tool::Text {
             return self.write(None, style.text(Point::new(w * 0.375, h / 2.0), size));
@@ -585,6 +607,7 @@ impl Editor {
         if !writing {
             self.frame(chosen.as_ref());
         }
+        self.show_crop();
         self.widgets.canvas.update_property(&[gtk::accessible::Property::Description(&self.spoken())]);
         let open = self.open.borrow();
         let o = open.as_ref();
@@ -596,8 +619,10 @@ impl Editor {
         let on = |name: &str, on: bool| ui::enable(&self.actions, name, on && !writing);
         on("undo", history.is_some_and(History::can_undo));
         on("redo", history.is_some_and(History::can_redo));
-        on("delete", chosen.is_some());
-        let makes = !matches!(style.tool, Tool::Select | Tool::Draw);
+        let is_cropped = history.is_some_and(|h| h.now().crop.is_some());
+        let is_cropping = style.tool == Tool::Crop;
+        on("delete", chosen.is_some() || is_cropping && is_cropped);
+        let makes = !matches!(style.tool, Tool::Select | Tool::Draw) && !(is_cropping && is_cropped);
         on("put", o.is_some() && (makes || matches!(chosen, Some(Item::Text { .. }))));
         for (tool, _) in tools::TOOLS {
             on(tool, o.is_some());
@@ -712,6 +737,7 @@ impl Editor {
         self.widgets.canvas.set_texture(None);
         self.widgets.canvas.set_drawing(None);
         self.widgets.canvas.set_live(None);
+        self.widgets.canvas.set_cropped_to(None);
         self.dragging.set(false);
         self.previewing.set(false);
         self.frame(None);
