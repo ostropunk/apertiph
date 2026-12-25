@@ -1,5 +1,6 @@
 //! The window: the library page, with the viewer page on top of it while a picture is open.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -79,6 +80,25 @@ impl Window {
                 }
             }
         });
+
+        // Messages leave the tabs along the bottom free.
+        let are_tabs_below = Rc::new(Cell::new(false));
+        let (t, below, n, page) =
+            (toasts.clone(), are_tabs_below.clone(), nav.downgrade(), library.page.downgrade());
+        let make_room = Rc::new(move || {
+            let in_library = n.upgrade().and_then(|n| n.visible_page()) == page.upgrade();
+            if below.get() && in_library {
+                t.add_css_class("snaps-above-tabs");
+            } else {
+                t.remove_css_class("snaps-above-tabs");
+            }
+        });
+        let make = make_room.clone();
+        library.connect_tabs_at_bottom(move |below| {
+            are_tabs_below.set(below);
+            make();
+        });
+        nav.connect_visible_page_notify(move |_| make_room());
 
         let (wv, wl) = (Rc::downgrade(&viewer), Rc::downgrade(&library));
         let to_page = move || {

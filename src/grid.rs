@@ -325,6 +325,12 @@ impl LibraryView {
         Ok(())
     }
 
+    /// Told whether the tabs are along the bottom of the page, now and at each change.
+    pub fn connect_tabs_at_bottom(&self, f: impl Fn(bool) + 'static) {
+        f(self.tab_bar.reveals());
+        self.tab_bar.connect_reveal_notify(move |bar| f(bar.reveals()));
+    }
+
     /// These pictures' files changed (turned): their thumbnails are made again.
     fn thumbs_changed(&self, paths: &[PathBuf]) {
         let mut t = self.textures.borrow_mut();
