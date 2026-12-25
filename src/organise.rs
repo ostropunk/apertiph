@@ -35,7 +35,14 @@ pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
 /// The answer to give for an outcome: what was done, and how many pictures were added.
 pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, usize), String> {
     match outcome? {
-        Outcome::Done { album, added, .. } => Ok((bring::done_text(&album, added, plan.files.len()), added)),
+        Outcome::Done { album, added, originals_stay, .. } => {
+            let text = bring::done_text(&album, added, plan.files.len());
+            let text = match originals_stay {
+                Some((n, e)) => tn!("files.originals_stay", n, text = text, error = e),
+                None => text,
+            };
+            Ok((text, added))
+        }
         Outcome::Ask { .. } => Err(t!("albums.has_to_ask")),
     }
 }

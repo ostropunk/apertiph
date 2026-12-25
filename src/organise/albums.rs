@@ -149,7 +149,8 @@ impl Organiser {
                     else {
                         return;
                     };
-                    if !library::in_library(&o.conn, &dest).unwrap_or(false) {
+                    let roots = library::roots(&o.conn).unwrap_or_default();
+                    if library::path_in(&roots, &dest).is_none() {
                         o.tell(&t!("albums.folder_outside", name = name_of(&dest)));
                         return;
                     }

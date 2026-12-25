@@ -107,6 +107,10 @@ the library: Snaps then is just a viewer.
 - **File actions, only when asked:** copy or move to a folder, rename, delete (to the trash, via the
   desktop's trash, never at once), set as wallpaper (through whatever the desktop offers; see
   "Integration").
+- **A move never loses a picture:** to another disk it is a copy with the file's date and extended
+  attributes, written to the disk, read back and compared; only then the original goes. If it can't
+  go (a write-protected card), both stay and Snaps says so. Stopped in the middle, there may be a
+  file too many, never one missing or half written under a picture's name.
 - **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
   all name files by one pattern: plain text (prefix, suffix) around tokens, `{date}`
   (`{date:%Y%m%d}`: any strftime format), `{time}`, `{place}`, `{country}`, `{camera}`, `{name}` (the
@@ -120,8 +124,8 @@ the library: Snaps then is just a viewer.
   OpenStreetMap's Nominatim online (ODbL; sends the coordinates, one a second, answers kept in the
   library).
 - **Import** (user, 2026-12-13): pictures from a folder, camera card or phone into a library
-  folder, named by the pattern, skipping those the library already has (by fingerprint), into an
-  album if asked. Copies by default; ☰ → Move When Importing (a setting) moves them instead.
+  folder, named by the pattern, skipping those the library already has (the fingerprint finds
+  them, then every byte is compared), into an album if asked. Copies by default; ☰ → Move When Importing (a setting) moves them instead.
 - **Export** (user, 2026-12-13): the chosen pictures copied to a folder, named by the pattern;
   optionally smaller (the longest side 3840, 2048 or 1280) and as JPEG, for sharing, without the
   location then. The originals stay as they are.

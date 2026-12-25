@@ -125,12 +125,15 @@ misnamed = { one = "{count} picture lacks its file ending", other = "{count} pic
 move_here = "Move Here"
 move_title = "Move {pictures} to…"
 moved_to = "{pictures} moved to “{folder}”"
+not_the_same = "“{name}” and its copy aren't the same"
+originals_stay = { one = "{text}; {count} original is still there: {error}", other = "{text}; {count} originals are still there: {error}" }
 partly_done = "{done} of {of} done; {error}"
 rename = "Rename"
 rename_title = "Rename “{name}”"
 renamed = "Renamed to “{name}”"
 repair = "Repair"
 repaired = { one = "Repaired the name of {count} picture", other = "Repaired the names of {count} pictures" }
+same_file = "it is the same file"
 there_already = "“{name}” is there already"
 trash_body = { one = "You can get it back from the trash.", other = "You can get them back from the trash." }
 trash_many = { one = "Move {count} picture to the trash?", other = "Move {count} pictures to the trash?" }

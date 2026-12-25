@@ -18,6 +18,29 @@ pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
     rows.map(|r| r.map(PathBuf::from)).collect()
 }
 
+/// `path` as the library spells it, if it is in one of `roots`: a library folder may be a link, or
+/// be reached through one (moved to a bigger disk, a link left in its place), and the file named
+/// by another way. None: outside, or gone.
+pub fn path_in(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    // A link to a picture is a picture of the folder it is in; else the file it leads to counts.
+    let itself = (!path.is_dir())
+        .then(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
+        .flatten()
+        .filter(|p| p.exists());
+    let leads_to = path.canonicalize().ok();
+    let spelled_so = roots.iter().filter(|r| path.starts_with(r));
+    let roots: Vec<(&PathBuf, PathBuf)> = spelled_so
+        .chain(roots.iter().filter(|r| !path.starts_with(r)))
+        .filter_map(|r| Some((r, r.canonicalize().ok()?)))
+        .collect();
+    [itself, leads_to].into_iter().flatten().find_map(|p| {
+        roots.iter().find_map(|(root, real)| {
+            let rest = p.strip_prefix(real).ok()?;
+            Some(if rest.as_os_str().is_empty() { root.to_path_buf() } else { root.join(rest) })
+        })
+    })
+}
+
 pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     if let Some(p) = text(path) {
         conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [p])?;

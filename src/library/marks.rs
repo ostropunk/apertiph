@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
-use super::{now, roots, text};
+use super::{now, text};
 
 /// The library's record of a picture, if it holds one.
 fn id_of(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
@@ -157,13 +157,13 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
     Ok(true)
 }
 
-/// Whether the library has a picture (not missing) with this fingerprint.
-pub fn has_fingerprint(conn: &Connection, fp: &str) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL)",
-        [fp],
-        |r| r.get(0),
-    )
+/// Whether the library has this picture (not missing): one with the same `fingerprint` (which is
+/// only a part of the file), and then every byte of it.
+pub fn has_same_picture(conn: &Connection, file: &Path, fingerprint: &str) -> rusqlite::Result<bool> {
+    let mut st =
+        conn.prepare_cached("SELECT path FROM pictures WHERE fingerprint = ?1 AND missing_since IS NULL")?;
+    let alike: Vec<String> = st.query_map([fingerprint], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(alike.iter().any(|p| crate::fsx::same_contents(file, Path::new(p)).unwrap_or(false)))
 }
 
 /// The album with this name (case doesn't matter).
@@ -188,11 +188,6 @@ pub fn album_folder(conn: &Connection, id: i64) -> rusqlite::Result<Option<PathB
 pub fn set_album_folder(conn: &Connection, id: i64, folder: &Path) -> rusqlite::Result<()> {
     conn.execute("UPDATE albums SET folder = ?2 WHERE id = ?1", params![id, text(folder)])?;
     Ok(())
-}
-
-/// Whether a path is inside one of the library's folders.
-pub fn in_library(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
-    Ok(roots(conn)?.iter().any(|r| path.starts_with(r)))
 }
 
 /// Whether the library has a record of this picture (found by a scan, not missing).

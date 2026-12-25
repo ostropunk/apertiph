@@ -17,6 +17,22 @@ impl TempDir {
         TempDir(p)
     }
 
+    /// One on another disk than the system's temp folder (memory, `/dev/shm`); None where there
+    /// is none.
+    pub fn on_another_disk(name: &str) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let shm = Path::new("/dev/shm");
+        let disk = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        if disk(shm).is_none() || disk(shm) == disk(&std::env::temp_dir()) {
+            eprintln!("no second disk here: skipped");
+            return None;
+        }
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let p = shm.join(format!("snaps-test-{name}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&p).ok()?;
+        Some(TempDir(p))
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }

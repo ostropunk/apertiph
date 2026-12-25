@@ -1847,6 +1847,7 @@ dependencies = [
  "image",
  "kamadak-exif",
  "libadwaita",
+ "libc",
  "libheif-rs",
  "md-5",
  "notify",

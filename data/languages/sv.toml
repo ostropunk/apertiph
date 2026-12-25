@@ -124,12 +124,15 @@ misnamed = { one = "{count} bild saknar sin filändelse", other = "{count} bilde
 move_here = "Flytta hit"
 move_title = "Flytta {pictures} till…"
 moved_to = "{pictures} flyttade till ”{folder}”"
+not_the_same = "”{name}” och dess kopia är inte lika"
+originals_stay = { one = "{text}; {count} original är kvar: {error}", other = "{text}; {count} original är kvar: {error}" }
 partly_done = "{done} av {of} klara; {error}"
 rename = "Byt namn"
 rename_title = "Byt namn på ”{name}”"
 renamed = "Heter nu ”{name}”"
 repair = "Laga"
 repaired = { one = "Lagade namnet på {count} bild", other = "Lagade namnen på {count} bilder" }
+same_file = "det är samma fil"
 there_already = "”{name}” finns redan där"
 trash_body = { one = "Du kan få tillbaka den från papperskorgen.", other = "Du kan få tillbaka dem från papperskorgen." }
 trash_many = { one = "Flytta {count} bild till papperskorgen?", other = "Flytta {count} bilder till papperskorgen?" }

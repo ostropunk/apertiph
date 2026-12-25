@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
+use super::files::Batch;
 use super::*;
+use crate::fsx::Moved;
 
 /// The most changes kept.
 const KEEP: usize = 50;
@@ -39,10 +41,11 @@ pub(super) enum Step {
         album: i64,
         places: Vec<(PathBuf, i64)>,
     },
-    /// (from, to)
-    Moved(Vec<(PathBuf, PathBuf)>),
-    /// The copies made.
-    Copied(Vec<PathBuf>),
+    /// Files put somewhere else: moved or renamed (from, to), and the copies made.
+    Placed {
+        moved: Vec<(PathBuf, PathBuf)>,
+        copies: Vec<PathBuf>,
+    },
     /// The pictures put in the trash.
     Trashed(Vec<PathBuf>),
 }
@@ -153,67 +156,48 @@ impl Organiser {
                 let r = library::put_back_in_album(conn, album, &places);
                 marks(self, r, &[]);
             }
-            Step::Moved(pairs) => self.move_back(pairs, undone),
-            Step::Copied(copies) => self.trash_quietly(copies, undone),
+            Step::Placed { moved, copies } => self.unplace(moved, copies, undone),
             Step::Trashed(paths) => self.restore(paths, undone),
         }
     }
 
     /// Moves files back where they were (renamed or moved), the library's records with them.
-    fn move_back(self: &Rc<Self>, pairs: Vec<(PathBuf, PathBuf)>, undone: String) {
+    /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
+    fn unplace(self: &Rc<Self>, moved: Vec<(PathBuf, PathBuf)>, copies: Vec<PathBuf>, undone: String) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let back: Vec<(PathBuf, PathBuf)> =
-                pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
-            let work = back.clone();
-            let results = gio::spawn_blocking(move || {
-                work.into_iter()
-                    .map(|(from, to)| {
-                        if to.exists() {
-                            return Err(t!("undo.there_again", name = name_of(&to)));
-                        }
-                        fsx::move_file(&from, &to).map_err(|e| e.to_string())
-                    })
-                    .collect::<Vec<_>>()
+            let back = gio::spawn_blocking(move || {
+                let mut back = Batch::default();
+                for (from, to) in moved {
+                    if fsx::name_taken(&from) {
+                        back.errors.push(t!("undo.there_again", name = name_of(&from)));
+                    } else {
+                        back.place(to, from, true);
+                    }
+                }
+                back
             })
             .await
-            .unwrap_or_default();
-            let Some(o) = weak.upgrade() else { return };
-            let mut moved = vec![];
-            let mut error = None;
-            for ((from, to), r) in back.into_iter().zip(results) {
-                match r {
-                    Ok(()) => {
-                        let _ = library::moved(&o.conn, &from, &to);
-                        // Moved out of the library before: its record waits as missing.
-                        let _ = library::came_back(&o.conn, std::slice::from_ref(&to));
-                        moved.push((from, to));
-                    }
-                    Err(e) => error = Some(e),
-                }
-            }
-            match error {
-                Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
-                None => o.tell(&undone),
-            }
-            o.changed(Change::Files { moved, removed: vec![] });
-        });
-    }
-
-    /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
-    fn trash_quietly(self: &Rc<Self>, copies: Vec<PathBuf>, undone: String) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+            .unwrap_or_else(|_| Batch::stumbled());
             let mut removed = vec![];
-            for p in copies {
-                if gio::File::for_path(&p).trash_future(glib::Priority::DEFAULT).await.is_ok() {
-                    removed.push(p);
+            for p in &copies {
+                if gio::File::for_path(p).trash_future(glib::Priority::DEFAULT).await.is_ok() {
+                    removed.push(p.clone());
                 }
             }
             let Some(o) = weak.upgrade() else { return };
+            for (from, to) in &back.moved {
+                let _ = library::moved(&o.conn, from, to);
+                // Moved out of the library before: its record waits as missing.
+                let _ = library::came_back(&o.conn, std::slice::from_ref(to));
+            }
             let _ = library::mark_missing(&o.conn, &removed);
-            o.tell(&t!("undo.copies_in_trash", text = undone));
-            o.changed(Change::Files { moved: vec![], removed });
+            let undone = if copies.is_empty() { undone } else { t!("undo.copies_in_trash", text = undone) };
+            match back.errors.first() {
+                Some(e) => o.tell(&t!("undo.couldnt_all", error = e)),
+                None => o.tell(&back.text(|_| undone)),
+            }
+            o.changed(Change::Files { moved: back.moved, removed });
         });
     }
 
@@ -272,7 +256,7 @@ fn trash_dirs(path: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
 /// Puts `path` back from the trash: its newest entry in `dirs` (each a trash folder, and the top
 /// its entries' paths are relative to, None for absolute paths).
 fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), String> {
-    if path.exists() {
+    if fsx::name_taken(path) {
         return Err(t!("undo.there_again", name = name_of(path)));
     }
     let mut best: Option<(String, PathBuf, PathBuf)> = None; // (deleted when, info, file)
@@ -302,8 +286,13 @@ fn restore_from(dirs: &[(PathBuf, Option<PathBuf>)], path: &Path) -> Result<(), 
         }
     }
     let (_, info, file) = best.ok_or_else(|| t!("undo.not_in_trash", name = name_of(path)))?;
-    std::fs::rename(&file, path).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(info);
+    match fsx::move_file(&file, path).map_err(|e| e.to_string())? {
+        Moved::Whole => {
+            let _ = std::fs::remove_file(info);
+        }
+        // It is back, and in the trash too.
+        Moved::OriginalStays(_) => {}
+    }
     Ok(())
 }
 

@@ -1,9 +1,19 @@
 //! Files, the way Snaps handles them everywhere: a file's name as text, moving and copying
 //! without ever writing over another file, and replacing a file in one step. No GTK here.
+//!
+//! The rule for the user's files: one is removed only when its whole contents are proved to be on
+//! the disk somewhere else, and nothing half written ever has a picture's name. When Snaps or the
+//! computer stops in the middle, there may be a file too many (a hidden `.snaps-….part`, or the
+//! original beside its copy), never one too few.
 
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::Path;
+use std::ffi::{CStr, CString};
+use std::fs::{self, File, Metadata};
+use std::io::{self, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The file's name, as text ("" for none).
 pub fn name_of(path: &Path) -> String {
@@ -14,56 +24,239 @@ fn there_already(to: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, t!("files.there_already", name = name_of(to)))
 }
 
-/// Moves `from` to `to`: renamed, or (to another disk) copied and then removed. Never over a
-/// file that is there.
-pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    if to.exists() {
-        return Err(there_already(to));
-    }
-    fs::rename(from, to).or_else(|_| copy_new(from, to).and_then(|()| fs::remove_file(from)))
+/// Whether something has this name: a file, a folder, or a link, even one that leads nowhere.
+pub fn name_taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
-/// Copies `from` to `to` (its permissions too). Never over a file that is there; a copy that
-/// fails halfway is taken away again.
-pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
-    let mut out = File::create_new(to).map_err(|e| match e.kind() {
-        io::ErrorKind::AlreadyExists => there_already(to),
-        _ => e,
-    })?;
-    let result = (|| {
-        io::copy(&mut File::open(from)?, &mut out)?;
-        out.set_permissions(fs::metadata(from)?.permissions())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(to);
+/// How a move ended.
+#[derive(Debug)]
+#[must_use]
+pub enum Moved {
+    /// The file is in its new place only.
+    Whole,
+    /// The file is in its new place, but the original is still there too: it couldn't be removed
+    /// (a write-protected card), or not be proved the same.
+    OriginalStays(io::Error),
+}
+
+/// Moves `from` to `to`: renamed, or (to another disk) copied, compared and then removed. Never
+/// over a file that is there. An error means that nothing changed.
+pub fn move_file(from: &Path, to: &Path) -> io::Result<Moved> {
+    match rename_new(from, to) {
+        Ok(()) => return Ok(Moved::Whole),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
+        Err(e) => return Err(e),
     }
-    result
+    copy_new(from, to)?;
+    Ok(match remove_duplicate(from, to) {
+        Ok(()) => Moved::Whole,
+        Err(e) => Moved::OriginalStays(e),
+    })
+}
+
+/// Removes `file`, once its whole contents are proved to be on the disk in `kept`, another file.
+/// An error means that `file` is still there.
+pub fn remove_duplicate(file: &Path, kept: &Path) -> io::Result<()> {
+    let before = fs::metadata(file)?;
+    let copy = File::open(kept)?;
+    if same_file(&before, &copy.metadata()?) {
+        return Err(io::Error::other(t!("files.same_file")));
+    }
+    copy.sync_all()?;
+    sync_folder_of(kept)?;
+    // What is compared is read from the disk again, not from memory.
+    // SAFETY: only advice about a file that is open.
+    unsafe { libc::posix_fadvise(copy.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    let after = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec());
+    if !same_contents(file, kept)? || after(&fs::metadata(file)?) != after(&before) {
+        return Err(io::Error::other(t!("files.not_the_same", name = name_of(file))));
+    }
+    fs::remove_file(file)
+}
+
+/// Whether both are one file on the disk (under two names, or through a link).
+fn same_file(a: &Metadata, b: &Metadata) -> bool {
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// Whether two files hold the same bytes, every one of them compared.
+pub fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
+    let (a, b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    const PART: u64 = 1024 * 1024;
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    let (mut x, mut y) = (vec![], vec![]);
+    loop {
+        x.clear();
+        y.clear();
+        a.by_ref().take(PART).read_to_end(&mut x)?;
+        b.by_ref().take(PART).read_to_end(&mut y)?;
+        if x != y {
+            return Ok(false);
+        }
+        if x.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
+/// Copies `from` to `to`, with its date, permissions and extended attributes, and onto the disk.
+/// Never over a file that is there; the copy has its name only once it is whole.
+pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
+    if name_taken(to) {
+        return Err(there_already(to));
+    }
+    let meta = fs::metadata(from)?;
+    if !meta.is_file() {
+        return Err(io::Error::other(t!("bring.not_a_file", name = from.display())));
+    }
+    let mut source = File::open(from)?;
+    let mut part = Part::beside(to)?;
+    io::copy(&mut source, &mut part.file)?;
+    copy_attributes(&source, &part.file);
+    // A disk without room for these (FAT) still gets the picture.
+    let _ = part.file.set_permissions(meta.permissions());
+    if let Ok(modified) = meta.modified() {
+        let _ = part.file.set_times(fs::FileTimes::new().set_modified(modified));
+    }
+    part.becomes_new(to)
 }
 
 /// Replaces `path` with `bytes` in one step: a new file next to it, renamed over it, so an
 /// interruption leaves the old file whole. The new file gets `mode`, else the old file's
-/// permissions (a new one the usual).
+/// permissions (a new one the usual), and the old file's extended attributes.
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = path.with_file_name(format!(".{}.snaps-{}", name_of(path), std::process::id()));
-    let result = (|| {
-        let mut f = File::create(&tmp)?;
-        match mode {
-            Some(m) => f.set_permissions(fs::Permissions::from_mode(m))?,
-            None => {
-                if let Ok(old) = fs::metadata(path) {
-                    f.set_permissions(old.permissions())?;
-                }
+    let mut part = Part::beside(path)?;
+    if let Ok(old) = File::open(path) {
+        copy_attributes(&old, &part.file);
+    }
+    match mode {
+        Some(m) => part.file.set_permissions(fs::Permissions::from_mode(m))?,
+        None => {
+            if let Ok(old) = fs::metadata(path) {
+                part.file.set_permissions(old.permissions())?;
             }
         }
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
     }
-    result
+    part.file.write_all(bytes)?;
+    part.file.sync_all()?;
+    fs::rename(&part.path, path)?;
+    part.placed = true;
+    Ok(())
+}
+
+/// Makes the folder, and those above it that aren't there, on the disk.
+pub fn make_folder(dir: &Path) -> io::Result<()> {
+    let new: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
+    fs::create_dir_all(dir)?;
+    new.into_iter().rev().try_for_each(sync_folder_of)
+}
+
+/// A file being written, under a hidden name in the folder it is for. Removed again unless it
+/// got its real name.
+struct Part {
+    path: PathBuf,
+    file: File,
+    placed: bool,
+}
+
+impl Part {
+    fn beside(to: &Path) -> io::Result<Part> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            let path = to.with_file_name(format!(".snaps-{}-{n}.part", std::process::id()));
+            match File::options().read(true).write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok(Part { path, file, placed: false }),
+                // Left by a Snaps that was stopped.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Onto the disk, then its real name, if nothing has that.
+    fn becomes_new(mut self, to: &Path) -> io::Result<()> {
+        self.file.sync_all()?;
+        rename_new(&self.path, to)?;
+        self.placed = true;
+        let _ = sync_folder_of(to); // (whoever removes the original does this again, and checks)
+        Ok(())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.placed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Renames `from` to `to`, unless something has that name.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (cf, ct) = (c(from)?, c(to)?);
+    // SAFETY: two strings that end with a zero byte and live through the call.
+    let done = unsafe {
+        libc::renameat2(libc::AT_FDCWD, cf.as_ptr(), libc::AT_FDCWD, ct.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if done == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EEXIST) => Err(there_already(to)),
+        // A file system that can't check the name itself (some network and FUSE ones).
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => {
+            if name_taken(to) {
+                return Err(there_already(to));
+            }
+            fs::rename(from, to)
+        }
+        _ => Err(e),
+    }
+}
+
+/// The names in the folder of `path`, onto the disk.
+fn sync_folder_of(path: &Path) -> io::Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    match File::open(dir)?.sync_all() {
+        // A file system without this for folders.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOSYS)) => Ok(()),
+        r => r,
+    }
+}
+
+/// Copies the extended attributes the user and programs put on a file (`user.*`: tags, where a
+/// download came from), as far as the other disk has room for them.
+fn copy_attributes(from: &File, to: &File) {
+    /// Asks for a size, then reads that much: what both calls below want.
+    fn read(call: impl Fn(*mut libc::c_void, usize) -> isize) -> Option<Vec<u8>> {
+        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+        let mut data = vec![0u8; size];
+        let got = usize::try_from(call(data.as_mut_ptr().cast(), size)).ok()?;
+        data.truncate(got);
+        Some(data)
+    }
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    // SAFETY: the files are open, and `read` gives a buffer of the size it says.
+    let Some(names) = read(|p, n| unsafe { libc::flistxattr(from, p.cast(), n) }) else { return };
+    for name in names.split_inclusive(|b| *b == 0).filter_map(|n| CStr::from_bytes_with_nul(n).ok()) {
+        if !name.to_bytes().starts_with(b"user.") {
+            continue;
+        }
+        // SAFETY: as above; the name ends with a zero byte, and the value is as long as it says.
+        unsafe {
+            if let Some(v) = read(|p, n| libc::fgetxattr(from, name.as_ptr(), p, n)) {
+                libc::fsetxattr(to, name.as_ptr(), v.as_ptr().cast(), v.len(), 0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -84,7 +277,7 @@ mod tests {
         copy_new(&a, &c).unwrap();
         assert_eq!(fs::read_to_string(&c).unwrap(), "a");
         fs::remove_file(&c).unwrap();
-        move_file(&a, &c).unwrap();
+        assert!(matches!(move_file(&a, &c), Ok(Moved::Whole)));
         assert!(!a.exists());
         assert_eq!(fs::read_to_string(&c).unwrap(), "a");
     }
@@ -101,5 +294,130 @@ mod tests {
         write_atomic(&p, b"newer", Some(0o600)).unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "no temporary file left");
+    }
+
+    /// The files in a folder, hidden ones too.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| name_of(&e.path())).collect();
+        v.sort();
+        v
+    }
+
+    /// To another disk: the whole file, with its date, permissions and extended attributes.
+    #[test]
+    fn a_move_to_another_disk_keeps_everything() {
+        let d = TempDir::new("fsx-disk");
+        let Some(other) = TempDir::on_another_disk("fsx-disk") else { return };
+        let (a, b) = (d.path().join("a.jpg"), other.path().join("a.jpg"));
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        fs::write(&a, &bytes).unwrap();
+        let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_436_000_000);
+        File::options().write(true).open(&a).unwrap().set_modified(date).unwrap();
+        fs::set_permissions(&a, fs::Permissions::from_mode(0o440)).unwrap();
+        let tagged = set_attribute(&a, "user.xdg.tags", b"boat")
+            && set_attribute(&other.path().join("."), "user.x", b"1");
+        assert!(matches!(move_file(&a, &b), Ok(Moved::Whole)));
+        assert!(!a.exists());
+        assert!(fs::read(&b).unwrap() == bytes);
+        let meta = fs::metadata(&b).unwrap();
+        assert_eq!(meta.modified().unwrap(), date);
+        assert_eq!(meta.permissions().mode() & 0o777, 0o440);
+        if tagged {
+            assert_eq!(attribute(&b, "user.xdg.tags").as_deref(), Some(&b"boat"[..]));
+        }
+        assert_eq!(names(other.path()), ["a.jpg"], "no part left");
+    }
+
+    /// The original can't be removed (a write-protected card): the copy is there, and told of.
+    #[test]
+    fn a_move_from_a_protected_folder_says_the_original_stays() {
+        let d = TempDir::new("fsx-card");
+        let Some(other) = TempDir::on_another_disk("fsx-card") else { return };
+        let card = other.path().join("card");
+        fs::create_dir(&card).unwrap();
+        fs::write(card.join("a.jpg"), "a").unwrap();
+        fs::set_permissions(&card, fs::Permissions::from_mode(0o555)).unwrap();
+        if File::create(card.join("root-may-write")).is_ok() {
+            return; // run by root: nothing is protected
+        }
+        let to = d.path().join("a.jpg");
+        let moved = move_file(&card.join("a.jpg"), &to);
+        fs::set_permissions(&card, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(moved, Ok(Moved::OriginalStays(_))), "{moved:?}");
+        assert!(card.join("a.jpg").exists() && to.exists());
+    }
+
+    #[test]
+    fn a_file_is_removed_only_when_another_holds_all_of_it() {
+        let d = TempDir::new("fsx-duplicate");
+        let (a, b, link) = (d.path().join("a"), d.path().join("b"), d.path().join("link"));
+        // Alike at both ends and in size, not in the middle.
+        let mut bytes = vec![7u8; 2_500_000];
+        fs::write(&a, &bytes).unwrap();
+        bytes[1_200_000] = 8;
+        fs::write(&b, &bytes).unwrap();
+        assert!(remove_duplicate(&a, &b).is_err());
+        assert!(a.exists());
+        // Itself, under its own name, through a link, and under a second name.
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        fs::hard_link(&a, d.path().join("second")).unwrap();
+        for same in ["a", "link", "second"] {
+            assert!(remove_duplicate(&a, &d.path().join(same)).is_err(), "{same}");
+            assert!(a.exists(), "{same}");
+        }
+        assert!(remove_duplicate(&a, &d.path().join("nowhere")).is_err());
+        fs::copy(&a, d.path().join("copy")).unwrap();
+        remove_duplicate(&a, &d.path().join("copy")).unwrap();
+        assert!(!a.exists());
+    }
+
+    /// A copy that fails halfway leaves nothing with the picture's name.
+    #[test]
+    fn a_failed_copy_leaves_nothing() {
+        let d = TempDir::new("fsx-fail");
+        // Reading a folder fails, once it is open.
+        assert!(copy_new(d.path(), &d.path().join("x")).is_err());
+        assert!(names(d.path()).is_empty());
+    }
+
+    /// A link that leads nowhere is something of the user's too.
+    #[test]
+    fn a_dangling_link_is_not_replaced() {
+        let d = TempDir::new("fsx-dangling");
+        let (a, link) = (d.path().join("a"), d.path().join("link"));
+        fs::write(&a, "a").unwrap();
+        std::os::unix::fs::symlink("nowhere", &link).unwrap();
+        assert_eq!(move_file(&a, &link).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(copy_new(&a, &link).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(a.exists());
+        assert_eq!(names(d.path()), ["a", "link"]);
+    }
+
+    #[test]
+    fn write_atomic_keeps_extended_attributes() {
+        let d = TempDir::new("fsx-attributes");
+        let p = d.path().join("x.txt");
+        fs::write(&p, "old").unwrap();
+        if !set_attribute(&p, "user.xdg.tags", b"boat") {
+            return;
+        }
+        write_atomic(&p, b"new", None).unwrap();
+        assert_eq!(attribute(&p, "user.xdg.tags").as_deref(), Some(&b"boat"[..]));
+    }
+
+    /// False where the file system has no extended attributes.
+    fn set_attribute(path: &Path, name: &str, value: &[u8]) -> bool {
+        let (p, n) = (CString::new(path.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+        // SAFETY: strings that end with a zero byte, and a value as long as it says.
+        unsafe { libc::setxattr(p.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0) == 0 }
+    }
+
+    fn attribute(path: &Path, name: &str) -> Option<Vec<u8>> {
+        let (p, n) = (CString::new(path.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+        let mut v = vec![0u8; 100];
+        // SAFETY: as above.
+        let got = unsafe { libc::getxattr(p.as_ptr(), n.as_ptr(), v.as_mut_ptr().cast(), v.len()) };
+        v.truncate(usize::try_from(got).ok()?);
+        Some(v)
     }
 }

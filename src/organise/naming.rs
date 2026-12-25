@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::names::{self, Facts, Given};
-use files::batch_text;
+use files::{Batch, batch_text};
 use undo::Step;
 
 /// What the dialog is for.
@@ -432,14 +432,13 @@ impl Organiser {
         if plan.is_empty() {
             return;
         }
-        let total = plan.len();
-        let (moved, error) = self.rename_files(plan);
-        let text = match (&error, moved.len()) {
-            (Some(e), 0) => t!("files.couldnt_rename", error = e),
-            (None, 1) => t!("files.renamed", name = name_of(&moved[0].1)),
-            (e, n) => batch_text(n, total, e.as_ref(), || tn!("names.renamed_many", n)),
+        let batch = self.rename_files(plan);
+        let text = match (batch.errors.first(), batch.moved.as_slice()) {
+            (Some(e), []) => t!("files.couldnt_rename", error = e),
+            (None, [(_, to)]) => t!("files.renamed", name = name_of(to)),
+            _ => batch.text(|n| tn!("names.renamed_many", n)),
         };
-        self.files_moved(&text, moved);
+        self.files_placed(&text, batch);
     }
 
     fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
@@ -461,7 +460,7 @@ impl Organiser {
             let text = batch_text(done.len(), total, error.as_ref(), || {
                 t!("names.exported", pictures = count(done.len()), folder = name_of(&dir))
             });
-            o.finish(&text, (!done.is_empty()).then_some(Step::Copied(done)));
+            o.finish(&text, (!done.is_empty()).then_some(Step::Placed { moved: vec![], copies: done }));
         });
     }
 
@@ -470,19 +469,16 @@ impl Organiser {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let album_name = album.clone();
-            let (results, album_id) = gio::spawn_blocking(move || {
-                let results: Vec<Result<(PathBuf, PathBuf), String>> = plan
-                    .into_iter()
-                    .map(|(from, to)| {
-                        if let Some(dir) = to.parent() {
-                            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                        }
-                        let r = if moving { fsx::move_file(&from, &to) } else { fsx::copy_new(&from, &to) };
-                        r.map(|()| (from, to)).map_err(|e| e.to_string())
-                    })
-                    .collect();
+            let (batch, album_id) = gio::spawn_blocking(move || {
+                let mut batch = Batch::default();
+                for (from, to) in plan {
+                    match to.parent().map_or(Ok(()), fsx::make_folder) {
+                        Ok(()) => batch.place(from, to, moving),
+                        Err(e) => batch.errors.push(e.to_string()),
+                    }
+                }
                 // Into the library now (not when the scanner gets to them), and the album.
-                let arrived: Vec<PathBuf> = results.iter().flatten().map(|(_, to)| to.clone()).collect();
+                let arrived: Vec<PathBuf> = batch.arrived().cloned().collect();
                 let album_id = library::open(&library::default_path()).ok().and_then(|mut conn| {
                     let force = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
                     let _ = library::scan_with(&mut conn, false, &force);
@@ -494,29 +490,18 @@ impl Organiser {
                     library::add_to_album_listed(&conn, id, &arrived).ok()?;
                     Some(id)
                 });
-                (results, album_id)
+                (batch, album_id)
             })
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|_| (Batch::stumbled(), None));
             let Some(o) = weak.upgrade() else { return };
-            let total = results.len();
-            let (done, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-            let done: Vec<(PathBuf, PathBuf)> = done.into_iter().flatten().collect();
-            let error = errors.into_iter().find_map(Result::err);
-            let mut text = batch_text(done.len(), total, error.as_ref(), || {
-                t!("names.imported", pictures = count(done.len()))
-            });
+            let mut text = batch.text(|n| t!("names.imported", pictures = count(n)));
             if let (Some(name), Some(_)) = (&album_name, album_id) {
                 text = t!("names.imported_album", text = text, album = name);
             }
-            let step = if done.is_empty() {
-                None
-            } else if moving {
-                Some(Step::Moved(done))
-            } else {
-                Some(Step::Copied(done.into_iter().map(|(_, to)| to).collect()))
-            };
-            o.finish(&text, step);
+            let Batch { moved, copies, .. } = batch;
+            let any = !moved.is_empty() || !copies.is_empty();
+            o.finish(&text, any.then_some(Step::Placed { moved, copies }));
             o.changed(Change::Marks);
         });
     }
@@ -558,13 +543,13 @@ impl Naming {
                 if !import {
                     return (read_facts(paths), 0);
                 }
-                // Those the library has already (by their fingerprint) are left out.
+                // Those the library has already (every byte the same) are left out.
                 let conn = library::open(&library::default_path()).ok();
                 let (new, known): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
                     let Some(c) = &conn else { return true };
                     let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
                     let Ok(fp) = library::fingerprint(p, size) else { return true };
-                    !library::has_fingerprint(c, &fp).unwrap_or(false)
+                    !library::has_same_picture(c, p, &fp).unwrap_or(false)
                 });
                 (read_facts(new), known.len())
             })
