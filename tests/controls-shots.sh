@@ -142,6 +142,13 @@ shot 78-alone 0.2
 for b in "Next picture" "Previous picture" "Start slideshow (F5)"; do
     [ -z "$(where "$b")" ] || fail "alone: '$b' shows with one picture"
 done
+pkill -x snaps; sleep 0.5
+# A double click while Snaps is busy for longer than a double click takes (stopped here): it zooms, and
+# doesn't step on, though the second click is read late.
+start "$J1"; sleep 3
+to 640 300; ydotool click 0xC0 >/dev/null; sleep 1; t1=$(title)
+ydotool click 0xC0 >/dev/null; pkill -STOP -x snaps; ydotool click 0xC0 >/dev/null; sleep 0.6; pkill -CONT -x snaps
+sleep 1.2; want "$(title)" "$t1" "viewer: a double click read late stepped on"
 pkill -x snaps
 rm -rf "$H"
 echo done

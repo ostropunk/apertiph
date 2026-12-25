@@ -223,10 +223,17 @@ impl Viewer {
                 .unwrap_or(400u64);
             let weak = Rc::downgrade(&v);
             let id = glib::timeout_add_local_once(Duration::from_millis(wait), move || {
-                if let Some(v) = weak.upgrade() {
-                    v.controls.click.take();
-                    v.step(1);
-                }
+                let Some(v) = weak.upgrade() else { return };
+                let weak = weak.clone();
+                // Not before what came in meanwhile: with Snaps busy that long, the second click may
+                // be there, still to be read.
+                let id = glib::idle_add_local_once(move || {
+                    if let Some(v) = weak.upgrade() {
+                        v.controls.click.take();
+                        v.step(1);
+                    }
+                });
+                *v.controls.click.borrow_mut() = Some(id);
             });
             *v.controls.click.borrow_mut() = Some(id);
         });
