@@ -286,7 +286,7 @@ fn added_is_when_the_file_arrived() {
         )
         .unwrap();
         c.execute_batch(
-            "DROP INDEX pictures_outside;
+            "DROP INDEX pictures_outside; DROP INDEX album_pictures_picture; DROP INDEX album_pictures_position;
              ALTER TABLE pictures DROP COLUMN outside;
              ALTER TABLE pictures DROP COLUMN trashed;
              ALTER TABLE albums ADD COLUMN folder TEXT;

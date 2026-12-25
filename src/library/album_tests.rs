@@ -209,7 +209,8 @@ fn an_upgrade_finds_the_pictures_of_a_folder_taken_out() {
     let id = s.add("Trip", &[a.clone(), shot.clone()]);
     s.conn
         .execute_batch(
-            "DROP INDEX pictures_outside; UPDATE pictures SET missing_since = 1 WHERE outside;
+            "DROP INDEX pictures_outside; DROP INDEX album_pictures_picture; DROP INDEX album_pictures_position;
+             UPDATE pictures SET missing_since = 1 WHERE outside;
              ALTER TABLE pictures DROP COLUMN outside; ALTER TABLE pictures DROP COLUMN trashed;
              ALTER TABLE albums ADD COLUMN folder TEXT; PRAGMA user_version = 7;",
         )
@@ -496,6 +497,22 @@ fn pictures_that_only_look_alike_are_two() {
     assert!(has_same_picture(&s.conn, &s.lib.join("page.bmp"), &print).unwrap());
     let id = s.add("Pages", &[s.lib.join("page.bmp"), s.out.join("page.bmp")]);
     assert_eq!(s.paths(View::Album(id)).len(), 2);
+}
+
+/// Ten times as many take about ten times as long, not a hundred.
+#[test]
+fn many_pictures_take_their_time_only_once() {
+    let s = setup("album-many");
+    let plan = |sql: &str| -> String {
+        let mut st = s.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        rows.map(|r| r.unwrap() + "\n").collect()
+    };
+    let shown = plan(&format!("SELECT 1 FROM pictures p WHERE {}", is_shown("p")));
+    assert!(!shown.contains("SCAN album_pictures"), "{shown}");
+    assert!(shown.contains("SEARCH album_pictures"), "{shown}");
+    let append = plan(&APPEND_TO_ALBUM.replace("?1", "1").replace("?2", "1"));
+    assert!(append.contains("album_pictures_position"), "{append}");
 }
 
 /// To another library, and one that has other folders: pictures outside are where they were, or missing

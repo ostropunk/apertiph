@@ -118,7 +118,9 @@ pub(super) fn bring_up_to_date(conn: &Connection) -> rusqlite::Result<()> {
 
 /// Version 8: an album only points to pictures. `outside`: one that lies where no scan looks (outside
 /// the library's folders), which has an entry of its own. `trashed`: Snaps itself put it in the trash.
-/// `albums.folder`, where an album's pictures were copied to, is gone.
+/// `albums.folder`, where an album's pictures were copied to, is gone. (The new indexes on
+/// `album_pictures`: whether a picture is in an album is asked of each one outside, and the last place
+/// for each that is added.)
 fn albums_only_point(conn: &Connection) -> rusqlite::Result<()> {
     let tx = super::begin(conn)?;
     if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 8 {
@@ -128,7 +130,9 @@ fn albums_only_point(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE pictures ADD COLUMN outside INTEGER NOT NULL DEFAULT 0;
          ALTER TABLE pictures ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
          ALTER TABLE albums DROP COLUMN folder;
-         CREATE INDEX pictures_outside ON pictures(path) WHERE outside;",
+         CREATE INDEX pictures_outside ON pictures(path) WHERE outside;
+         CREATE INDEX album_pictures_picture ON album_pictures(picture);
+         CREATE INDEX album_pictures_position ON album_pictures(album, position);",
     )?;
     // Those in albums whose folder was taken out of the library: they may well be where they were.
     let roots = super::roots(&tx)?;
