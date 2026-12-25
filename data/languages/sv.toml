@@ -352,6 +352,7 @@ not_a_picture = "”{name}” är inte en bild Snaps kan visa"
 
 [turn]
 animated = "den är animerad"
+compressed_bmp = "komprimerade BMP"
 damaged = "{format}-filen är skadad"
 extra = "den rymmer mer än en bild (ett rörligt foto eller en djupkarta), som rotering skulle tappa"
 no_data = "inga bilddata i den"

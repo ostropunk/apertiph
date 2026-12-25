@@ -39,8 +39,9 @@ the two rotate buttons at the left of the header bar). A
 camera's orientation tag counts: a picture rotates from the way it is shown. Nothing is lost:
 JPEG is rotated losslessly (libjpeg-turbo moves its blocks; a picture whose size isn't a whole
 number of blocks loses a strip of a few pixels at one edge, and Snaps says so); PNG, lossless
-WebP and BMP have their pixels saved rotated, keeping their other data; lossy WebP and TIFF get
-only their orientation tag changed, which some apps ignore. GIF and the rest rotate on screen only.
+WebP and BMP (not the rare compressed ones) have their pixels saved rotated, keeping their other
+data; lossy WebP and TIFF, every page of it, get only their orientation tag changed, which some apps
+ignore. What another program put behind the picture in its file stays there. GIF and the rest rotate on screen only.
 Pictures holding a second picture or a video (motion photos, depth maps) aren't rotated.
 
 | Key | Does |

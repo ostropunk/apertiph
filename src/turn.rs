@@ -85,10 +85,25 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
         ImageFormat::Tiff => tiff(&data, quarters)?,
         f => return Err(Error::Unsupported(crate::decode::format_name(f).to_string())),
     };
-    if let Some(out) = out {
+    if let Some(mut out) = out {
+        out.extend(after_picture(format, &data));
         crate::fsx::write_changed(&path, &out, &read)?;
     }
     Ok(how)
+}
+
+/// What some programs put behind the end of the picture in its file: kept, though Snaps can't
+/// know what it is.
+fn after_picture(format: ImageFormat, data: &[u8]) -> &[u8] {
+    let end = match format {
+        ImageFormat::Jpeg => jpeg_end(data),
+        ImageFormat::Png => {
+            png_chunks(data).ok().map(|chunks| 8 + chunks.iter().map(|c| c.raw.len()).sum::<usize>())
+        }
+        ImageFormat::WebP => u32_at(data, 4, false).map(|len| 8 + (len as usize).next_multiple_of(2)),
+        _ => None, // BMP and TIFF: all of the file is kept as it is
+    };
+    end.and_then(|end| data.get(end..)).unwrap_or_default()
 }
 
 // --- turns and mirrors ---------------------------------------------------------------------
@@ -181,6 +196,43 @@ fn transform_raw(src: &[u8], w: usize, h: usize, bytes: usize, op: Op) -> Vec<u8
     out
 }
 
+/// The same for rows of `stride` bytes with `bits` bits a pixel (pixels smaller than a byte: the
+/// first one in the highest bits, as PNG and BMP have them). The new rows have `new_stride` bytes.
+fn turn_rows(
+    rows: &[u8],
+    stride: usize,
+    (w, h): (usize, usize),
+    bits: usize,
+    op: Op,
+    new_stride: usize,
+) -> Vec<u8> {
+    let (nw, nh) = op.size(w, h);
+    let rows = rows.chunks(stride).take(h);
+    let mut out = vec![0; new_stride * nh];
+    if bits >= 8 {
+        let tight: Vec<u8> = rows.flat_map(|r| &r[..w * bits / 8]).copied().collect();
+        let turned = transform_raw(&tight, w, h, bits / 8, op);
+        for (new, row) in out.chunks_mut(new_stride).zip(turned.chunks(nw * bits / 8)) {
+            new[..row.len()].copy_from_slice(row);
+        }
+        return out;
+    }
+    // One byte for each pixel while turning, packed again after.
+    let place = |x: usize| (x * bits / 8, 8 - bits - (x * bits % 8));
+    let mut one = Vec::with_capacity(w * h);
+    for r in rows {
+        one.extend((0..w).map(place).map(|(byte, shift)| (r[byte] >> shift) & ((1 << bits) - 1) as u8));
+    }
+    let turned = transform_raw(&one, w, h, 1, op);
+    for (new, row) in out.chunks_mut(new_stride).zip(turned.chunks(nw)) {
+        for (x, pixel) in row.iter().enumerate() {
+            let (byte, shift) = place(x);
+            new[byte] |= pixel << shift;
+        }
+    }
+    out
+}
+
 // --- EXIF and XMP --------------------------------------------------------------------------
 
 /// Reads TIFF-structured data (an EXIF block, or a TIFF file): where IFD0's orientation value
@@ -207,7 +259,10 @@ fn tiff_dir(d: &[u8]) -> Option<TiffDir> {
         b"MM\0*" => true,
         _ => return None,
     };
-    let ifd = u32_at(d, 4, be)? as usize;
+    tiff_dir_at(d, u32_at(d, 4, be)? as usize, be)
+}
+
+fn tiff_dir_at(d: &[u8], ifd: usize, be: bool) -> Option<TiffDir> {
     let n = u16_at(d, ifd, be)? as usize;
     let mut orientation_at = None;
     for i in 0..n {
@@ -459,31 +514,8 @@ fn png(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
     let (color, depth) = (frame.color_type, frame.bit_depth);
     let bits = color.samples() * depth as usize;
     let palette = reader.info().palette.as_ref().map(|p| p.to_vec());
-    let rows = &buf[..frame.line_size * h];
     let (nw, nh) = op.size(w, h);
-    let turned = if bits >= 8 {
-        let tight: Vec<u8> = rows.chunks(frame.line_size).flat_map(|r| &r[..w * bits / 8]).copied().collect();
-        transform_raw(&tight, w, h, bits / 8, op)
-    } else {
-        // 1, 2 or 4 bits a pixel: one byte each while turning, packed again after.
-        let mut one = Vec::with_capacity(w * h);
-        for r in rows.chunks(frame.line_size) {
-            for x in 0..w {
-                let (byte, shift) = (x * bits / 8, 8 - bits - (x * bits % 8));
-                one.push((r[byte] >> shift) & ((1 << bits) - 1) as u8);
-            }
-        }
-        let t = transform_raw(&one, w, h, 1, op);
-        let stride = (nw * bits).div_ceil(8);
-        let mut packed = vec![0u8; stride * nh];
-        for y in 0..nh {
-            for x in 0..nw {
-                let (byte, shift) = (x * bits / 8, 8 - bits - (x * bits % 8));
-                packed[y * stride + byte] |= t[y * nw + x] << shift;
-            }
-        }
-        packed
-    };
+    let turned = turn_rows(&buf, frame.line_size, (w, h), bits, op, (nw * bits).div_ceil(8));
 
     // New picture data from the png crate; every other chunk is the file's own.
     let mut fresh = vec![];
@@ -552,6 +584,8 @@ fn riff_chunks(d: &[u8]) -> Result<Vec<RiffChunk<'_>>, Error> {
     if d.get(0..4) != Some(b"RIFF") || d.get(8..12) != Some(b"WEBP") {
         return Err(bad());
     }
+    let end = 8 + u32_at(d, 4, false).ok_or_else(bad)? as usize;
+    let d = &d[..d.len().min(end)]; // more may follow
     let mut out = vec![];
     let mut i = 12;
     while i + 8 <= d.len() {
@@ -674,20 +708,78 @@ fn webp(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
 
 // --- BMP and TIFF --------------------------------------------------------------------------
 
+/// The stored pixels, whatever they are, in their new places; the headers, masks, palette and
+/// colour profile stay.
 fn bmp(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
-    let img = image::load_from_memory_with_format(data, ImageFormat::Bmp).map_err(picture_err)?;
-    let img = Op::NONE.then_turn(quarters).apply(img);
-    let mut out = Cursor::new(vec![]);
-    img.write_to(&mut out, ImageFormat::Bmp).map_err(picture_err)?;
-    Ok((Some(out.into_inner()), How::Pixels))
+    let damaged = || Error::Picture(t!("turn.damaged", format = "BMP"));
+    let u32_of = |at| u32_at(data, at, false).ok_or_else(damaged);
+    let (start, header) = (u32_of(10)? as usize, u32_of(14)? as usize);
+    let bits = u16_at(data, 28, false).ok_or_else(damaged)? as usize;
+    // Run lengths (1, 2), JPEG and PNG (4, 5) have no pixels in rows; nor has the OS/2 header the
+    // places used here. All are rare.
+    if header < 40 || !matches!(u32_of(30)?, 0 | 3 | 6) || !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) {
+        return Err(Error::Unsupported(t!("turn.compressed_bmp")));
+    }
+    let (w, signed_h) = (u32_of(18)? as i32, u32_of(22)? as i32);
+    let (w, h) = (usize::try_from(w).map_err(|_| damaged())?, signed_h.unsigned_abs() as usize);
+    let stride = |w: usize| (w * bits).div_ceil(32) * 4;
+    let size = stride(w).checked_mul(h).filter(|&s| s > 0).ok_or_else(damaged)?;
+    let end = start.checked_add(size).ok_or_else(damaged)?;
+    let mut rows = data.get(start..end).ok_or_else(damaged)?.to_vec();
+
+    let op = Op::NONE.then_turn(quarters);
+    let (nw, nh) = op.size(w, h);
+    // Rows are stored from the bottom up, unless the height is negative.
+    let flip = |rows: &mut Vec<u8>, stride: usize| {
+        if signed_h > 0 {
+            *rows = rows.chunks(stride).rev().flatten().copied().collect();
+        }
+    };
+    flip(&mut rows, stride(w));
+    let mut rows = turn_rows(&rows, stride(w), (w, h), bits, op, stride(nw));
+    flip(&mut rows, stride(nw));
+
+    let mut out = data[..start].to_vec();
+    let mut set = |at: usize, v: u32| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    set(18, nw as u32);
+    set(22, (nh as i32 * signed_h.signum()) as u32);
+    if u32_of(34)? != 0 {
+        set(34, rows.len() as u32);
+    }
+    if op.swaps_sides() {
+        // Pixels per metre across and down.
+        set(38, u32_of(42)?);
+        set(42, u32_of(38)?);
+    }
+    // What lies behind the pixels (a colour profile) moves with their end.
+    let moved = |at: u32| (at as usize + rows.len()).saturating_sub(size) as u32;
+    if header >= 124 && u32_of(126)? as usize + 14 >= end {
+        set(126, moved(u32_of(126)?));
+    }
+    set(2, (data.len() - size + rows.len()) as u32);
+    out.extend(rows);
+    out.extend(&data[end..]);
+    Ok((Some(out), How::Pixels))
 }
 
+/// Every page of the file, each from the way it is shown.
 fn tiff(data: &[u8], quarters: u32) -> Result<(Option<Vec<u8>>, How), Error> {
     let mut out = data.to_vec();
-    let shown = orientation(&out).ok_or(Error::NoTag)?;
-    let v = Op::from_exif(shown).then_turn(quarters).to_exif();
-    set_orientation(&mut out, v);
-    Ok((Some(out), How::Tag))
+    let mut page = tiff_dir(data);
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let p = page.ok_or(Error::NoTag)?;
+        let at = p.orientation_at.ok_or(Error::NoTag)?;
+        let be = p.big_endian;
+        let shown = u16_at(data, at, be).filter(|v| (1..=8).contains(v)).ok_or(Error::NoTag)?;
+        let v = Op::from_exif(shown).then_turn(quarters).to_exif();
+        out[at..at + 2].copy_from_slice(&if be { v.to_be_bytes() } else { v.to_le_bytes() });
+        let next = u32_at(data, p.next_link_at, be).unwrap_or(0) as usize;
+        if next == 0 || !seen.insert(next) {
+            return Ok((Some(out), How::Tag));
+        }
+        page = tiff_dir_at(data, next, be);
+    }
 }
 
 #[cfg(test)]
@@ -936,6 +1028,111 @@ mod tests {
             image::open(&p).unwrap().into_rgb8(),
             DynamicImage::ImageRgb8(img).rotate180().into_rgb8()
         );
+    }
+
+    /// BMPs of every depth keep their palette, resolution, colour profile and size.
+    #[test]
+    fn bmp_keeps_its_other_data() {
+        let d = TempDir::new("turn-bmp-data");
+        let p = d.path().join("a.bmp");
+        for (bits, w, top_down) in [
+            (1, 13, false),
+            (4, 5, false),
+            (8, 5, true),
+            (16, 5, false),
+            (24, 5, false),
+            (24, 6, true),
+            (32, 5, false),
+        ] {
+            let (h, profile) = (3usize, b"a made-up profile");
+            let colours = if bits <= 8 { 1usize << bits } else { 0 };
+            let start = 14 + 124 + colours * 4;
+            let size = (w * bits as usize).div_ceil(32) * 4 * h;
+            let mut f = b"BM".to_vec();
+            f.extend(((start + size + profile.len()) as u32).to_le_bytes());
+            f.extend([0; 4]);
+            for v in [start as u32, 124, w as u32, if top_down { -(h as i32) as u32 } else { h as u32 }] {
+                f.extend(v.to_le_bytes());
+            }
+            f.extend(1u16.to_le_bytes());
+            f.extend((bits as u16).to_le_bytes());
+            for v in [0, size as u32, 3000, 5000, colours as u32, 0] {
+                f.extend(v.to_le_bytes());
+            }
+            f.resize(14 + 124, 0);
+            f[126..130].copy_from_slice(&((start + size - 14) as u32).to_le_bytes());
+            f[130..134].copy_from_slice(&(profile.len() as u32).to_le_bytes());
+            f.extend((0..colours).flat_map(|i| [(i * 37) as u8, (i * 91) as u8, (i * 151) as u8, 0]));
+            f.extend((0..size).map(|i| (i * 73 + i / 3) as u8));
+            f.extend(profile);
+            // The unused ends of rows are 0, as Snaps writes them.
+            let used = w * bits as usize;
+            for row in f[start..start + size].chunks_mut(size / h) {
+                for bit in used..row.len() * 8 {
+                    row[bit / 8] &= !(0x80 >> (bit % 8));
+                }
+            }
+            std::fs::write(&p, &f).unwrap();
+            let before = shown(&p);
+            turn_file(&p, 1).unwrap();
+            let name = format!("{bits} bits, top down: {top_down}");
+            assert_eq!(shown(&p), turned(&before, 1), "{name}");
+            let now = std::fs::read(&p).unwrap();
+            assert_eq!(u32_at(&now, 38, false), Some(5000), "{name}");
+            assert_eq!(u32_at(&now, 2, false), Some(now.len() as u32), "{name}");
+            assert_eq!(now[138..start], f[138..start], "{name}");
+            assert_eq!(&now[u32_at(&now, 126, false).unwrap() as usize + 14..], profile, "{name}");
+            turn_file(&p, 3).unwrap();
+            assert_eq!(std::fs::read(&p).unwrap(), f, "{name}: there and back");
+        }
+        // Compressed: refused, not changed into something else.
+        let mut rle = std::fs::read(&p).unwrap();
+        rle[30] = 1;
+        std::fs::write(&p, &rle).unwrap();
+        assert!(matches!(turn_file(&p, 1), Err(Error::Unsupported(_) | Error::Picture(_))));
+        assert_eq!(std::fs::read(&p).unwrap(), rle);
+    }
+
+    #[test]
+    fn every_page_of_a_tiff_turns() {
+        // Two pages with only an orientation, 6 and 1.
+        let mut f = exif_with_orientation(6);
+        let second = f.len() as u32;
+        f.extend(&exif_with_orientation(1)[8..]);
+        let link = second as usize - 4;
+        f[link..link + 4].copy_from_slice(&second.to_le_bytes());
+        let (out, how) = tiff(&f, 1).unwrap();
+        let out = out.unwrap();
+        assert_eq!(how, How::Tag);
+        assert_eq!(orientation(&out), Some(3));
+        let page = tiff_dir_at(&out, second as usize, false).unwrap();
+        assert_eq!(u16_at(&out, page.orientation_at.unwrap(), false), Some(6));
+        // One without the tag: none is turned.
+        let mut g = f.clone();
+        g[second as usize + 2] = 0x13;
+        assert!(matches!(tiff(&g, 1), Err(Error::NoTag)));
+        // Pages that link in a circle.
+        let end = f.len() - 4;
+        f[end..].copy_from_slice(&second.to_le_bytes());
+        assert!(tiff(&f, 1).is_ok());
+    }
+
+    #[test]
+    fn what_follows_the_picture_is_kept() {
+        let d = TempDir::new("turn-after");
+        let img = pattern(16, 32);
+        for name in ["a.png", "a.jpg", "a.webp"] {
+            let p = d.path().join(name);
+            DynamicImage::ImageRgba8(img.clone()).into_rgb8().save(&p).unwrap();
+            let mut f = fs::read(&p).unwrap();
+            f.extend(b"another program's notes");
+            fs::write(&p, &f).unwrap();
+            turn_file(&p, 1).unwrap();
+            let now = fs::read(&p).unwrap();
+            assert!(now.ends_with(b"another program's notes"), "{name}");
+            assert_eq!(now.windows(9).filter(|w| w == b"program's").count(), 1, "{name}");
+            assert_eq!(shown(&p).dimensions(), (32, 16), "{name}");
+        }
     }
 
     #[test]

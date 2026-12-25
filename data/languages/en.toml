@@ -353,6 +353,7 @@ not_a_picture = "“{name}” isn't a picture Snaps can show"
 
 [turn]
 animated = "it's animated"
+compressed_bmp = "compressed BMP"
 damaged = "the {format} file is damaged"
 extra = "it holds more than one picture (a motion photo or a depth map), which rotating would lose"
 no_data = "no picture data in it"
