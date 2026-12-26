@@ -1,6 +1,6 @@
 #!/bin/sh
 # Closing the window while there is work to finish: a picture just turned, pictures on their way
-# from another disk (`closing_waits_for_the_work` in src/window.rs). Nothing shows on the desktop:
+# from another disk, copies being made (`closing_waits_…` in src/window.rs). Nothing shows on the desktop:
 # the window is on GTK's broadway backend (gtk4-broadwayd, on 127.0.0.1), with a home, a runtime
 # folder and a D-Bus of its own, and all of it ends with the script. There is no
 # accessibility bus, where GTK crashes if asked to announce something. Needs dbus-run-session.
@@ -24,5 +24,8 @@ gtk4-broadwayd -a 127.0.0.1 -p "${PORT:-18086}" :8 >"$H/broadway.log" 2>&1 & BRO
 sleep 1
 export GDK_BACKEND=broadway BROADWAY_DISPLAY=:8 GSK_RENDERER=cairo GIO_USE_VFS=local \
     GDK_DEBUG=no-portals SNAPS_TEST_WINDOW=1
-timeout 120 dbus-run-session --config-file="$H/bus.conf" -- \
-    cargo test --offline closing_waits_for_the_work -- --nocapture
+# Each in a process of its own: GTK has one thread.
+for t in closing_waits_for_the_work closing_waits_for_copies; do
+    timeout 120 dbus-run-session --config-file="$H/bus.conf" -- cargo test --offline "$t" -- --nocapture
+    rm -rf "$H/data" "$H/cache" "$H/config" "$H/state"
+done

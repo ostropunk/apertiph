@@ -263,17 +263,22 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(v) = weak.upgrade() else { return };
-            let Some(to) = dialog.save_future(Some(&v.window)).await.ok().and_then(|f| f.path()) else {
-                return;
-            };
+            if let Some(to) = dialog.save_future(Some(&v.window)).await.ok().and_then(|f| f.path()) {
+                v.export_library(to);
+            }
+        });
+    }
+
+    pub fn export_library(self: &Rc<Self>, to: PathBuf) {
+        self.organiser.run_to_end(|organiser| async move {
             let r = gio::spawn_blocking(move || {
                 transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
             })
             .await
             .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
-                Ok(text) => v.organiser.tell(&text),
-                Err(e) => v.organiser.tell(&t!("transfer.couldnt_export", error = e)),
+                Ok(text) => organiser.tell(&text),
+                Err(e) => organiser.tell(&t!("transfer.couldnt_export", error = e)),
             }
         });
     }
@@ -289,9 +294,14 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(v) = weak.upgrade() else { return };
-            let Some(from) = dialog.open_future(Some(&v.window)).await.ok().and_then(|f| f.path()) else {
-                return;
-            };
+            if let Some(from) = dialog.open_future(Some(&v.window)).await.ok().and_then(|f| f.path()) {
+                v.import_library(from);
+            }
+        });
+    }
+
+    fn import_library(self: &Rc<Self>, from: PathBuf) {
+        self.organiser.run_to_end(|organiser| async move {
             let r = gio::spawn_blocking(move || {
                 transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
             })
@@ -299,10 +309,10 @@ impl LibraryView {
             .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
                 Ok(text) => {
-                    v.organiser.tell(&text);
-                    v.organiser.marks_changed();
+                    organiser.tell(&text);
+                    organiser.marks_changed();
                 }
-                Err(e) => v.organiser.tell(&t!("transfer.couldnt_import", error = e)),
+                Err(e) => organiser.tell(&t!("transfer.couldnt_import", error = e)),
             }
         });
     }

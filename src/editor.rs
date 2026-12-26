@@ -58,6 +58,14 @@ struct Open {
     keeping: bool,
 }
 
+/// What a copy is made of.
+pub struct CopyToSave {
+    path: PathBuf,
+    original: Arc<RgbaImage>,
+    colours: Option<ColourProfile>,
+    edits: Edits,
+}
+
 impl Open {
     /// Whether leaving would lose something.
     fn unfinished(&self) -> bool {
@@ -827,16 +835,10 @@ impl Editor {
     // --- a copy --------------------------------------------------------------------------
 
     fn save_copy(self: &Rc<Self>) {
-        let Some((path, original, colours, edits)) = self
-            .open
-            .borrow()
-            .as_ref()
-            .map(|o| (o.path.clone(), o.original.clone(), o.colours.clone(), o.history.now().clone()))
-        else {
-            return;
-        };
+        let Some(copy) = self.copy_to_save() else { return };
+        let path = &copy.path;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let ending = edits::copy_ending(&path);
+        let ending = edits::copy_ending(path);
         let name = format!("{}.{ending}", t!("edit.copy_name", name = stem));
         let dialog = gtk::FileDialog::builder()
             .title(t!("edit.save_title"))
@@ -845,12 +847,29 @@ impl Editor {
             .build();
         let e = self.clone();
         glib::spawn_future_local(async move {
-            let Some(to) = dialog.save_future(Some(&e.window)).await.ok().and_then(|f| f.path()) else {
-                return;
-            };
-            if same_file(&path, &to) {
-                return e.organiser.tell(&t!("edit.same_file"));
+            if let Some(to) = dialog.save_future(Some(&e.window)).await.ok().and_then(|f| f.path()) {
+                e.save_copy_as(copy, to);
             }
+        });
+    }
+
+    /// The picture and its edits as they are now.
+    pub fn copy_to_save(&self) -> Option<CopyToSave> {
+        self.open.borrow().as_ref().map(|o| CopyToSave {
+            path: o.path.clone(),
+            original: o.original.clone(),
+            colours: o.colours.clone(),
+            edits: o.history.now().clone(),
+        })
+    }
+
+    pub fn save_copy_as(self: &Rc<Self>, copy: CopyToSave, to: PathBuf) {
+        let CopyToSave { path, original, colours, edits } = copy;
+        if same_file(&path, &to) {
+            return self.organiser.tell(&t!("edit.same_file"));
+        }
+        let e = self.clone();
+        self.organiser.run_to_end(|organiser| async move {
             let (target, drawn) = (to.clone(), edits.clone());
             let done = gio::spawn_blocking(move || save_drawn((*original).clone(), colours, &drawn, &target))
                 .await
@@ -858,12 +877,12 @@ impl Editor {
             let name = name_of(&to);
             match done {
                 Ok(()) => {
-                    e.organiser.tell(&t!("edit.saved", name = name));
+                    organiser.tell(&t!("edit.saved", name = name));
                     if let Some(o) = e.open.borrow_mut().as_mut().filter(|o| o.path == path) {
                         o.copied = Some(edits);
                     }
                 }
-                Err(error) => e.organiser.tell(&t!("error.file", name = name, error = error)),
+                Err(error) => organiser.tell(&t!("error.file", name = name, error = error)),
             }
         });
     }

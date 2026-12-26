@@ -536,17 +536,9 @@ impl Organiser {
 
     pub(super) fn export_all(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
         self.tell(&t!("names.exporting", pictures = count(plan.len())));
-        let (weak, pictures) = (Rc::downgrade(self), plan.iter().map(|(from, _)| from.clone()).collect());
-        self.when_none_turned(pictures, move || {
-            if let Some(o) = weak.upgrade() {
-                o.export_now(plan, size, dir);
-            }
-        });
-    }
-
-    fn export_now(self: &Rc<Self>, plan: Vec<(PathBuf, PathBuf)>, size: u32, dir: PathBuf) {
-        let plan: Vec<_> = plan.into_iter().map(|(from, to)| (self.with_edits(from), to)).collect();
-        self.run_to_end(|o| async move {
+        let pictures = plan.iter().map(|(from, _)| from.clone()).collect();
+        self.run_once_turned(pictures, move |o| async move {
+            let plan: Vec<_> = plan.into_iter().map(|(from, to)| (o.with_edits(from), to)).collect();
             let results = gio::spawn_blocking(move || {
                 plan.into_iter()
                     .map(|(picture, to)| export_one(&picture, &to, size).map(|()| to))

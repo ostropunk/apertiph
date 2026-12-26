@@ -29,10 +29,7 @@ impl Organiser {
     }
 
     /// Runs `work` to its end, even if the window is closed meanwhile.
-    pub(super) fn run_to_end<F: Future<Output = ()> + 'static>(
-        self: &Rc<Self>,
-        work: impl FnOnce(Rc<Self>) -> F,
-    ) {
+    pub fn run_to_end<F: Future<Output = ()> + 'static>(self: &Rc<Self>, work: impl FnOnce(Rc<Self>) -> F) {
         let working = self.start_work();
         let work = work(self.clone());
         glib::spawn_future_local(async move {

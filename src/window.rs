@@ -405,6 +405,7 @@ mod tests {
     use super::*;
     use crate::library::add_to_album::Plan;
     use crate::testutil::TempDir;
+    use std::path::Path;
     use std::time::Duration;
 
     /// Runs Snaps with a window, does `then` once it is there, and comes back when Snaps has ended.
@@ -504,5 +505,65 @@ mod tests {
         });
         let marks = crate::library::marks(&conn, &rated).unwrap().unwrap();
         assert_eq!((marks.favourite, marks.rating), (true, 3));
+    }
+
+    /// Closing the window at once after Send To…, Save a Copy and the library's Export: each is made
+    /// first. (Snaps' process ends with the window.)
+    #[test]
+    fn closing_waits_for_copies() {
+        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+            eprintln!("no display for tests (tests/closing.sh has one): skipped");
+            return;
+        }
+        gio::resources_register_include!("snaps.gresource").unwrap();
+        let d = TempDir::new("closing-copies");
+        let folder = d.path().canonicalize().unwrap();
+        let picture = folder.join("a.png");
+        image::RgbImage::new(3000, 2000).save(&picture).unwrap();
+        let mut conn = crate::library::open(&crate::library::default_path()).unwrap();
+        crate::library::add_root(&conn, &folder).unwrap();
+        crate::library::scan(&mut conn, true).unwrap();
+        let mut edits = crate::edits::Edits::new((3000, 2000));
+        edits.crop = Some(crate::edits::Area { x: 0, y: 0, w: 2900, h: 1900 });
+        let saved = crate::library::SavedEdits {
+            svg: edits.to_svg(None),
+            fingerprint: crate::library::whole_fingerprint_now(&picture),
+        };
+        crate::library::set_edits(&conn, &picture, Some(&saved)).unwrap();
+        let config = glib::user_config_dir().join("snaps");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.toml"), "share-command = [\"true\", \"{uris}\"]").unwrap();
+
+        let (to_send, to_edit) = (picture.clone(), picture.clone());
+        session(move |w| {
+            w.viewer.open(&[to_send]);
+            w.viewer.page.activate_action("pic.send-to", None).unwrap();
+            w.window.close();
+        });
+        let sent = glib::user_cache_dir().join("snaps/sent");
+        let is_copy = |p: &Path| image::image_dimensions(p).is_ok_and(|size| size == (2900, 1900));
+        let folder_in = |p: &Path| std::fs::read_dir(p).unwrap().next().unwrap().unwrap().path();
+        assert!(sent.exists() && is_copy(&folder_in(&sent).join("0/a.png")), "sent");
+
+        let copy = folder.join("copy.png");
+        let to = copy.clone();
+        session(move |w| {
+            w.editor.open(to_edit);
+            glib::timeout_add_local(Duration::from_millis(20), move || {
+                let Some(copy) = w.editor.copy_to_save() else { return glib::ControlFlow::Continue };
+                w.editor.save_copy_as(copy, to.clone());
+                w.window.close();
+                glib::ControlFlow::Break
+            });
+        });
+        assert!(is_copy(&copy), "the copy");
+
+        let marks = folder.join("marks.toml");
+        let to = marks.clone();
+        session(move |w| {
+            w.library.export_library(to);
+            w.window.close();
+        });
+        assert!(marks.exists(), "the library's marks");
     }
 }

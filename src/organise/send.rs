@@ -78,36 +78,25 @@ impl Organiser {
             return;
         };
         let label = if targets.len() == 1 { name_of(&targets[0]) } else { count(targets.len()) };
-        self.when_none_turned(targets.clone(), {
-            let weak = Rc::downgrade(self);
-            move || {
-                if let Some(o) = weak.upgrade() {
-                    o.send_with_edits(command, targets, label);
-                }
-            }
-        });
+        self.run_once_turned(targets.clone(), move |o| o.send_with_edits(command, targets, label));
     }
 
     /// Those with quick edits as copies that have them: never as their files are, which show what
     /// is hidden or cropped away.
-    fn send_with_edits(self: &Rc<Self>, command: Vec<String>, targets: Vec<PathBuf>, label: String) {
+    async fn send_with_edits(self: Rc<Self>, command: Vec<String>, targets: Vec<PathBuf>, label: String) {
         let pictures: Vec<WithEdits> = targets.into_iter().map(|p| self.with_edits(p)).collect();
         if pictures.iter().all(|p| matches!(p.edits, Ok(None))) {
             let files: Vec<PathBuf> = pictures.into_iter().map(|p| p.path).collect();
             return self.run_share_command(&command, &files, &label);
         }
         self.tell(&t!("send.preparing"));
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let files = gio::spawn_blocking(move || files_to_send(pictures, &sent_folder()))
-                .await
-                .unwrap_or_else(|_| Err(t!("error.stumbled")));
-            let Some(o) = weak.upgrade() else { return };
-            match files {
-                Ok(files) => o.run_share_command(&command, &files, &label),
-                Err(e) => o.tell(&t!("send.couldnt", error = e)),
-            }
-        });
+        let files = gio::spawn_blocking(move || files_to_send(pictures, &sent_folder()))
+            .await
+            .unwrap_or_else(|_| Err(t!("error.stumbled")));
+        match files {
+            Ok(files) => self.run_share_command(&command, &files, &label),
+            Err(e) => self.tell(&t!("send.couldnt", error = e)),
+        }
     }
 
     fn run_share_command(self: &Rc<Self>, command: &[String], files: &[PathBuf], label: &str) {
