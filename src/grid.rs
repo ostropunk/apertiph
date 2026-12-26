@@ -37,6 +37,7 @@ use rusqlite::Connection;
 use crate::library::{self, FolderNode, Picture, View};
 use crate::organise::{self, Change, Organiser};
 use crate::scanner::{Command, Event, Scanner};
+use crate::turn_log::{TurnLog, Turns};
 use crate::{thumbs, ui};
 
 /// What the ☰ menu is made for.
@@ -162,7 +163,7 @@ impl LibraryView {
         organiser: Rc<Organiser>,
     ) -> Rc<Self> {
         let (scanner, events) = Scanner::start(db.to_path_buf());
-        let (loader, thumbs_rx) = ThumbLoader::start();
+        let (loader, thumbs_rx) = ThumbLoader::start(&organiser.turn_log);
 
         let build::Widgets {
             page,
@@ -319,15 +320,19 @@ impl LibraryView {
 
     /// These pictures' files changed (turned): their thumbnails are made again.
     fn thumbs_changed(&self, paths: &[PathBuf]) {
-        let mut t = self.textures.borrow_mut();
         for p in paths {
-            t.remove(p);
-            if self.bound.borrow().get(p).is_some_and(|l| !l.is_empty()) {
-                let pos = (0..self.pictures.n_items()).find(|&i| {
-                    self.pictures.item(i).and_then(|o| picture_of(&o)).is_some_and(|q| &q.path == p)
-                });
-                self.loader.request(p, pos.unwrap_or(0));
-            }
+            self.textures.borrow_mut().remove(p);
+            self.ask_for_thumb_again(p);
+        }
+    }
+
+    /// If the picture has a cell now.
+    fn ask_for_thumb_again(&self, path: &Path) {
+        if self.bound.borrow().get(path).is_some_and(|l| !l.is_empty()) {
+            let pos = (0..self.pictures.n_items()).find(|&i| {
+                self.pictures.item(i).and_then(|o| picture_of(&o)).is_some_and(|q| q.path == path)
+            });
+            self.loader.request(path, pos.unwrap_or(0));
         }
     }
 

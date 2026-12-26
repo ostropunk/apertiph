@@ -21,7 +21,8 @@ pub(super) fn thumb_size() -> thumbs::Size {
 /// Thumbnails kept in memory (each up to 256 KB, 1 MB x-large).
 pub(super) const KEEP_THUMBS: usize = 600;
 
-pub(super) type ThumbResult = (PathBuf, Result<RgbaImage, String>);
+/// A thumbnail, and the turns its picture had when it was read.
+pub(super) type ThumbResult = (PathBuf, Result<RgbaImage, String>, Turns);
 
 /// Asked-for thumbnails: each picture's place in the grid.
 type Queue = Arc<(Mutex<Vec<(PathBuf, u32)>>, Condvar)>;
@@ -47,7 +48,7 @@ fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl ThumbLoader {
-    pub(super) fn start() -> (ThumbLoader, async_channel::Receiver<ThumbResult>) {
+    pub(super) fn start(turn_log: &TurnLog) -> (ThumbLoader, async_channel::Receiver<ThumbResult>) {
         let queue: Queue = Arc::default();
         let wanted: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
         let at: Arc<AtomicU32> = Arc::default();
@@ -56,6 +57,7 @@ impl ThumbLoader {
         let n = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 8));
         for i in 0..n {
             let (queue, wanted, tx, at) = (queue.clone(), wanted.clone(), tx.clone(), at.clone());
+            let turn_log = turn_log.clone();
             std::thread::Builder::new()
                 .name(format!("snaps-thumbs-{i}"))
                 .spawn(move || {
@@ -80,10 +82,12 @@ impl ThumbLoader {
                             continue;
                         }
                         // A fault in reading one picture doesn't take the thread with it.
-                        let make = std::panic::AssertUnwindSafe(|| cache.get(&path, size));
-                        let res = std::panic::catch_unwind(make)
-                            .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")));
-                        if tx.send_blocking((path, res)).is_err() {
+                        let (res, turns) = turn_log.read(&path, || {
+                            let make = std::panic::AssertUnwindSafe(|| cache.get(&path, size));
+                            std::panic::catch_unwind(make)
+                                .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")))
+                        });
+                        if tx.send_blocking((path, res, turns)).is_err() {
                             return;
                         }
                     }

@@ -24,9 +24,14 @@ impl LibraryView {
         });
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            while let Ok((path, res)) = thumbs.recv().await {
+            while let Ok((path, res, turns)) = thumbs.recv().await {
                 let Some(v) = weak.upgrade() else { return };
                 v.loader.done(&path);
+                // Turned since it was read.
+                if v.organiser.turn_log.now(&path) != Some(turns) {
+                    v.ask_for_thumb_again(&path);
+                    continue;
+                }
                 v.set_readable(&path, res.is_ok());
                 let tex: gdk::Paintable = match res {
                     Ok(img) => {

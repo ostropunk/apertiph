@@ -819,3 +819,31 @@ fn window_grid_dialogs_are_whole_with_large_text() {
         }
     });
 }
+
+/// A thumbnail made just before its picture was turned comes just after: it isn't shown the old way
+/// round.
+#[test]
+fn window_grid_thumbnail_made_before_a_turn_is_made_again() {
+    let folder = TempDir::new("grid-turned");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let o = Opened::new(app, &path, 1200).await;
+        let (view, picture) = (&o.view, &o.paths[5]);
+        let size = || {
+            view.textures.borrow().by_path.get(picture).map(|t| (t.intrinsic_width(), t.intrinsic_height()))
+        };
+        assert_eq!(size(), Some((30, 20)));
+        view.loader.request(picture, 5);
+        // It is made, and waits to be put in the grid.
+        std::thread::sleep(Duration::from_secs(1));
+        let turn = || {
+            let how = crate::turn::turn_file(picture, 1);
+            thumbs::Cache::default().forget(picture);
+            how.map(drop)
+        };
+        assert!(view.organiser.turn_log.turn(picture, 1, turn).0.is_ok());
+        view.thumbs_changed(std::slice::from_ref(picture));
+        o.a_moment().await;
+        assert_eq!(size(), Some((20, 30)));
+    });
+}
