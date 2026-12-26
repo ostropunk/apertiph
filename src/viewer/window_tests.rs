@@ -61,7 +61,8 @@ fn window_viewer_under_the_edit_page_follows_its_files() {
     let folder = TempDir::new("under");
     in_a_window(async move |app| {
         let (v, files) = open(app, folder.path(), 2).await;
-        let edit_page = adw::NavigationPage::builder().title("Edit").child(&adw::Bin::new()).build();
+        let edit_page =
+            adw::NavigationPage::builder().title(t!("viewer.picture")).child(&adw::Bin::new()).build();
         v.nav.push(&edit_page);
         let is_edit_page_up = || v.nav.visible_page().as_ref() == Some(&edit_page);
         assert!(is_edit_page_up());
