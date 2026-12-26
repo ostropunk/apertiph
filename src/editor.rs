@@ -29,7 +29,7 @@ use crate::edits::{self, Area, Colour, Cover, CropShape, Edits, History, Item, O
 use crate::fitted::{fitted, screen_size};
 use crate::fsx::name_of;
 use crate::library::{self, SavedEdits};
-use crate::organise::Organiser;
+use crate::organise::{Change, Organiser};
 use crate::{decode, keys, ui};
 use tools::{Style, Tool};
 
@@ -42,7 +42,7 @@ struct Open {
     colours: Option<ColourProfile>,
     history: History,
     /// The edits the library has; Done has nothing to do while they are the same, unless
-    /// `outdated`: they were made on another file than is there now.
+    /// `outdated`: they were made on another file than is there now, or it may have others since.
     kept: Edits,
     outdated: bool,
     /// The library has some that can't be used here; and they are to be removed.
@@ -54,6 +54,8 @@ struct Open {
     in_library: bool,
     /// The edits last saved in a copy.
     copied: Option<Edits>,
+    /// The edits are on their way into the library.
+    keeping: bool,
 }
 
 impl Open {
@@ -100,8 +102,6 @@ pub struct Editor {
     nudged: Cell<bool>,
     /// The question about unfinished edits is up.
     asking: Cell<bool>,
-    /// The edits are on their way into the library.
-    keeping: Cell<bool>,
 }
 
 impl Editor {
@@ -135,7 +135,6 @@ impl Editor {
             nudging: Cell::new(false),
             nudged: Cell::new(false),
             asking: Cell::new(false),
-            keeping: Cell::new(false),
         });
         editor.add_actions();
         editor.connect_input();
@@ -145,7 +144,37 @@ impl Editor {
                 e.widgets.canvas.grab_focus();
             }
         });
+        let weak = Rc::downgrade(&editor);
+        editor.organiser.connect_changed(move |change| {
+            if let Some(e) = weak.upgrade() {
+                e.follow(change);
+            }
+        });
         editor
+    }
+
+    /// The open picture's file has another name, or the library has other edits of it: Done keeps the
+    /// ones here for the file as it is now.
+    fn follow(&self, change: &Change) {
+        let mut open = self.open.borrow_mut();
+        let Some(o) = open.as_mut() else { return };
+        match change {
+            Change::Files { moved, .. } | Change::Undone { moved, .. } => {
+                let Some((_, to)) = moved.iter().find(|(from, _)| *from == o.path) else { return };
+                o.path = to.clone();
+                drop(open);
+                self.show_name(&name_of(to));
+            }
+            Change::Edited(path) if *path == o.path => o.outdated = true,
+            Change::Library => o.outdated = true,
+            _ => {}
+        }
+    }
+
+    fn show_name(&self, name: &str) {
+        self.widgets.title.set_subtitle(name);
+        self.widgets.canvas.update_property(&[gtk::accessible::Property::Label(name)]);
+        self.page.set_title(&t!("edit.page", name = name));
     }
 
     pub fn showing(&self) -> bool {
@@ -163,12 +192,8 @@ impl Editor {
         if self.showing() {
             return;
         }
-        let name = name_of(&path);
-        let w = &self.widgets;
-        w.title.set_subtitle(&name);
-        w.canvas.update_property(&[gtk::accessible::Property::Label(&name)]);
-        w.stack.set_visible_child_name("loading");
-        self.page.set_title(&t!("edit.page", name = name));
+        self.show_name(&name_of(&path));
+        self.widgets.stack.set_visible_child_name("loading");
         self.chosen.set(None);
         self.update();
         self.nav.push(&self.page);
@@ -261,6 +286,7 @@ impl Editor {
             fingerprint,
             in_library,
             copied: None,
+            keeping: false,
         });
         self.show_now();
         self.update();
@@ -664,45 +690,47 @@ impl Editor {
         self.showing() && (writing || self.open.borrow().as_ref().is_some_and(Open::unfinished))
     }
 
-    /// Keeps the edits in the library, off the main thread, those made meanwhile too; then `then` is
-    /// told whether they are. (If not, that was said.)
-    fn keep(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
-        if self.keeping.get() {
-            return then(false); // the one before leaves the page
-        }
-        let (path, edits) = {
-            let open = self.open.borrow();
-            let Some(o) = open.as_ref() else { return then(true) };
-            let now = o.history.now();
-            if *now == o.kept && !o.outdated && !o.removed {
+    /// Keeps the edits in the library, off the main thread, those made meanwhile too, and leaves the
+    /// page; then `then` is told whether it was left. (If they couldn't be kept, that was said.)
+    fn keep_and_leave(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
+        let (path, edits, original, kept) = {
+            let mut open = self.open.borrow_mut();
+            let Some(o) = open.as_mut() else { return then(!self.showing()) };
+            if o.keeping {
+                return then(false); // the one before leaves the page
+            }
+            let now = o.history.now().clone();
+            if now == o.kept && !o.outdated && !o.removed {
                 drop(open);
+                self.nav.pop();
                 return then(true);
             }
+            o.keeping = true;
             let saved = SavedEdits { svg: now.to_svg(None), fingerprint: o.fingerprint.clone() };
-            (o.path.clone(), (!now.is_empty()).then_some(saved))
+            (o.path.clone(), (!now.is_empty()).then_some(saved), Arc::downgrade(&o.original), now)
         };
-        self.keeping.set(true);
-        let (weak, kept) = (Rc::downgrade(self), self.now());
-        self.organiser.keep_edits(&path.clone(), edits, move |is_kept| {
+        let weak = Rc::downgrade(self);
+        self.organiser.keep_edits(&path, edits, move |is_kept| {
             let Some(e) = weak.upgrade() else { return then(is_kept) };
-            e.keeping.set(false);
-            if !is_kept {
-                return then(false);
+            {
+                let mut open = e.open.borrow_mut();
+                // The page may have been left meanwhile, and show another picture now: not for that one.
+                let same = open.as_mut().filter(|o| Arc::as_ptr(&o.original) == original.as_ptr());
+                let Some(o) = same else {
+                    drop(open);
+                    return then(!e.showing());
+                };
+                o.keeping = false;
+                if is_kept {
+                    (o.kept, o.outdated, o.removed) = (kept, false, false);
+                }
             }
-            if let (Some(o), Some(kept)) = (e.open.borrow_mut().as_mut().filter(|o| o.path == path), kept) {
-                (o.kept, o.outdated, o.removed) = (kept, false, false);
-            }
-            e.keep(then);
+            if is_kept { e.keep_and_leave(then) } else { then(false) }
         });
     }
 
     fn done(self: &Rc<Self>) {
-        let e = self.clone();
-        self.keep(move |is_kept| {
-            if is_kept && e.showing() {
-                e.nav.pop();
-            }
-        });
+        self.keep_and_leave(|_| {});
     }
 
     /// Leaves the page, asking first if edits would be lost; then `then` is told whether it was
@@ -742,18 +770,22 @@ impl Editor {
             e.asking.set(false);
             let end = {
                 let e = e.clone();
-                move |leave: bool| {
-                    if !leave {
+                move |left: bool| {
+                    if !left && e.showing() {
                         e.widgets.canvas.grab_focus();
-                    } else if e.showing() {
-                        e.nav.pop();
                     }
-                    then(leave);
+                    then(left);
                 }
             };
             match answer.as_str() {
-                "keep" => e.keep(end),
-                answer => end(answer == "discard"),
+                "keep" => e.keep_and_leave(end),
+                "discard" => {
+                    if e.showing() {
+                        e.nav.pop();
+                    }
+                    end(true);
+                }
+                _ => end(false),
             }
         });
     }

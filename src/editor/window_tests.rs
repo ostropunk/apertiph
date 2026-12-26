@@ -461,3 +461,78 @@ fn window_edit_a_large_picture_keeps_the_window_alive() {
         still.assert_short("copied");
     });
 }
+
+/// The library is written to by something else, so that keeping the edits takes a while, and another
+/// picture is opened meanwhile: that one's half-made edits stay as they are, and its page stays open.
+#[test]
+fn window_edit_kept_late_leaves_the_next_picture_alone() {
+    let folder = TempDir::new("edit-late");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let next = path.join("next.png");
+        image::RgbImage::new(300, 200).save(&next).unwrap();
+        let (e, first) = open(app, &path, (300, 200)).await;
+        e.put();
+        let other = library::open(&library::default_path()).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        e.done();
+        e.nav.pop(); // Escape, and Discard
+        assert!(!e.showing());
+        // (Not `open_to_the_end`, which waits for the edits.)
+        for _ in 0..200 {
+            if !e.showing() && e.open.borrow().is_none() {
+                e.open(next.clone());
+            }
+            if e.now().is_some() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        e.put();
+        let half_made = e.now().unwrap();
+        assert!(e.unfinished());
+        other.execute_batch("COMMIT").unwrap();
+        e.organiser.all_done().await;
+        assert!(library::edits(&e.conn, &first).unwrap().is_some(), "kept, as Done said");
+        assert!(library::edits(&e.conn, &next).unwrap().is_none(), "nobody asked for these to be kept");
+        assert!(e.showing() && e.now().as_ref() == Some(&half_made));
+        // And they can be, now.
+        e.done();
+        e.organiser.all_done().await;
+        assert!(!e.showing() && library::edits(&e.conn, &next).unwrap().is_some());
+    });
+}
+
+/// The library changes under the edit page (a rename or an Undo still going on, a backup put back): the
+/// edits go where the picture is now, and Done keeps what is on screen.
+#[test]
+fn window_edit_page_follows_the_library() {
+    let folder = TempDir::new("edit-follow");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let (e, first) = open(app, &path, (300, 200)).await;
+        e.put();
+        let on_screen = e.now().unwrap();
+        let renamed = path.join("renamed.png");
+        e.organiser.rename_files(vec![(first.clone(), renamed.clone())], |o, batch| {
+            o.files_placed("renamed", batch);
+        });
+        e.organiser.all_done().await;
+        e.done();
+        e.organiser.all_done().await;
+        let saved = || library::edits(&e.conn, &renamed).unwrap();
+        let read = |saved: &SavedEdits| Edits::read(saved, (300, 200)).unwrap();
+        assert_eq!(saved().as_ref().map(read).as_ref(), Some(&on_screen), "with its new name");
+        assert!(!e.showing());
+
+        // Another set of edits comes from elsewhere while the page is open.
+        e.open_to_the_end(&renamed).await;
+        assert_eq!(e.now().as_ref(), Some(&on_screen));
+        e.organiser.set_edits(&renamed, None, |_, _| {});
+        e.organiser.all_done().await;
+        assert!(saved().is_none());
+        e.done();
+        e.organiser.all_done().await;
+        assert_eq!(saved().as_ref().map(read), Some(on_screen), "Done keeps what is on screen");
+    });
+}

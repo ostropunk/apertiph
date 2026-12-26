@@ -128,7 +128,7 @@ impl Organiser {
 
     /// The same without a word when it works (Undo has its own). `then` is given the edits it had
     /// before; Ok(None): the library doesn't have the picture.
-    pub(super) fn set_edits(
+    pub(crate) fn set_edits(
         self: &Rc<Self>,
         path: &Path,
         edits: Option<SavedEdits>,

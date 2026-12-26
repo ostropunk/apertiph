@@ -139,7 +139,7 @@ impl Organiser {
     }
 
     /// Renames files where they are, the library's records with them, then does what comes `after`.
-    pub(super) fn rename_files(
+    pub(crate) fn rename_files(
         self: &Rc<Self>,
         plan: Vec<(PathBuf, PathBuf)>,
         after: impl FnOnce(&Rc<Self>, Batch) + 'static,
@@ -185,7 +185,7 @@ impl Organiser {
     }
 
     /// Says how copying, moving or renaming went, and the pages follow the files that moved.
-    pub(super) fn files_placed(self: &Rc<Self>, text: &str, batch: Batch) {
+    pub(crate) fn files_placed(self: &Rc<Self>, text: &str, batch: Batch) {
         let Batch { moved, copies, .. } = batch;
         if moved.is_empty() && copies.is_empty() {
             return self.tell(text);
@@ -271,7 +271,7 @@ fn trash_all(pictures: Vec<PathBuf>, library: &library::Writer) -> Trashed {
 
 /// What became of files that were copied or moved, one after the other.
 #[derive(Default)]
-pub(super) struct Batch {
+pub(crate) struct Batch {
     /// (from, to)
     pub moved: Vec<(PathBuf, PathBuf)>,
     /// The copies made: asked for, or because the original couldn't be removed.
