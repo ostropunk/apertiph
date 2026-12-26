@@ -647,9 +647,10 @@ impl Viewer {
         self.index.set(index);
         self.cache.borrow_mut().retain(|k, _| !removed.contains(k) && !moved.contains_key(k));
         if gone_current || current.as_ref().is_some_and(|c| moved.contains_key(c)) {
-            if self.files.borrow().is_empty() {
+            if self.showing() && self.files.borrow().is_empty() {
                 self.nav.pop();
-            } else if self.nav.visible_page().as_ref() == Some(&self.page) {
+            } else if self.page.parent().is_some() {
+                // (Under the edit page too.)
                 self.show_current();
             }
         } else {

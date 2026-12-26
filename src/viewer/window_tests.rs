@@ -53,3 +53,22 @@ fn window_viewer_many_files_change_in_no_time() {
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     });
 }
+
+/// The edit page lies over the viewer while the picture goes in the trash (a slow disk, or Undo of a
+/// copy): the edit page stays, and what the viewer shows under it is the picture its actions are for.
+#[test]
+fn window_viewer_under_the_edit_page_follows_its_files() {
+    let folder = TempDir::new("under");
+    in_a_window(async move |app| {
+        let (v, files) = open(app, folder.path(), 2).await;
+        let edit_page = adw::NavigationPage::builder().title("Edit").child(&adw::Bin::new()).build();
+        v.nav.push(&edit_page);
+        let is_edit_page_up = || v.nav.visible_page().as_ref() == Some(&edit_page);
+        assert!(is_edit_page_up());
+        for (gone, title) in [(&files[0], name_of(&files[1])), (&files[1], "Snaps".to_string())] {
+            v.files_changed(&[], std::slice::from_ref(gone));
+            assert!(is_edit_page_up(), "without a question about its edits it would be gone");
+            assert_eq!(v.title.title(), title);
+        }
+    });
+}
