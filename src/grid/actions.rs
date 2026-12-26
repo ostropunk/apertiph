@@ -161,21 +161,28 @@ impl LibraryView {
             &t!("files.rename"),
             &old,
             move |name| {
-                let Some(v) = weak.upgrade() else { return };
-                let (album, weak) = (name.clone(), Rc::downgrade(&v));
-                v.organiser.write(
-                    move |c| library::rename_album(c, id, &album),
-                    move |o, r| match r {
-                        Ok(true) => {
-                            let Some(v) = weak.upgrade() else { return };
-                            v.current.borrow_mut().1 = name.clone();
-                            v.organiser.tell(&t!("albums.renamed", name = name));
-                            v.refresh();
-                        }
-                        Ok(false) => o.tell(&t!("albums.another_has_name")),
-                        Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
-                    },
-                );
+                if let Some(v) = weak.upgrade() {
+                    v.rename_album(id, name);
+                }
+            },
+        );
+    }
+
+    pub(super) fn rename_album(self: &Rc<Self>, id: i64, name: String) {
+        let (album, weak) = (name.clone(), Rc::downgrade(self));
+        self.organiser.write(
+            move |c| library::rename_album(c, id, &album),
+            move |o, r| match r {
+                Ok(true) => {
+                    let Some(v) = weak.upgrade() else { return };
+                    if v.current.borrow().0 == View::Album(id) {
+                        v.current.borrow_mut().1 = name.clone();
+                    }
+                    v.organiser.tell(&t!("albums.renamed", name = name));
+                    v.refresh();
+                }
+                Ok(false) => o.tell(&t!("albums.another_has_name")),
+                Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
             },
         );
     }

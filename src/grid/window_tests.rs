@@ -847,3 +847,24 @@ fn window_grid_thumbnail_made_before_a_turn_is_made_again() {
         assert_eq!(size(), Some((20, 30)));
     });
 }
+
+/// The user goes to another place just after giving an album another name: that place keeps its own.
+#[test]
+fn window_grid_a_renamed_album_names_no_other_place() {
+    let folder = TempDir::new("grid-album");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let o = Opened::new(app, &path, 1200).await;
+        let view = &o.view;
+        let id = library::create_album(&view.conn, "Trip").unwrap().unwrap();
+        view.go_to_place(View::Album(id), "Trip".into());
+        view.rename_album(id, "Summer".into());
+        view.go_to_place(View::All, t!("place.all"));
+        o.a_moment().await;
+        assert_eq!(*view.current.borrow(), (View::All, t!("place.all")));
+        view.show_album("Summer").unwrap();
+        view.rename_album(id, "Winter".into());
+        o.a_moment().await;
+        assert_eq!(view.current.borrow().1, "Winter");
+    });
+}
