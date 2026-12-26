@@ -16,9 +16,18 @@ pub fn slideshow_menu() -> gio::Menu {
     section
 }
 
+/// The slideshow, with its seconds per picture. Only a running one has a timer.
+#[derive(Default)]
+pub(super) enum Slideshow {
+    #[default]
+    Off,
+    Paused(u32),
+    Running(u32, glib::SourceId),
+}
+
 impl Viewer {
     pub fn slideshow_running(&self) -> bool {
-        self.slideshow.get().is_some()
+        !matches!(*self.slideshow.borrow(), Slideshow::Off)
     }
 
     /// Starts a slideshow of the pictures open now, from the one shown, `secs` seconds each:
@@ -31,22 +40,17 @@ impl Viewer {
         if !self.showing() {
             self.show_page();
         }
-        self.slideshow.set(Some(secs.max(1)));
-        self.is_slideshow_paused.set(false);
         self.window.fullscreen();
-        self.schedule_slide();
-        self.update_play();
+        self.run_slideshow(secs.max(1));
         let n = self.files.borrow().len();
         self.announce(&tn!("slideshow.started", n, every = tn!("slideshow.seconds", secs)));
     }
 
     pub fn stop_slideshow(&self) {
-        if self.slideshow.take().is_none() {
+        if !self.slideshow_running() {
             return;
         }
-        if let Some(t) = self.slideshow_timer.take() {
-            t.remove();
-        }
+        self.set_slideshow(Slideshow::Off);
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
         }
@@ -55,29 +59,49 @@ impl Viewer {
     }
 
     pub(super) fn toggle_pause(self: &Rc<Self>) {
-        let is_paused = !self.is_slideshow_paused.get();
-        self.is_slideshow_paused.set(is_paused);
-        self.schedule_slide();
-        self.announce(&if is_paused { t!("slideshow.paused") } else { t!("slideshow.goes_on") });
+        let (secs, was_running) = match *self.slideshow.borrow() {
+            Slideshow::Off => return,
+            Slideshow::Paused(secs) => (secs, false),
+            Slideshow::Running(secs, _) => (secs, true),
+        };
+        if was_running {
+            self.set_slideshow(Slideshow::Paused(secs));
+            self.announce(&t!("slideshow.paused"));
+        } else {
+            self.run_slideshow(secs);
+            self.announce(&t!("slideshow.goes_on"));
+        }
     }
 
-    /// The next picture in `secs` (again from now: a step by hand starts the count again), unless the
-    /// slideshow is paused.
+    /// If the slideshow runs, the next picture comes a whole interval from now: a step by hand starts the
+    /// count again.
     pub(super) fn schedule_slide(self: &Rc<Self>) {
-        let Some(secs) = self.slideshow.get() else { return };
-        if let Some(t) = self.slideshow_timer.take() {
-            t.remove();
+        let secs = match *self.slideshow.borrow() {
+            Slideshow::Running(secs, _) => secs,
+            _ => return,
+        };
+        self.run_slideshow(secs);
+    }
+
+    fn run_slideshow(self: &Rc<Self>, secs: u32) {
+        self.set_slideshow(Slideshow::Running(secs, self.start_slide_timer(secs)));
+    }
+
+    fn set_slideshow(&self, slideshow: Slideshow) {
+        if let Slideshow::Running(_, timer) = self.slideshow.replace(slideshow) {
+            timer.remove();
         }
-        if self.is_slideshow_paused.get() {
-            return self.update_play();
-        }
+        self.update_play();
+    }
+
+    fn start_slide_timer(self: &Rc<Self>, secs: u32) -> glib::SourceId {
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_seconds_local_once(secs, move || {
+        glib::timeout_add_seconds_local_once(secs, move || {
             let Some(v) = weak.upgrade() else { return };
-            v.slideshow_timer.take();
+            // This timer has ended, so it can't be removed: it is only replaced.
+            v.slideshow.replace(Slideshow::Running(secs, v.start_slide_timer(secs)));
             // A menu or a dialog is open: it is about this picture, which stays until it closes.
             if v.controls.is_menu_open() || v.window.visible_dialog().is_some() {
-                v.schedule_slide();
                 return;
             }
             let n = v.files.borrow().len();
@@ -89,9 +113,7 @@ impl Viewer {
             v.index.set((v.index.get() + 1) % n);
             v.show_current();
             v.went_on_at.set(Some(Instant::now()));
-        });
-        *self.slideshow_timer.borrow_mut() = Some(id);
-        self.update_play();
+        })
     }
 }
 
@@ -147,33 +169,43 @@ mod tests {
         });
     }
 
-    /// Every order of starting, stopping, pausing and stepping: the timer runs when the slideshow does
-    /// and isn't paused, and never else.
+    /// Every order of starting, stopping, pausing and stepping: only Space, starting and stopping change
+    /// whether the slideshow runs, and the button says so.
     #[test]
-    fn window_viewer_the_slideshow_has_a_timer_or_is_paused() {
+    fn window_viewer_a_slideshow_runs_or_is_paused_as_the_user_said() {
         let folder = TempDir::new("slideshow-ways");
         in_a_window(async move |app| {
             let (v, _) = open(app, folder.path(), 3).await;
             let events = ["start", "stop", "pause", "step", "read again"];
             let run = |way: &[&str]| {
                 v.stop_slideshow();
-                v.is_slideshow_paused.set(false);
                 v.index.set(0);
+                let mut expected = "off";
                 for event in way {
                     match *event {
                         "start" => v.start_slideshow(30),
                         "stop" => v.stop_slideshow(),
-                        // (Space is for this only then: see `input`.)
-                        "pause" if v.slideshow_running() => v.toggle_pause(),
+                        "pause" => v.toggle_pause(),
                         "step" => v.step(if v.index.get() == 2 { -1 } else { 1 }),
                         "read again" => v.show_current(),
                         _ => {}
                     }
-                    let has_timer = v.slideshow_timer.borrow().is_some();
-                    let runs = v.slideshow_running() && !v.is_slideshow_paused.get();
-                    assert_eq!(has_timer, runs, "{way:?}");
+                    expected = match (*event, expected) {
+                        ("start", _) | ("pause", "paused") => "running",
+                        ("stop", _) => "off",
+                        ("pause", "running") => "paused",
+                        _ => expected,
+                    };
+                    let state = match *v.slideshow.borrow() {
+                        Slideshow::Off => "off",
+                        Slideshow::Paused(_) => "paused",
+                        Slideshow::Running(..) => "running",
+                    };
+                    assert_eq!(state, expected, "{way:?}");
+                    let shows_pause = v.controls.play.icon_name().unwrap().contains("pause");
+                    assert_eq!(shows_pause, state == "running", "{way:?}");
                 }
-                (v.slideshow_running(), v.is_slideshow_paused.get(), v.index.get())
+                (expected, v.index.get())
             };
             eprintln!("{} states", crate::testutil::explore(&events, run).len());
             v.stop_slideshow();

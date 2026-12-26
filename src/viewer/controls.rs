@@ -5,6 +5,7 @@
 //! stays in the focus chain for the keyboard. Also here: a click on the picture steps on, and the
 //! picture menu on a right click, a long press or the Menu key.
 
+use super::slideshow::Slideshow;
 use super::*;
 
 /// How long the bar stays when a picture opens, and after the pointer leaves it.
@@ -401,11 +402,10 @@ impl Viewer {
     /// The play button says what it does now; Stop only while a slideshow runs.
     pub(super) fn update_play(&self) {
         let running = self.slideshow_running();
-        let playing = running && !self.is_slideshow_paused.get();
-        let (icon, label) = match (running, playing) {
-            (true, true) => ("media-playback-pause-symbolic", t!("slideshow.pause")),
-            (true, false) => ("media-playback-start-symbolic", t!("slideshow.go_on")),
-            _ => ("media-playback-start-symbolic", t!("slideshow.start")),
+        let (icon, label) = match *self.slideshow.borrow() {
+            Slideshow::Running(..) => ("media-playback-pause-symbolic", t!("slideshow.pause")),
+            Slideshow::Paused(_) => ("media-playback-start-symbolic", t!("slideshow.go_on")),
+            Slideshow::Off => ("media-playback-start-symbolic", t!("slideshow.start")),
         };
         let b = &self.controls.play;
         b.set_icon_name(icon);
