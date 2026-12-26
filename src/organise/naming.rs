@@ -203,11 +203,11 @@ impl Organiser {
         self.naming_dialog(Job::Import);
     }
 
-    fn naming_dialog(self: &Rc<Self>, job: Job) {
+    fn naming_dialog(self: &Rc<Self>, job: Job) -> Option<Rc<Naming>> {
         let roots = library::roots(&self.conn).unwrap_or_default();
         if matches!(job, Job::Import) && roots.is_empty() {
             self.tell(&t!("names.no_library"));
-            return;
+            return None;
         }
         let (title, go_label) = match &job {
             Job::Rename(p) if p.len() == 1 => {
@@ -470,7 +470,10 @@ impl Organiser {
         }
 
         match &job {
-            Job::Rename(p) | Job::Export(p) => n.read(p.clone()),
+            Job::Rename(p) | Job::Export(p) => {
+                let paths = p.clone();
+                n.read(move || paths);
+            }
             Job::Import => {
                 if let Some(dir) = card() {
                     n.set_folder(dir);
@@ -486,6 +489,7 @@ impl Organiser {
         }
         dialog.present(Some(&self.window));
         pattern.grab_focus();
+        Some(n)
     }
 
     /// Does what the dialog says, then closes it.
@@ -635,8 +639,9 @@ fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
 }
 
 impl Naming {
-    /// Reads the pictures' facts (in the background), then shows the names.
-    fn read(self: &Rc<Self>, paths: Vec<PathBuf>) {
+    /// Finds the pictures and reads their facts (in the background: a card can take a while), then
+    /// shows the names. What was asked for before is dropped.
+    fn read(self: &Rc<Self>, find: impl FnOnce() -> Vec<PathBuf> + Send + 'static) {
         let id = self.reading.get() + 1;
         self.reading.set(id);
         self.pictures.replace(None);
@@ -645,6 +650,7 @@ impl Naming {
         let import = matches!(self.job, Job::Import);
         glib::spawn_future_local(async move {
             let (pictures, known) = gio::spawn_blocking(move || {
+                let paths = find();
                 if !import {
                     return (read_facts(paths), 0);
                 }
@@ -674,16 +680,7 @@ impl Naming {
         self.folder_row.set_subtitle(&glib::markup_escape_text(&short(&dir)));
         self.folder.replace(Some(dir.clone()));
         match self.job {
-            Job::Import => {
-                let n = Rc::downgrade(self);
-                // Finding the pictures can take a while on a card: in the background too.
-                glib::spawn_future_local(async move {
-                    let found = gio::spawn_blocking(move || pictures_under(&dir)).await.unwrap_or_default();
-                    if let Some(n) = n.upgrade() {
-                        n.read(found);
-                    }
-                });
-            }
+            Job::Import => self.read(move || pictures_under(&dir)),
             _ => self.show(),
         }
     }
@@ -1005,5 +1002,30 @@ mod tests {
             .map(|p| p.strip_prefix(d.path()).unwrap().display().to_string())
             .collect();
         assert_eq!(found, ["DCIM/100CANON/IMG_1.JPG", "DCIM/100CANON/IMG_2.JPG", "a.png"]);
+    }
+
+    /// Another folder is chosen while the first, a slow card, is still being looked through: only the
+    /// last one's pictures are imported.
+    #[test]
+    fn window_import_is_from_the_folder_it_says() {
+        let folder = TempDir::new("import-two");
+        let path = folder.path().canonicalize().unwrap();
+        crate::testutil::in_a_window(async move |app| {
+            let (card, other) = (path.join("card"), path.join("other"));
+            std::fs::create_dir(path.join("library")).unwrap();
+            for (dir, count) in [(&card, 5000), (&other, 1)] {
+                std::fs::create_dir(dir).unwrap();
+                (0..count).for_each(|i| std::fs::write(dir.join(format!("{i}.png")), b"x").unwrap());
+            }
+            let (editor, _) = crate::editor::window_tests::open(app, &path.join("library"), (30, 20)).await;
+            let n = editor.organiser.naming_dialog(Job::Import).unwrap();
+            n.set_folder(card);
+            n.set_folder(other.clone());
+            assert!(n.pictures.borrow().is_none(), "not known yet");
+            glib::timeout_future(std::time::Duration::from_secs(5)).await;
+            let pictures = n.pictures.borrow();
+            let paths: Vec<&PathBuf> = pictures.as_ref().unwrap().iter().map(|(p, _)| p).collect();
+            assert_eq!((n.folder.borrow().as_ref(), paths), (Some(&other), vec![&other.join("0.png")]));
+        });
     }
 }
