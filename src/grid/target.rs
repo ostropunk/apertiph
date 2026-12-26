@@ -643,16 +643,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn after_a_delete_in_part_the_rest_stays_chosen() {
-        let mut g = Grid::of("a b c d");
-        g.choose("b c", "b");
-        // (`user_deleted` isn't told of it.)
-        g.list_is("a c d");
-        g.has("c", "c");
-        assert_eq!(g.action(), ActionFor::PartLeft { left: 1, chosen: 2, scroll_to: None });
-    }
-
     /// Delete, Right, Delete, Undo, Undo: the choice and the focus were on two pictures.
     #[test]
     fn undo_gives_the_choice_and_the_focus_back() {

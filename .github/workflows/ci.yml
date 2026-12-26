@@ -10,4 +10,4 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: sh tests/closing.sh
+      - run: sh tests/grid.sh

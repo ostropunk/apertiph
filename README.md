@@ -259,9 +259,11 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   pictures into albums (every file stays where it is, byte for byte), backups of the library and going back to one, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
   `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
-- `tests/closing.sh`: closing the window while there is work to finish, and undo while there is, in
-  a window on GTK's broadway backend: nothing shows on the desktop. `cargo test` leaves this out, so
-  run both before each commit, as the CI does.
+- `tests/grid.sh`: the tests that need a window (`window_…`), on GTK's broadway backend, which shows nothing on the
+  desktop: what an action is for while the list changes, Delete and Undo, large text and little room, the slideshow,
+  messages, and closing the window while there is work to finish. With `cage` installed it also runs those that press
+  real keys (`keys_…`, with `tests/keyboard.py`), in a Wayland session without a screen. `cargo test` leaves all of
+  these out, so run both before each commit, as the CI does.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
@@ -290,10 +292,6 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   line, add-to-album (from outside the library, refusals, the question, cancel; no file touched), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
   `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
-  `tests/grid.sh` needs no virtual machine: it runs the tests that need a window (`window_…`) on GTK's broadway backend, which
-  shows nothing on the desktop: what an action is for while the list changes, Delete and Undo, large
-  text and little room, the slideshow, messages. With `cage` installed it also runs those that press real keys
-  (`keys_…`, with `tests/keyboard.py`), in a Wayland session without a screen.
   `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
 
 License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.

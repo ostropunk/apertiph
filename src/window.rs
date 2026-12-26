@@ -426,11 +426,11 @@ mod tests {
     }
 
     /// Closing the window at once after turning a picture, and in the middle of a move from
-    /// another disk. Needs a display and a home of its own: tests/closing.sh gives it both.
+    /// another disk. Needs a display and a home of its own: tests/grid.sh gives it both.
     #[test]
-    fn closing_waits_for_the_work() {
+    fn window_closing_waits_for_the_work() {
         if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
-            eprintln!("no display for tests (tests/closing.sh has one): skipped");
+            eprintln!("no display for tests (tests/grid.sh has one): skipped");
             return;
         }
         gio::resources_register_include!("snaps.gresource").unwrap();
@@ -510,9 +510,9 @@ mod tests {
     /// Closing the window at once after Send To…, Save a Copy and the library's Export: each is made
     /// first. (Snaps' process ends with the window.)
     #[test]
-    fn closing_waits_for_copies() {
+    fn window_closing_waits_for_copies() {
         if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
-            eprintln!("no display for tests (tests/closing.sh has one): skipped");
+            eprintln!("no display for tests (tests/grid.sh has one): skipped");
             return;
         }
         gio::resources_register_include!("snaps.gresource").unwrap();

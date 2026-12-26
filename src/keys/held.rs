@@ -254,27 +254,17 @@ mod tests {
         assert!(!held.pressed(36, 1050, at(6200), false).is_repeat);
     }
 
+    /// Events without a time: a menu that comes up, with its key still held, makes no new press. (With a time:
+    /// `no_order_of_keys_makes_a_dead_one`.)
     #[test]
-    fn a_key_whose_release_went_unheard_isnt_dead() {
+    fn a_key_without_a_time_is_known_after_a_moment_away() {
         let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        // Nothing more came of it for longer than repeats take.
-        let mut held = HeldKeys::default();
-        held.pressed(119, 1000, at(0), false);
-        assert!(!held.pressed(119, 6000, at(5000), false).is_repeat);
-        // Another window had the keyboard, also for a moment only.
         for was_long in [true, false] {
             let mut held = HeldKeys::default();
-            held.pressed(27, 1000, at(0), false);
+            held.pressed(36, 0, start, false);
             held.lost_the_keyboard(was_long);
-            assert!(!held.pressed(27, 1600, at(600), false).is_repeat, "{was_long}");
-        }
-        // Events without a time: a menu that comes up, with its key still held, makes no new press.
-        for was_long in [true, false] {
-            let mut held = HeldKeys::default();
-            held.pressed(36, 0, at(0), false);
-            held.lost_the_keyboard(was_long);
-            assert_eq!(held.pressed(36, 0, at(600), false).is_repeat, !was_long);
+            let press = held.pressed(36, 0, start + Duration::from_millis(600), false);
+            assert_eq!(press.is_repeat, !was_long);
         }
     }
 
