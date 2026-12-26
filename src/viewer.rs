@@ -560,7 +560,7 @@ impl Viewer {
         let weak = Rc::downgrade(self);
         let pic = self
             .organiser
-            .actions(move || weak.upgrade().map_or_else(|| Ok(vec![]), |v| v.target_paths()), || None);
+            .actions(move || weak.upgrade().map_or_else(|| Ok(vec![]), |v| v.turned_targets()), || None);
         self.override_turn_actions(&pic);
         // The turns on screen are the file's before it is edited.
         pic.add_action(&ui::action_once("edit", self, |v| {
@@ -599,6 +599,13 @@ impl Viewer {
             return Err(t!("slideshow.just_went_on", name = name_of(&path)));
         }
         Ok(vec![path])
+    }
+
+    /// The same, with the turns on screen on their way to the file: what is deleted, sent or copied is
+    /// the picture as it shows.
+    fn turned_targets(self: &Rc<Self>) -> Result<Vec<PathBuf>, String> {
+        self.flush_turns();
+        self.target_paths()
     }
 
     /// The picture as read before is out of date, also one being read now.

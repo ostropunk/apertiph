@@ -72,3 +72,31 @@ fn window_viewer_under_the_edit_page_follows_its_files() {
         }
     });
 }
+
+/// Turned, and deleted before the file had its turn: it is turned, and then goes in the trash.
+#[test]
+fn window_viewer_a_picture_deleted_just_after_a_turn_is_turned() {
+    let folder = TempDir::new("turn-delete");
+    in_a_window(async move |app| {
+        let (v, files) = open(app, folder.path(), 2).await;
+        v.page.activate_action("pic.turn-right", None).unwrap();
+        v.page.activate_action("pic.trash", None).unwrap();
+        let is_answer = |w: &gtk::Widget| {
+            let button = w.downcast_ref::<gtk::Button>();
+            button.is_some_and(|b| b.label() == Some(tn!("menu.trash", 1).into()))
+        };
+        for _ in 0..200 {
+            if let Some(button) = crate::testutil::find(v.window.upcast_ref(), &is_answer) {
+                button.downcast::<gtk::Button>().unwrap().emit_clicked();
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        glib::timeout_future(Duration::from_secs(2)).await;
+        v.organiser.all_done().await;
+        assert!(!files[0].exists() && files[1].exists());
+        let trashed = glib::user_data_dir().join("Trash/files/p0.png");
+        assert_eq!(image::image_dimensions(trashed).unwrap(), (20, 30));
+        assert_eq!(image::image_dimensions(&files[1]).unwrap(), (30, 20));
+    });
+}
