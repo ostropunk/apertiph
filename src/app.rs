@@ -27,9 +27,15 @@ struct App {
 }
 
 impl App {
+    /// The window there is; not one that was closed while Snaps still has something to do, which has no
+    /// application any more. (One only hidden until its work is done has.)
+    fn open_window(&self) -> Option<Rc<Window>> {
+        self.window.borrow().clone().filter(|w| w.window.application().is_some())
+    }
+
     fn window(self: &Rc<Self>) -> Rc<Window> {
-        if let Some(w) = self.window.borrow().as_ref() {
-            return w.clone();
+        if let Some(w) = self.open_window() {
+            return w;
         }
         let w = Window::new(&self.app);
         let weak = Rc::downgrade(self);
@@ -64,7 +70,7 @@ impl App {
             Request::AddToAlbum(plan) if !plan.album.is_empty() => plan.clone(),
             _ => return self.window().handle(request, reply),
         };
-        if let Some(w) = self.window.borrow().clone() {
+        if let Some(w) = self.open_window() {
             w.handle(request, reply);
             return;
         }
@@ -104,7 +110,7 @@ impl App {
             .await
             .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             if importing && r.is_ok() {
-                if let Some(w) = weak.upgrade().and_then(|a| a.window.borrow().clone()) {
+                if let Some(w) = weak.upgrade().and_then(|a| a.open_window()) {
                     w.organiser.marks_changed();
                 }
             }
@@ -120,7 +126,7 @@ impl App {
         glib::spawn_future_local(async move {
             let work = move || backup::restore(&library::default_path(), &name).map_err(|e| e.to_string());
             let done = gio::spawn_blocking(work).await.unwrap_or_else(|_| Err(t!("error.stumbled")));
-            let window = weak.upgrade().and_then(|a| a.window.borrow().clone());
+            let window = weak.upgrade().and_then(|a| a.open_window());
             if let (Ok(done), Some(w)) = (&done, window) {
                 w.organiser.library_replaced(done);
             }
@@ -411,6 +417,22 @@ mod tests {
             a.until("a library", |_| db.exists()).await;
             glib::timeout_future(Duration::from_millis(1000)).await;
             assert!(!shows("One")(&a.window()) && !backup::list(&db).is_empty());
+            a.window.take().unwrap().window.destroy();
+        });
+    }
+
+    /// The window is closed while Snaps still has something to do: what is asked for after that gets a
+    /// new one.
+    #[test]
+    fn window_app_a_closed_window_is_not_used_again() {
+        in_a_window(async move |app| {
+            let a = start(app);
+            let closed = a.window();
+            closed.window.close();
+            glib::timeout_future(Duration::from_millis(500)).await;
+            a.ask(Request::Present).await.unwrap();
+            assert!(a.window().window != closed.window);
+            assert!(a.window().window.is_visible() && a.window().window.application().is_some());
             a.window.take().unwrap().window.destroy();
         });
     }
