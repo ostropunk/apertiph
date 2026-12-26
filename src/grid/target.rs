@@ -747,4 +747,92 @@ mod tests {
             }
         }
     }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Event {
+        GoTo(&'static str),
+        ChooseBoth,
+        MoveFocusTo(&'static str),
+        ListIs(&'static str),
+        DeleteChosen,
+        UndoBringsBack { from_trash: bool },
+        Act,
+    }
+
+    /// Every way to choose, delete, undo and lose pictures in a list of three: an action is only for a
+    /// picture that the user chose or moved to, that came after one the user deleted, or that Undo
+    /// brought back. Never for one that got the focus because another went.
+    #[test]
+    fn no_way_leads_to_an_action_for_another_picture() {
+        use Event::*;
+        let mut events = vec![ChooseBoth, DeleteChosen, Act];
+        events.extend(["a", "b", "c"].map(GoTo));
+        events.extend(["a", "b", "c"].map(MoveFocusTo));
+        events.extend(["", "a", "b", "c", "a b", "a c", "b c", "a b c", "c b a"].map(ListIs));
+        events.extend([true, false].map(|from_trash| UndoBringsBack { from_trash }));
+        let run = |way: &[Event]| {
+            let mut g = Grid::of("a b c");
+            // The first picture of a place is what the user sees chosen by coming there.
+            let mut meant: HashSet<PathBuf> = paths("a").into_iter().collect();
+            let mut out = None;
+            for event in way {
+                out = None;
+                let has = |g: &Grid, name: &str| g.list.iter().any(|p| p == Path::new(name));
+                match *event {
+                    GoTo(name) if has(&g, name) => {
+                        g.go_to(name);
+                        meant = paths(name).into_iter().collect();
+                    }
+                    ChooseBoth if g.list.len() > 1 => {
+                        let two = g.list[..2].to_vec();
+                        g.choose(
+                            &format!("{} {}", two[0].display(), two[1].display()),
+                            &two[1].to_string_lossy(),
+                        );
+                        meant = two.into_iter().collect();
+                    }
+                    MoveFocusTo(name) if has(&g, name) => {
+                        g.move_focus_to(name);
+                        meant.insert(name.into());
+                    }
+                    ListIs(names) => g.list_is(names),
+                    DeleteChosen if !g.chosen.is_empty() => {
+                        let deleted = g.chosen.clone();
+                        let left: Vec<_> = g.list.iter().filter(|p| !deleted.contains(p)).cloned().collect();
+                        let names = |of: &[PathBuf]| {
+                            of.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" ")
+                        };
+                        g.delete(&names(&deleted), &names(&left));
+                        // The next one is chosen, for the user to see.
+                        meant.extend(g.chosen.iter().cloned());
+                    }
+                    UndoBringsBack { from_trash } => {
+                        g.target.undo_brought_back(&paths("a b"), from_trash);
+                        g.list_is("a b c");
+                        meant.extend(g.chosen.iter().cloned());
+                    }
+                    Act => {
+                        let action = g.action();
+                        if let ActionFor::These(these) = &action {
+                            assert!(these.iter().all(|p| meant.contains(p)), "{way:?}: {these:?}");
+                        }
+                        out = Some(format!("{action:?}"));
+                    }
+                    _ => {}
+                }
+            }
+            let sorted = |paths: &mut dyn Iterator<Item = &PathBuf>| {
+                let mut paths: Vec<PathBuf> = paths.cloned().collect();
+                paths.sort();
+                paths
+            };
+            let t = &g.target;
+            assert!(t.renamed.is_empty() && t.brought_back.is_none(), "{way:?}: used by the list");
+            let of_target = (sorted(&mut t.gone.iter()), t.focus.clone(), t.instead_of.clone());
+            let of_grid = (g.list.clone(), g.chosen.clone(), g.focus.clone());
+            (of_target, sorted(&mut t.deleted.iter()), of_grid, sorted(&mut meant.iter()), out)
+        };
+        let ways = crate::testutil::explore(&events, run);
+        eprintln!("{} states", ways.len());
+    }
 }

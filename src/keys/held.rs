@@ -295,4 +295,51 @@ mod tests {
         let new = held.pressed(36, 2000, start, false);
         assert!(!is_from_before(new, 2000, came_up));
     }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Event {
+        Press(u32),
+        Release(u32),
+        Wait,
+        Lost { was_long: bool },
+    }
+
+    /// Two keys, in every order: a press right after the key's release is a new one, and so is one after
+    /// another window had the keyboard for long; a press of a key heard a moment ago is a repeat.
+    #[test]
+    fn no_order_of_keys_makes_a_dead_one() {
+        use Event::*;
+        let lost = [true, false].map(|was_long| Lost { was_long });
+        let events = [&[Press(1), Press(2), Release(1), Release(2), Wait][..], &lost].concat();
+        let run = |way: &[Event]| {
+            let mut held = HeldKeys::default();
+            // (Each event has a time of its own, as with X11.)
+            let (mut now, mut time) = (Instant::now(), 1000);
+            let mut last: [Option<Event>; 2] = [None; 2];
+            for event in way {
+                time += 1;
+                match *event {
+                    Press(key) => {
+                        let press = held.pressed(key, time, now, false);
+                        let is_repeat = last[key as usize - 1] == Some(Press(key));
+                        assert_eq!(press.is_repeat, is_repeat, "{way:?}");
+                    }
+                    Release(key) => held.released(key, time),
+                    Wait => now += MOST_BETWEEN_REPEATS,
+                    Lost { was_long } => held.lost_the_keyboard(was_long),
+                }
+                match *event {
+                    Press(key) | Release(key) => last[key as usize - 1] = Some(*event),
+                    _ => last = [Some(*event); 2],
+                }
+            }
+            [1, 2].map(|key| {
+                let down = held.down.get(&key);
+                let is_recent = |at: Instant| now.duration_since(at) < MOST_BETWEEN_REPEATS;
+                (down.map(|d| d.heard_at.map(is_recent)), last[key as usize - 1] == Some(Press(key)))
+            })
+        };
+        let ways = crate::testutil::explore(&events, run);
+        eprintln!("{} states", ways.len());
+    }
 }

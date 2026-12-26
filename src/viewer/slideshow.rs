@@ -146,4 +146,37 @@ mod tests {
             assert!(v.index.get() > 1, "and goes on after Space");
         });
     }
+
+    /// Every order of starting, stopping, pausing and stepping: the timer runs when the slideshow does
+    /// and isn't paused, and never else.
+    #[test]
+    fn window_viewer_the_slideshow_has_a_timer_or_is_paused() {
+        let folder = TempDir::new("slideshow-ways");
+        in_a_window(async move |app| {
+            let (v, _) = open(app, folder.path(), 3).await;
+            let events = ["start", "stop", "pause", "step", "read again"];
+            let run = |way: &[&str]| {
+                v.stop_slideshow();
+                v.is_slideshow_paused.set(false);
+                v.index.set(0);
+                for event in way {
+                    match *event {
+                        "start" => v.start_slideshow(30),
+                        "stop" => v.stop_slideshow(),
+                        // (Space is for this only then: see `input`.)
+                        "pause" if v.slideshow_running() => v.toggle_pause(),
+                        "step" => v.step(if v.index.get() == 2 { -1 } else { 1 }),
+                        "read again" => v.show_current(),
+                        _ => {}
+                    }
+                    let has_timer = v.slideshow_timer.borrow().is_some();
+                    let runs = v.slideshow_running() && !v.is_slideshow_paused.get();
+                    assert_eq!(has_timer, runs, "{way:?}");
+                }
+                (v.slideshow_running(), v.is_slideshow_paused.get(), v.index.get())
+            };
+            eprintln!("{} states", crate::testutil::explore(&events, run).len());
+            v.stop_slideshow();
+        });
+    }
 }

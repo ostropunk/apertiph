@@ -209,3 +209,64 @@ impl Viewer {
         self.refresh_info();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+    use crate::testutil::{TempDir, explore, in_a_window};
+    use crate::viewer::window_tests::open;
+
+    /// Every order of turning, resting, Ctrl+Z, and files that were turned or couldn't be (two at a time
+    /// on their way): the picture shows as its file is or is about to be, and turns that the file hasn't
+    /// had have a timer that will see to it.
+    #[test]
+    fn window_viewer_a_picture_shows_as_its_file_will_be() {
+        let folder = TempDir::new("turn-ways");
+        in_a_window(async move |app| {
+            let (v, files) = open(app, folder.path(), 1).await;
+            let events = ["right", "left", "rest", "undo", "turned", "failed"];
+            let run = |way: &[&str]| {
+                v.settle_turns();
+                v.begin_turns(&files[0]);
+                // How far the file is turned, and the turns on their way to it.
+                let (mut file, mut on_their_way) = (0, VecDeque::new());
+                let t = &v.turns;
+                for event in way {
+                    match *event {
+                        "right" => v.turn(1),
+                        "left" => v.turn(3),
+                        "rest" if on_their_way.len() < 2 => {
+                            let by = t.pending.get();
+                            v.flush_turns();
+                            on_their_way.extend((by != 0).then_some(by));
+                        }
+                        "undo" if t.pending.get() != 0 => {
+                            v.page.activate_action("pic.undo", None).unwrap();
+                        }
+                        "turned" | "failed" => {
+                            let Some(by) = on_their_way.pop_front() else { continue };
+                            let (done, failed) = if *event == "turned" {
+                                (&files[..], &[][..])
+                            } else {
+                                (&[][..], &files[..])
+                            };
+                            file += if *event == "turned" { by } else { 0 };
+                            let after = vec![Turns::default(); done.len()];
+                            v.files_turned(done, &after, failed, by, Some(t.session.get()));
+                        }
+                        _ => {}
+                    }
+                    let to_come: u32 = on_their_way.iter().sum();
+                    let shows = (t.file.get() + t.pending.get()) % 4;
+                    assert_eq!(shows, (file + to_come + t.pending.get()) % 4, "{way:?}");
+                    assert!(t.pending.get() == 0 || t.timer.borrow().is_some(), "{way:?}");
+                }
+                (file % 4, on_their_way, t.pending.get(), t.timer.borrow().is_some(), t.is_turning_file.get())
+            };
+            eprintln!("{} states", explore(&events, run).len());
+            v.settle_turns();
+        });
+    }
+}
