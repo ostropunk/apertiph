@@ -664,6 +664,49 @@ mod tests {
         });
     }
 
+    /// Moved or renamed while it and others are being turned: what hides a part of it turns with it.
+    #[test]
+    fn window_undo_a_picture_moved_while_it_is_turned_keeps_its_edits() {
+        crate::testutil::in_a_window(async |app| {
+            let d = TempDir::new("turn-move");
+            let db = d.path().join("lib/library.db");
+            let (o, path) = with_a_picture(app, &d, &db);
+            let folder = path.parent().unwrap().to_path_buf();
+            // Others are turned after it, which takes a while.
+            let large: Vec<PathBuf> = (0..8).map(|i| folder.join(format!("large{i}.png"))).collect();
+            large.iter().for_each(|p| image::RgbImage::new(2000, 1500).save(p).unwrap());
+            let mut edits = crate::edits::Edits::new((8, 8));
+            let area = crate::edits::Rect { x: 0.0, y: 0.0, w: 2.0, h: 2.0 };
+            let cover = crate::edits::Cover::Solid(crate::edits::Colour::BLACK);
+            edits.items.push(crate::edits::Item::Hide { area, cover });
+            let fingerprint = library::whole_fingerprint_now(&path);
+            let saved = library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+            o.keep_edits(&path, Some(saved), |is_kept| assert!(is_kept));
+            o.all_done().await;
+            edits.turn(1, (0, 0));
+            let mut path = path;
+            for way in ["renamed", "moved"] {
+                o.turn([vec![path.clone()], large.clone()].concat(), 1, None);
+                glib::timeout_future(std::time::Duration::from_millis(100)).await;
+                assert!(o.being_turned().contains(&path));
+                let to = folder.join(way).join("a.png");
+                std::fs::create_dir(to.parent().unwrap()).unwrap();
+                if way == "moved" {
+                    o.place_all(vec![path.clone()], to.parent().unwrap().to_path_buf(), true);
+                } else {
+                    o.rename_files(vec![(path.clone(), to.clone())], |o, batch| o.files_placed("", batch));
+                }
+                o.all_done().await;
+                assert!(to.exists());
+                let saved = library::edits(&o.conn, &to).unwrap().unwrap();
+                assert_eq!(saved.svg, edits.to_svg(None), "{way}");
+                assert!(saved.are_made_on(&library::whole_fingerprint_now(&to)), "{way}");
+                edits.turn(1, (0, 0));
+                path = to;
+            }
+        });
+    }
+
     /// A change that can never be taken back doesn't stand in the way of the ones before it.
     #[test]
     fn window_undo_that_never_works_is_dropped() {

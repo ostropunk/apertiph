@@ -41,6 +41,17 @@ impl Organiser {
         });
     }
 
+    /// The same, once none of `files` is being turned: when they all are, their edits turn too, by the
+    /// names the files had.
+    pub(super) fn run_once_turned<F: Future<Output = ()> + 'static>(
+        self: &Rc<Self>,
+        files: Vec<PathBuf>,
+        work: impl FnOnce(Rc<Self>) -> F + 'static,
+    ) {
+        let working = self.start_work();
+        self.when_none_turned(files, move || working.organiser.run_to_end(work));
+    }
+
     /// For the tests: once no work is going on.
     #[cfg(test)]
     pub async fn all_done(&self) {

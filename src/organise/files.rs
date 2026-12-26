@@ -45,7 +45,7 @@ impl Organiser {
 
     /// Copies or moves files into a folder (as the library spells it).
     pub fn place_all(self: &Rc<Self>, targets: Vec<PathBuf>, dest: PathBuf, moving: bool) {
-        self.run_to_end(|o| async move {
+        self.run_once_turned(targets.clone(), move |o| async move {
             let d = dest.clone();
             let batch = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
@@ -144,7 +144,8 @@ impl Organiser {
         plan: Vec<(PathBuf, PathBuf)>,
         after: impl FnOnce(&Rc<Self>, Batch) + 'static,
     ) {
-        self.run_to_end(|o| async move {
+        let files = plan.iter().map(|(from, _)| from.clone()).collect();
+        self.run_once_turned(files, move |o| async move {
             let batch = gio::spawn_blocking(move || {
                 let mut batch = Batch::default();
                 for (from, to) in plan {
