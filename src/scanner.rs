@@ -42,6 +42,10 @@ pub struct Scanner {
 /// one scan.
 const SETTLE: Duration = Duration::from_millis(800);
 
+/// But no longer than this in all: a file that is written to for an hour (a film being recorded) doesn't
+/// keep the pictures that came meanwhile from showing.
+const LONGEST_SETTLE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
+
 /// Wait this long after a scan that failed (another program has the library locked), and twice as long
 /// after each more, but never longer than the second: it may fail for ever (a full disk).
 const TRY_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 5000 });
@@ -196,7 +200,12 @@ impl Scanner {
                 let mut away = rewatch(&conn, &HashSet::new());
                 let mut pending: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
                 let mut failures = Failures::default();
+                // Since when there is something to scan.
+                let mut waiting_since: Option<Instant> = None;
                 loop {
+                    if pending.is_none() {
+                        waiting_since = None;
+                    }
                     // (Not before the first scan: what that finds is in it then.)
                     if pending.is_none() && !is_damaged && Instant::now() >= next_backup {
                         next_backup = Instant::now() + BACKUP_CHECK;
@@ -225,7 +234,9 @@ impl Scanner {
                             Err(_) => return,
                         }
                     } else if pending.is_some() {
-                        match rx.recv_timeout(failures.time_left().unwrap_or(SETTLE)) {
+                        let waited = waiting_since.get_or_insert_with(Instant::now).elapsed();
+                        let settling = SETTLE.min(LONGEST_SETTLE.saturating_sub(waited));
+                        match rx.recv_timeout(failures.time_left().unwrap_or(settling)) {
                             Ok(c) => Some(c),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -490,5 +501,26 @@ mod tests {
         conn.execute_batch("COMMIT").unwrap();
         wait_for(|e| matches!(e, Event::Changed));
         assert!(library::known(&conn, &root.join("a.png")).unwrap());
+    }
+
+    /// A film is recorded in a library folder, or something large is copied there: it changes all the
+    /// time, and the pictures that come meanwhile show all the same.
+    #[test]
+    fn a_file_that_goes_on_changing_holds_up_nothing_else() {
+        let d = TempDir::new("scanner-film");
+        let (db, root) = (d.path().join("l/library.db"), d.path().join("Pictures"));
+        std::fs::create_dir_all(&root).unwrap();
+        let conn = library::open(&db).unwrap();
+        library::add_root(&conn, &root).unwrap();
+        let (_scanner, _events) = Scanner::start(db);
+        std::thread::sleep(SETTLE * 2);
+        image::RgbImage::new(8, 8).save(root.join("a.png")).unwrap();
+        let mut film = std::fs::File::create(root.join("film.mkv")).unwrap();
+        let start = Instant::now();
+        while !library::known(&conn, &root.join("a.png")).unwrap() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it doesn't show");
+            std::io::Write::write_all(&mut film, b"more").unwrap();
+            std::thread::sleep(SETTLE / 8);
+        }
     }
 }
