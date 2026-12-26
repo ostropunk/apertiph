@@ -81,6 +81,10 @@ impl Organiser {
         });
     }
 
+    pub(super) fn being_turned(&self) -> Vec<PathBuf> {
+        self.editing.turning.borrow().clone()
+    }
+
     /// A picture and its edits, to make a copy of off the main thread.
     pub(super) fn with_edits(&self, path: PathBuf) -> WithEdits {
         let edits = library::edits(&self.conn, &path).map_err(|e| t!("error.library", error = e));

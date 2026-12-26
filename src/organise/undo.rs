@@ -3,6 +3,7 @@
 //! toast, takes the latest back. Taking back isn't a change of its own (there's no redo), so
 //! pressing Ctrl+Z again takes back the one before.
 
+use std::collections::VecDeque;
 use std::path::Path;
 
 use super::files::Batch;
@@ -73,6 +74,19 @@ pub(super) struct Done {
 pub(super) struct History {
     done: RefCell<Vec<Done>>,
     next: Cell<ChangeId>,
+    /// What Undo was asked for and hasn't begun with (None: the latest change).
+    asked_for: RefCell<VecDeque<Option<ChangeId>>>,
+    is_taking_back: Cell<bool>,
+}
+
+/// Held until a change is taken back: the next Undo begins after that.
+struct TakingBack(Rc<Organiser>);
+
+impl Drop for TakingBack {
+    fn drop(&mut self) {
+        self.0.history.is_taking_back.set(false);
+        self.0.undo_next();
+    }
 }
 
 impl History {
@@ -166,48 +180,71 @@ impl Organiser {
         });
     }
 
-    /// Ctrl+Z: takes back the latest change. One of the library that is still being written (it may
-    /// have to wait for a scan) counts: this waits behind it, or it would take back the one before.
+    /// Ctrl+Z: takes back the latest change.
     pub fn undo_last(self: &Rc<Self>) {
-        self.write(
-            |_| Ok(()),
-            |o, _| match o.history.take_latest() {
-                Some(d) => o.take_back(d),
-                None => o.tell(&t!("undo.nothing")),
-            },
-        );
+        self.history.asked_for.borrow_mut().push_back(None);
+        self.undo_next();
     }
 
     /// A toast's Undo: takes back that change, if it hasn't been already.
     fn undo_id(self: &Rc<Self>, id: ChangeId) {
-        match self.history.take(id) {
-            Some(d) => self.take_back(d),
-            None => self.tell(&t!("undo.nothing")),
+        self.history.asked_for.borrow_mut().push_back(Some(id));
+        self.undo_next();
+    }
+
+    /// One at a time: the change before may be about the file as this one leaves it. It waits behind
+    /// the pictures being turned, and what is still being written to the library (which may have to
+    /// wait for a scan): those are changes too, later ones.
+    fn undo_next(self: &Rc<Self>) {
+        let h = &self.history;
+        if h.asked_for.borrow().is_empty() || h.is_taking_back.replace(true) {
+            return;
         }
+        let taking_back = TakingBack(self.clone());
+        self.when_none_turned(self.being_turned(), move || {
+            let o = taking_back.0.clone();
+            o.write(
+                |_| Ok(()),
+                move |o, _| {
+                    let asked_for = o.history.asked_for.borrow_mut().pop_front().flatten();
+                    let change = match asked_for {
+                        Some(id) => o.history.take(id),
+                        None => o.history.take_latest(),
+                    };
+                    match change {
+                        Some(d) => o.take_back(d, Rc::new(taking_back)),
+                        None => o.tell(&t!("undo.nothing")),
+                    }
+                },
+            );
+        });
     }
 
     /// If the library is locked by something else, the change stays on the list, to try again. After any
     /// other error it doesn't: one that never works would keep the older ones from being taken back.
-    fn take_back(self: &Rc<Self>, d: Done) {
+    fn take_back(self: &Rc<Self>, d: Done, taking_back: Rc<TakingBack>) {
         let again = d.clone();
         let undone = t!("undo.undone", text = d.text);
         // The library as it was: written by `change`, for the pictures at `paths`.
         type Write = Box<dyn FnOnce(&Connection) -> rusqlite::Result<()> + Send>;
         let done = {
-            let (undone, again) = (undone.clone(), again.clone());
-            move |o: &Rc<Self>, r: rusqlite::Result<()>, paths: Vec<PathBuf>| match r {
-                Ok(()) => {
-                    o.tell(&undone);
-                    // (The scanner watches those in albums: one may be in one again.)
-                    o.changed(Change::Outside);
-                    o.changed(Change::Undone { moved: vec![], paths, from_trash: false });
-                }
-                Err(e) => {
-                    if is_locked(&e) {
-                        o.history.put_back(again);
+            let (undone, again, taking_back) = (undone.clone(), again.clone(), taking_back.clone());
+            move |o: &Rc<Self>, r: rusqlite::Result<()>, paths: Vec<PathBuf>| {
+                match r {
+                    Ok(()) => {
+                        o.tell(&undone);
+                        // (The scanner watches those in albums: one may be in one again.)
+                        o.changed(Change::Outside);
+                        o.changed(Change::Undone { moved: vec![], paths, from_trash: false });
                     }
-                    o.tell(&t!("undo.couldnt", error = e));
+                    Err(e) => {
+                        if is_locked(&e) {
+                            o.history.put_back(again);
+                        }
+                        o.tell(&t!("undo.couldnt", error = e));
+                    }
                 }
+                drop(taking_back);
             }
         };
         // What the sidecars have too.
@@ -263,19 +300,28 @@ impl Organiser {
             Step::PointedTo(before) => {
                 self.write(move |c| library::undo_pointing(c, &before), move |o, r| done(o, r, vec![]));
             }
-            Step::Placed { moved, copies } => self.unplace(moved, copies, undone),
-            Step::Trashed(paths) => self.restore(paths, undone),
-            Step::Edited { path, before } => self.set_edits(&path, before, move |o, r| match r {
-                Ok(Some(_)) => o.tell(&undone),
-                Err(e) if is_locked(&e) => o.history.put_back(again),
-                _ => {}
+            Step::Placed { moved, copies } => self.unplace(moved, copies, undone, taking_back),
+            Step::Trashed(paths) => self.restore(paths, undone, taking_back),
+            Step::Edited { path, before } => self.set_edits(&path, before, move |o, r| {
+                match r {
+                    Ok(Some(_)) => o.tell(&undone),
+                    Err(e) if is_locked(&e) => o.history.put_back(again),
+                    _ => {}
+                }
+                drop(taking_back);
             }),
         }
     }
 
     /// Moves files back where they were (renamed or moved), the library's records with them.
     /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
-    fn unplace(self: &Rc<Self>, moved: Vec<(PathBuf, PathBuf)>, copies: Vec<PathBuf>, undone: String) {
+    fn unplace(
+        self: &Rc<Self>,
+        moved: Vec<(PathBuf, PathBuf)>,
+        copies: Vec<PathBuf>,
+        undone: String,
+        taking_back: Rc<TakingBack>,
+    ) {
         self.run_to_end(|o| async move {
             let mut back = gio::spawn_blocking(move || {
                 let mut back = Batch::default();
@@ -311,11 +357,12 @@ impl Organiser {
                 o.changed(Change::Files { moved: vec![], removed });
             }
             o.changed(Change::Undone { moved: back.moved, paths, from_trash: false });
+            drop(taking_back);
         });
     }
 
     /// Pictures back from the trash, where they were.
-    fn restore(self: &Rc<Self>, paths: Vec<PathBuf>, undone: String) {
+    fn restore(self: &Rc<Self>, paths: Vec<PathBuf>, undone: String, taking_back: Rc<TakingBack>) {
         self.run_to_end(|o| async move {
             let work = paths.clone();
             let results = gio::spawn_blocking(move || {
@@ -332,6 +379,7 @@ impl Organiser {
                 None => o.tell(&undone),
             }
             o.changed(Change::Undone { moved: vec![], paths: back, from_trash: true });
+            drop(taking_back);
         });
     }
 }
@@ -538,6 +586,81 @@ mod tests {
             o.undo_last();
             o.all_done().await;
             assert_eq!((ids().len(), rating()), (0, 0));
+        });
+    }
+
+    /// Ctrl+Z again and again, faster than the work goes: the changes are taken back from the last one
+    /// to the first, each once the one after it is.
+    #[test]
+    fn window_undo_goes_one_change_at_a_time() {
+        crate::testutil::in_a_window(async |app| {
+            let d = TempDir::new("undo-quick");
+            let db = d.path().join("lib/library.db");
+            let (o, path) = with_a_picture(app, &d, &db);
+            image::RgbImage::new(30, 20).save(&path).unwrap();
+            let marks = |path: &Path| library::marks(&o.conn, path).unwrap().unwrap();
+            let size = || image::image_dimensions(&path).unwrap();
+            let rate = |n: u8| {
+                let (paths, before) = (vec![path.clone()], vec![(path.clone(), marks(&path).rating)]);
+                o.write(
+                    move |c| library::set_rating(c, &paths, n),
+                    move |o, _| {
+                        o.tell_done("rated", Step::Rating(before));
+                    },
+                );
+            };
+            // A turn that isn't done yet is the latest change.
+            rate(4);
+            o.all_done().await;
+            o.turn(vec![path.clone()], 1, None);
+            o.undo_last();
+            o.all_done().await;
+            assert_eq!((size(), marks(&path).rating), ((30, 20), 4));
+            o.undo_last();
+            o.all_done().await;
+            assert_eq!(marks(&path).rating, 0);
+
+            // Edits, others, and a turn: the first ones come back as they were, not turned.
+            let hidden = |x: f64| {
+                use crate::edits::{Colour, Cover, Edits, Item, Rect};
+                let mut edits = Edits::new((30, 20));
+                let area = Rect { x, y: 0.0, w: 5.0, h: 5.0 };
+                edits.items.push(Item::Hide { area, cover: Cover::Solid(Colour::BLACK) });
+                let fingerprint = library::whole_fingerprint_now(&path);
+                library::SavedEdits { svg: edits.to_svg(None), fingerprint }
+            };
+            let first = hidden(0.0);
+            for edits in [&first, &hidden(20.0)] {
+                o.keep_edits(&path, Some(edits.clone()), |is_kept| assert!(is_kept));
+                o.all_done().await;
+            }
+            o.turn(vec![path.clone()], 1, None);
+            o.all_done().await;
+            // (The file is turned back only after a while.)
+            let (busy, is_busy) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _alone = fsx::change_files();
+                busy.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            });
+            is_busy.recv().unwrap();
+            o.undo_last();
+            o.undo_last();
+            o.all_done().await;
+            assert_eq!(size(), (30, 20));
+            assert_eq!(library::edits(&o.conn, &path).unwrap().unwrap().svg, first.svg);
+
+            // Rated, then renamed: the rating goes back to the picture by its name then.
+            rate(5);
+            o.all_done().await;
+            o.rename_files(vec![(path.clone(), path.with_file_name("b.png"))], |o, batch| {
+                o.files_placed("renamed", batch);
+            });
+            o.all_done().await;
+            o.undo_last();
+            o.undo_last();
+            o.all_done().await;
+            assert_eq!(marks(&path).rating, 0);
         });
     }
 
