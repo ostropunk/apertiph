@@ -1,6 +1,8 @@
 //! Helpers for the tests.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -132,4 +134,43 @@ pub fn find(widget: &gtk::Widget, is_it: &dyn Fn(&gtk::Widget) -> bool) -> Optio
         child = c.next_sibling();
     }
     None
+}
+
+/// More than this is a machine that needs a smaller model.
+const MAX_STATES: usize = 20_000;
+
+/// Tries every event in every state that is found, the shortest ways first, until nothing new is found:
+/// what it gives is all that can be reached, each state with the first way to it. `run` starts from the
+/// beginning, does these events, checks what must always hold, and gives the state.
+pub fn explore<Event: Copy, State: Ord + Clone>(
+    events: &[Event],
+    run: impl Fn(&[Event]) -> State,
+) -> BTreeMap<State, Vec<Event>> {
+    let exploring = std::pin::pin!(explore_slowly(events, async |way: &[Event]| run(way)));
+    match exploring.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(ways) => ways,
+        std::task::Poll::Pending => unreachable!("nothing in it waits"),
+    }
+}
+
+/// The same where `run` has to wait for what it does.
+pub async fn explore_slowly<Event: Copy, State: Ord + Clone>(
+    events: &[Event],
+    run: impl AsyncFn(&[Event]) -> State,
+) -> BTreeMap<State, Vec<Event>> {
+    let mut ways = BTreeMap::from([(run(&[]).await, Vec::new())]);
+    let mut untried: Vec<Vec<Event>> = vec![Vec::new()];
+    while !untried.is_empty() {
+        for way in std::mem::take(&mut untried) {
+            for event in events {
+                let longer_way = [way.as_slice(), &[*event]].concat();
+                if let Entry::Vacant(entry) = ways.entry(run(&longer_way).await) {
+                    entry.insert(longer_way.clone());
+                    untried.push(longer_way);
+                }
+            }
+        }
+        assert!(ways.len() < MAX_STATES, "more than {MAX_STATES} states");
+    }
+    ways
 }

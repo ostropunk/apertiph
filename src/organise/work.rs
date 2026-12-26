@@ -53,10 +53,15 @@ impl Organiser {
     #[cfg(test)]
     pub async fn all_done(&self) {
         let start = std::time::Instant::now();
-        while self.working.get() > 0 {
+        while self.is_working() {
             assert!(start.elapsed().as_secs() < 60, "work that never ends");
             glib::timeout_future(std::time::Duration::from_millis(5)).await;
         }
+    }
+
+    #[cfg(test)]
+    pub fn is_working(&self) -> bool {
+        self.working.get() > 0
     }
 
     /// The window is being closed: true if work is going on, and it was only hidden.

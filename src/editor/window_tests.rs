@@ -536,3 +536,92 @@ fn window_edit_page_follows_the_library() {
         assert_eq!(saved().as_ref().map(read), Some(on_screen), "Done keeps what is on screen");
     });
 }
+
+/// Every order of opening two pictures, editing, Done, leaving without, and the library being slow to
+/// write: each picture has the edits it had at its own Done, and those made until its page went.
+#[test]
+fn window_edit_no_way_keeps_edits_nobody_asked_for() {
+    let folder = TempDir::new("edit-ways");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
+        let second = path.join("second.png");
+        image::RgbImage::new(30, 20).save(&second).unwrap();
+        let (e, first) = open(app, &path, (30, 20)).await;
+        let pictures = [first, second];
+        let writing = library::open(&library::default_path()).unwrap();
+        let until = async |what: &str, is_so: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !is_so() {
+                assert!(start.elapsed().as_secs() < 20, "{what}");
+                glib::timeout_future(Duration::from_millis(1)).await;
+            }
+        };
+        // The library is written to by something else all the time but here.
+        let let_it_write = async || {
+            writing.execute_batch("COMMIT").unwrap();
+            until("the writing ends", &|| !e.organiser.is_working()).await;
+            writing.execute_batch("BEGIN IMMEDIATE").unwrap();
+        };
+        let has_edits = |p: &PathBuf| library::edits(&e.conn, p).unwrap().is_some();
+        writing.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let run = async |way: &[&str]| {
+            let_it_write().await;
+            if e.showing() {
+                e.nav.pop();
+            }
+            writing.execute_batch("DELETE FROM edits; COMMIT; BEGIN IMMEDIATE").unwrap();
+            // Which of the two is open, what each is to have in the end, and whether the open one is kept.
+            let (mut open, mut wanted, mut is_kept) = (None, [false; 2], false);
+            let is_edited = || !e.now().unwrap().is_empty();
+            for event in way {
+                match (*event, open) {
+                    ("first" | "second", None) => {
+                        let i = usize::from(*event == "second");
+                        e.open(pictures[i].clone());
+                        if e.organiser.being_turned().contains(&pictures[i]) {
+                            // Its edits are on their way: the page waits for them.
+                            glib::timeout_future(Duration::from_millis(20)).await;
+                            assert!(e.now().is_none(), "{way:?}");
+                            let_it_write().await;
+                        }
+                        until("it is open", &|| e.now().is_some()).await;
+                        (open, is_kept) = (Some(i), false);
+                    }
+                    ("edit", Some(_)) if !is_edited() => e.push(Item::Hide {
+                        area: Rect { x: 0.0, y: 0.0, w: 5.0, h: 5.0 },
+                        cover: Cover::Solid(Colour::BLACK),
+                    }),
+                    ("undo", Some(_)) => e.step(History::undo),
+                    ("done", Some(i)) => {
+                        if !is_kept && e.showing() {
+                            wanted[i] = is_edited();
+                            is_kept = true;
+                        }
+                        e.done();
+                    }
+                    ("leave", Some(_)) => assert!(e.nav.pop()),
+                    ("written", _) => {
+                        // What is made after Done, while the page is still there, is kept too.
+                        if let (Some(i), true) = (open, is_kept) {
+                            wanted[i] = is_edited();
+                        }
+                        let_it_write().await;
+                        assert_eq!([0, 1].map(|i| has_edits(&pictures[i])), wanted, "{way:?}");
+                    }
+                    _ => {}
+                }
+                if !e.showing() {
+                    open = None;
+                }
+            }
+            let now = e.open.borrow().as_ref().map(|o| {
+                (!o.kept.is_empty(), o.outdated, o.history.can_undo(), !o.history.now().is_empty(), o.keeping)
+            });
+            (open, now, wanted, [0, 1].map(|i| has_edits(&pictures[i])), e.organiser.is_working())
+        };
+        let events = ["first", "second", "edit", "undo", "done", "leave", "written"];
+        eprintln!("{} states", crate::testutil::explore_slowly(&events, run).await.len());
+        writing.execute_batch("COMMIT").unwrap();
+    });
+}

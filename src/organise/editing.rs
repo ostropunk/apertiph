@@ -13,7 +13,8 @@ type Waiting = Box<dyn FnOnce()>;
 pub(super) struct Editing {
     /// Opens the edit page.
     open: RefCell<Option<EditFn>>,
-    /// The files being turned now, and what waits for one of them.
+    /// The files being turned now, or whose edits are on their way into the library, and what waits for
+    /// one of them.
     turning: RefCell<Vec<PathBuf>>,
     waiting: RefCell<Vec<(PathBuf, Waiting)>>,
 }
@@ -59,8 +60,8 @@ impl Organiser {
         self.toasts.dismiss_all();
     }
 
-    /// Runs `then` once the file isn't being turned (at once if it isn't): before that, the file
-    /// and its edits may not belong together.
+    /// Runs `then` once the file isn't being turned, nor its edits being written (at once if so): before
+    /// that, the file and the edits the library has may not belong together.
     pub fn when_turned(&self, path: &Path, then: impl FnOnce() + 'static) {
         if self.editing.turning.borrow().iter().any(|p| p == path) {
             self.editing.waiting.borrow_mut().push((path.to_path_buf(), Box::new(then)));
@@ -81,7 +82,7 @@ impl Organiser {
         });
     }
 
-    pub(super) fn being_turned(&self) -> Vec<PathBuf> {
+    pub(crate) fn being_turned(&self) -> Vec<PathBuf> {
         self.editing.turning.borrow().clone()
     }
 
@@ -139,17 +140,19 @@ impl Organiser {
         then: impl FnOnce(&Rc<Self>, rusqlite::Result<Option<Option<SavedEdits>>>) + 'static,
     ) {
         let (picture, path) = (path.to_path_buf(), path.to_path_buf());
+        self.turn_begins(std::slice::from_ref(&path));
         let change = move |c: &Connection| {
             let before = library::edits(c, &picture)?;
             Ok(library::set_edits(c, &picture, edits.as_ref())?.then_some(before))
         };
         self.write(change, move |o, kept| {
             match &kept {
-                Ok(Some(_)) => o.changed(Change::Edited(path)),
+                Ok(Some(_)) => o.changed(Change::Edited(path.clone())),
                 Ok(None) => o.tell(&t!("marks.not_in_library")),
                 Err(e) => o.tell(&t!("marks.couldnt_save", error = e)),
             }
             then(o, kept);
+            o.turn_ended(&[path]);
         });
     }
 }

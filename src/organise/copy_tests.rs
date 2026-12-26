@@ -47,6 +47,19 @@ fn sent(list: &Path) -> Vec<PathBuf> {
     uris.lines().map(|uri| glib::filename_from_uri(uri).unwrap().0).collect()
 }
 
+/// A share command that writes what it is given in a file, which this gives the path of.
+fn share_into(folder: &Path) -> PathBuf {
+    let list = folder.join("sent");
+    let config = glib::user_config_dir().join("snaps");
+    std::fs::create_dir_all(&config).unwrap();
+    let command = format!(
+        "share-command = [\"sh\", \"-c\", \"printf %s \\\"$1\\\" >{0}.new && mv {0}.new {0}\", \"-\", \"{{uris}}\"]",
+        list.display()
+    );
+    std::fs::write(config.join("settings.toml"), command).unwrap();
+    list
+}
+
 #[test]
 fn window_organise_send_and_export_with_the_edits() {
     let folder = TempDir::new("send");
@@ -56,14 +69,7 @@ fn window_organise_send_and_export_with_the_edits() {
         std::fs::create_dir_all(&pictures).unwrap();
         let (editor, path) = open(app, &pictures, (300, 200)).await;
         let o = &editor.organiser;
-        let list = folder_path.join("sent");
-        let config = glib::user_config_dir().join("snaps");
-        std::fs::create_dir_all(&config).unwrap();
-        let command = format!(
-            "share-command = [\"sh\", \"-c\", \"printf %s \\\"$1\\\" >{0}.new && mv {0}.new {0}\", \"-\", \"{{uris}}\"]",
-            list.display()
-        );
-        std::fs::write(config.join("settings.toml"), command).unwrap();
+        let list = share_into(&folder_path);
         let other = pictures.join("other.bmp");
         image::RgbImage::new(300, 200).save(&other).unwrap();
         library::scan(&mut library::open(&library::default_path()).unwrap(), true).unwrap();
@@ -114,5 +120,33 @@ fn window_organise_send_and_export_with_the_edits() {
         o.export_all(vec![(path.clone(), made("d.png"))], 0, out.clone());
         glib::timeout_future(Duration::from_millis(1500)).await;
         assert!(!list.exists() && !made("d.png").exists());
+    });
+}
+
+/// Edits are on their way into the library (Undo of their removal, say) when the picture is sent: it goes
+/// with them.
+#[test]
+fn window_organise_send_waits_for_edits_being_written() {
+    let folder = TempDir::new("send-edits");
+    let folder_path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let pictures = folder_path.join("in");
+        std::fs::create_dir_all(&pictures).unwrap();
+        let (editor, path) = open(app, &pictures, (300, 200)).await;
+        let o = &editor.organiser;
+        let list = share_into(&folder_path);
+        keep_edits(o, &path).await;
+        let hidden = library::edits(&o.conn, &path).unwrap();
+        o.keep_edits(&path, None, |is_kept| assert!(is_kept));
+        o.all_done().await;
+        // Something else writes to the library just now.
+        let other = library::open(&library::default_path()).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        o.set_edits(&path, hidden, |_, _| {});
+        o.send_to(vec![path.clone()]);
+        glib::timeout_future(Duration::from_millis(500)).await;
+        other.execute_batch("COMMIT").unwrap();
+        until(|| list.exists()).await;
+        assert_edited(&sent(&list)[0], 1);
     });
 }
