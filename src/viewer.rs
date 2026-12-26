@@ -112,9 +112,10 @@ pub struct Viewer {
     pending_scroll: Cell<(Option<f64>, Option<f64>)>,
     pointer: Cell<Option<(f64, f64)>>,
     wheel: Cell<f64>,
-    /// The running slideshow: seconds per picture, and its timer (None while paused).
+    /// The running slideshow: seconds per picture, its timer, and whether it is paused.
     slideshow: Cell<Option<u32>>,
     slideshow_timer: RefCell<Option<glib::SourceId>>,
+    is_slideshow_paused: Cell<bool>,
     /// When the slideshow last went on by itself.
     went_on_at: Cell<Option<Instant>>,
     /// Told the picture on screen whenever it changes (None: none).
@@ -186,6 +187,7 @@ impl Viewer {
             wheel: Cell::new(0.0),
             slideshow: Cell::new(None),
             slideshow_timer: RefCell::default(),
+            is_slideshow_paused: Cell::new(false),
             went_on_at: Cell::new(None),
             on_current: RefCell::default(),
             turns: turning::TurnsOnScreen::default(),

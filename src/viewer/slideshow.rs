@@ -32,6 +32,7 @@ impl Viewer {
             self.show_page();
         }
         self.slideshow.set(Some(secs.max(1)));
+        self.is_slideshow_paused.set(false);
         self.window.fullscreen();
         self.schedule_slide();
         self.update_play();
@@ -54,21 +55,21 @@ impl Viewer {
     }
 
     pub(super) fn toggle_pause(self: &Rc<Self>) {
-        if let Some(t) = self.slideshow_timer.take() {
-            t.remove();
-            self.update_play();
-            self.announce(&t!("slideshow.paused"));
-        } else {
-            self.schedule_slide();
-            self.announce(&t!("slideshow.goes_on"));
-        }
+        let is_paused = !self.is_slideshow_paused.get();
+        self.is_slideshow_paused.set(is_paused);
+        self.schedule_slide();
+        self.announce(&if is_paused { t!("slideshow.paused") } else { t!("slideshow.goes_on") });
     }
 
-    /// The next picture in `secs` (again from now: a step by hand starts the count again).
+    /// The next picture in `secs` (again from now: a step by hand starts the count again), unless the
+    /// slideshow is paused.
     pub(super) fn schedule_slide(self: &Rc<Self>) {
         let Some(secs) = self.slideshow.get() else { return };
         if let Some(t) = self.slideshow_timer.take() {
             t.remove();
+        }
+        if self.is_slideshow_paused.get() {
+            return self.update_play();
         }
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_seconds_local_once(secs, move || {
@@ -125,6 +126,24 @@ mod tests {
             }
             glib::timeout_future(SEEN_AFTER + Duration::from_millis(50)).await;
             assert_eq!(v.target_paths(), Ok(vec![files[2].clone()]));
+        });
+    }
+
+    /// Paused, it stays on what the user steps to, until Space.
+    #[test]
+    fn window_viewer_a_paused_slideshow_stays_paused() {
+        let folder = TempDir::new("paused");
+        in_a_window(async move |app| {
+            let (v, _) = open(app, folder.path(), 5).await;
+            v.start_slideshow(1);
+            v.toggle_pause();
+            v.step(1);
+            glib::timeout_future(Duration::from_millis(2500)).await;
+            assert_eq!(v.index.get(), 1);
+            assert!(v.slideshow_running());
+            v.toggle_pause();
+            glib::timeout_future(Duration::from_millis(2500)).await;
+            assert!(v.index.get() > 1, "and goes on after Space");
         });
     }
 }

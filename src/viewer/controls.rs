@@ -401,7 +401,7 @@ impl Viewer {
     /// The play button says what it does now; Stop only while a slideshow runs.
     pub(super) fn update_play(&self) {
         let running = self.slideshow_running();
-        let playing = running && self.slideshow_timer.borrow().is_some();
+        let playing = running && !self.is_slideshow_paused.get();
         let (icon, label) = match (running, playing) {
             (true, true) => ("media-playback-pause-symbolic", t!("slideshow.pause")),
             (true, false) => ("media-playback-start-symbolic", t!("slideshow.go_on")),
