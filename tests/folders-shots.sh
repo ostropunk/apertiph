@@ -1,13 +1,13 @@
 #!/bin/sh
 # Sub-folders in the grid and albums of a folder with its sub-folders, in a running Wayland
 # session with its own empty home:
-#   folders-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   folders-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. Needs grim, wtype and python-gobject; it types into
 # the session, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-4*.png; : >"$O/snaps.log"
+mkdir -p "$O"; rm -f "$O"/apertiph-4*.png; : >"$O/apertiph.log"
 # Not /tmp: a test home on disk, like the other tests.
-H=$(mktemp -d ~/snaps-home.XXXXXX)
+H=$(mktemp -d ~/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
@@ -16,12 +16,12 @@ mkdir -p "$H/Pictures/2024/summer" "$H/Pictures/2023/trip/day1"
 cp "$P"/01-* "$H/Pictures/2024/"
 cp "$P"/03-* "$P"/04-* "$H/Pictures/2024/summer/"
 cp "$P"/05-* "$P"/06-* "$P"/07-* "$H/Pictures/2023/trip/day1/"
-pkill -x snaps; sleep 0.5
+pkill -x apertiph; sleep 0.5
 start() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 tree() { python3 "$T/a11y.py"; }
 # Presses KEY until the focus is on a part whose line matches PATTERN (at most 12 times).
@@ -94,6 +94,6 @@ wtype -k Return; sleep 1.5
 shot 46-opened 0.3
 tree | grep -q "01-plasma" || fail "2024: Return on the picture didn't open it"
 wtype -k Escape; sleep 0.5
-grep -i -e critical -e warning "$O/snaps.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
-pkill -x snaps
+grep -i -e critical -e warning "$O/apertiph.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
+pkill -x apertiph
 rm -rf "$H"

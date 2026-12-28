@@ -210,13 +210,13 @@ pub fn decode(path: &Path, priority: Priority) -> Result<(RgbaImage, Option<Colo
 mod tests {
     use super::*;
 
-    /// Real RAW files can't live in the repo: set SNAPS_RAW_SAMPLES to a folder of them (for
+    /// Real RAW files can't live in the repo: set APERTIPH_RAW_SAMPLES to a folder of them (for
     /// example from raw.pixls.us, CC0). Each must give a big preview; one named `*-turned.*`
     /// (orientation 6) a standing one.
     #[test]
     fn previews_of_samples() {
-        let Ok(dir) = std::env::var("SNAPS_RAW_SAMPLES") else {
-            eprintln!("SNAPS_RAW_SAMPLES not set: skipped");
+        let Ok(dir) = std::env::var("APERTIPH_RAW_SAMPLES") else {
+            eprintln!("APERTIPH_RAW_SAMPLES not set: skipped");
             return;
         };
         let mut n = 0;
@@ -235,6 +235,6 @@ mod tests {
             }
             n += 1;
         }
-        assert!(n > 0, "no RAW files in SNAPS_RAW_SAMPLES");
+        assert!(n > 0, "no RAW files in APERTIPH_RAW_SAMPLES");
     }
 }

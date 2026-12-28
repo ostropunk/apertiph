@@ -35,14 +35,14 @@ pub(super) struct Widgets {
 /// The library page's own look: sub-folders' tiles drawn as folders in the accent colour. At
 /// the application's priority, so the user's stylesheet (`style.css`) still wins.
 const CSS: &str = "
-.snaps-folder-tab { background: color-mix(in srgb, var(--accent-bg-color) 75%, transparent);
+.apertiph-folder-tab { background: color-mix(in srgb, var(--accent-bg-color) 75%, transparent);
   border-radius: 6px 6px 0 0; }
-.snaps-folder-body { background: color-mix(in srgb, var(--accent-bg-color) 50%, var(--card-bg-color));
+.apertiph-folder-body { background: color-mix(in srgb, var(--accent-bg-color) 50%, var(--card-bg-color));
   border-radius: 0 8px 8px 8px; padding: 8px; box-shadow: 0 1px 2px var(--shade-color); }
 /* A message comes up above the tabs, when these are along the bottom, and the edit page's two bars. */
-.snaps-above-tabs > toast { margin-bottom: calc(46px + 1em); }
-.snaps-above-edit-bars > toast { margin-bottom: calc(92px + 1em); }
-.snaps-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
+.apertiph-above-tabs > toast { margin-bottom: calc(46px + 1em); }
+.apertiph-above-edit-bars > toast { margin-bottom: calc(92px + 1em); }
+.apertiph-folder-picture { border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); }
 ";
 
 /// The room (sp) the grid's side of the window needs for the tabs in its header bar, beside the
@@ -146,7 +146,7 @@ pub(super) fn widgets() -> Widgets {
         // Tab leaves the grid for the header bar and the sidebar (arrows move in it), else it
         // walks every picture first.
         .tab_behavior(gtk::ListTabBehavior::Item)
-        .css_classes(["snaps-grid"])
+        .css_classes(["apertiph-grid"])
         .build();
     grid.update_property(&[gtk::accessible::Property::Label(&t!("library.pictures"))]);
     let grid_scroller = gtk::ScrolledWindow::builder().child(&grid).vexpand(true).hexpand(true).build();
@@ -154,7 +154,7 @@ pub(super) fn widgets() -> Widgets {
     let pictures_dir = glib::user_special_dir(glib::UserDirectory::Pictures);
     let (welcome, welcome_button) = welcome_page(pictures_dir.as_deref());
     let empty_folder = adw::StatusPage::builder()
-        .icon_name("snaps-picture-symbolic")
+        .icon_name("apertiph-picture-symbolic")
         .title(t!("empty.here"))
         .description(t!("empty.folder_note"))
         .build();
@@ -198,8 +198,8 @@ pub(super) fn widgets() -> Widgets {
     // Rotating the chosen pictures: fades in once a picture is chosen.
     let turns = gtk::Box::builder().css_classes(["linked"]).build();
     for (icon, label, action) in [
-        ("snaps-turn-left-symbolic", t!("rotate.left_button"), "pic.turn-left"),
-        ("snaps-turn-right-symbolic", t!("rotate.right_button"), "pic.turn-right"),
+        ("apertiph-turn-left-symbolic", t!("rotate.left_button"), "pic.turn-left"),
+        ("apertiph-turn-right-symbolic", t!("rotate.right_button"), "pic.turn-right"),
     ] {
         turns.append(&ui::icon_button(icon, &label, action));
     }
@@ -385,7 +385,7 @@ fn sidebar_row_factory() -> gtk::SignalListItemFactory {
 /// Also gives the button that takes the focus.
 fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
     let welcome = adw::StatusPage::builder()
-        .icon_name("snaps-picture-symbolic")
+        .icon_name("apertiph-picture-symbolic")
         .title(t!("welcome.title"))
         .description(t!("welcome.text"))
         .build();

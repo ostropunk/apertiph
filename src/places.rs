@@ -1,5 +1,5 @@
 //! Place names from a picture's GPS position: the nearest town from GeoNames' list of towns of
-//! 5,000 people or more (`data/places.tsv`, CC BY 4.0, shipped inside Snaps: offline), or, when
+//! 5,000 people or more (`data/places.tsv`, CC BY 4.0, shipped inside Apertiph: offline), or, when
 //! chosen, OpenStreetMap's Nominatim online (ODbL; answers kept in the library).
 
 use std::sync::LazyLock;
@@ -132,14 +132,14 @@ fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
     );
     let out = std::process::Command::new("curl")
         .args(["-sS", "--max-time", "10", "-w", "\n%{http_code}", "-A"])
-        .arg(concat!("Snaps/", env!("CARGO_PKG_VERSION"), " (picture organiser)"))
+        .arg(concat!("Apertiph/", env!("CARGO_PKG_VERSION"), " (picture organiser)"))
         .arg(&url)
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (body, code) = text.rsplit_once('\n')?;
     if code != "200" {
-        gtk::glib::g_warning!("snaps", "Nominatim answered {code}: no more questions this session");
+        gtk::glib::g_warning!("apertiph", "Nominatim answered {code}: no more questions this session");
         REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
         return None;
     }

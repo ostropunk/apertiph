@@ -1,16 +1,18 @@
-# Snaps: design
+# Apertiph: design
 
-Snaps is a picture viewer for Linux that can also organise. Your folders are your albums; a small
+Apertiph is a picture viewer for Linux that can also organise. Your folders are your albums; a small
 library on top adds what folders can't: tags, ratings, favourites and albums that gather pictures
 from several folders. It stands on its own on any Wayland desktop, and offers a few plain entry
 points (D-Bus, command line, `.desktop` file) that other programs, such as the ostrobar bar, can use.
 
-Crates, versions, memory and licenses are in [specs.md](specs.md); this page says what Snaps does
+It was called Snaps until 2026-12-28. The name was too close to Linux's snap packages.
+
+Crates, versions, memory and licenses are in [specs.md](specs.md); this page says what Apertiph does
 and how.
 
 ## Principles
 
-- **Your files stay yours.** Snaps never moves, renames, edits or deletes a picture unless you
+- **Your files stay yours.** Apertiph never moves, renames, edits or deletes a picture unless you
   ask it to, and never writes into your picture folders on its own. Everything it learns lives in its
   own library file, which can be thrown away and rebuilt from the folders at any time (except what
   only it knows: tags, ratings and albums; see "Library").
@@ -26,7 +28,7 @@ and how.
   when it would do something: the grid's rotate buttons fade in once a picture is chosen; the
   menus hold only what applies (no greyed-out items); the viewer hides stepping and the slideshow
   with one picture, zoom and rotating without one shown.
-- **Free-standing.** No part of Snaps needs ostrobar or Hyprland. Integration is a contract Snaps
+- **Free-standing.** No part of Apertiph needs ostrobar or Hyprland. Integration is a contract Apertiph
   offers to anyone; the bar adapts on its side.
 
 ## What it shows
@@ -71,7 +73,7 @@ Select All and the picture actions take only pictures.
 
 Four tabs in the middle of the header bar (Alt+1 to Alt+4; chosen 2026-12-13 over tabs above the
 sidebar) choose what the sidebar lists; the chosen place's name and count sit above the sidebar.
-Each tab remembers what it showed; Snaps opens on the tab used last (`tab` in settings.toml).
+Each tab remembers what it showed; Apertiph opens on the tab used last (`tab` in settings.toml).
 Their names are never cut short: in a narrower window, or with larger text, the names go under the
 icons, then the tabs to the bottom of the grid. In still less room the sidebar and the grid take
 turns, each with the tabs, the menu and the window's buttons: the grid with a Back button, and what it
@@ -80,9 +82,9 @@ with the focus is the one that shows, the focus stays where it was when the layo
 sidebar with nothing in it doesn't show alone. The viewer's information then lies over the picture,
 and its bar takes two rows. Close and Maximize are always there.
 
-- **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Snaps first saw them), by rating ("3 stars and
+- **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Apertiph first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.
-- **Albums:** the albums, made in Snaps.
+- **Albums:** the albums, made in Apertiph.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
   A folder is an album: it holds what is in it, nothing more.
 - **Dates:** year → month, by the date taken (else the file's date).
@@ -91,7 +93,7 @@ A tab with nothing to list says so in the grid's place; the Albums tab has a New
 there. The focus goes to it (else to the sidebar or the tabs): it is never nowhere.
 
 Opening a single file or folder from outside (file manager, command line) works without adding it to
-the library: Snaps then is just a viewer.
+the library: Apertiph then is just a viewer.
 
 ## Organising
 
@@ -110,7 +112,7 @@ the library: Snaps then is just a viewer.
     place that goes away by itself, such as "5 stars" without any, isn't the user's doing.)
   - A single chosen picture has the focus: whatever moves one moves the other, so that what a screen
     reader says is what is hit. Only Ctrl with an arrow moves the focus alone, on the way to choosing
-    more; an action before that does nothing, and Snaps says which picture is chosen and which has the
+    more; an action before that does nothing, and Apertiph says which picture is chosen and which has the
     focus.
   - After the user's own Delete, the next picture has the focus and is chosen (the one before, after
     the last), as if it had been clicked. Not after one that failed, in whole or in part, or was
@@ -122,7 +124,7 @@ the library: Snaps then is just a viewer.
     choice.
   - Undo gives both to the pictures it brings back.
   - With only a part of the choice left, or none of it in sight (it is scrolled to, and shown if the
-    sidebar covers it), Snaps says so and does it when the key is pressed again; likewise for a key
+    sidebar covers it), Apertiph says so and does it when the key is pressed again; likewise for a key
     pressed just as a slideshow went on.
   - A key held down counts once for Delete, for what presses a button, and for every action that
     changes a picture, so that no more is done than was asked for. A question or a menu isn't
@@ -130,7 +132,7 @@ the library: Snaps then is just a viewer.
     Page Down and the arrows through the viewer's pictures.
 - **One message at a time:** the latest takes the place of the one before.
   Only an offer nobody asked for (Repair) waits its turn, so that it doesn't take an Undo away.
-- **Marks follow the file** when Snaps moves or renames it, and when it is moved outside Snaps.
+- **Marks follow the file** when Apertiph moves or renames it, and when it is moved outside Apertiph.
   A picture moved out of the library or trashed keeps its marks in the library, in case it comes
   back (moved out while it is in an album, it stays as one outside the library's folders); one without any is forgotten after 30 days.
 - **Whose marks a file gets** when a scan finds it new, or not as the library knows it (marks:
@@ -142,7 +144,7 @@ the library: Snaps then is just a viewer.
      no marks, and rule 3 fits too, rule 3 is followed.)
   3. The library knows another picture at this place, which is there, or went less than a minute
      ago: it was saved again, and keeps its marks. (Some programs delete the old file first.) A
-     picture that Snaps itself put in the trash or moved away isn't saved again: what gets its name
+     picture that Apertiph itself put in the trash or moved away isn't saved again: what gets its name
      is another picture.
   4. A picture with the same contents may be back: its folder is empty or not there (an unplugged
      disk looks so), or was taken out of the library. This file is taken for a copy: both have the
@@ -153,9 +155,9 @@ the library: Snaps then is just a viewer.
   The marks of a picture that is gone are never thrown away; they wait for its contents to be found.
   A renamed folder looks like an unplugged disk too: by rule 4 its pictures have their marks all the
   same.
-- **Undo** (2026-12-13): every change Snaps makes when asked goes on one list for the session
+- **Undo** (2026-12-13): every change Apertiph makes when asked goes on one list for the session
   (50 kept): Ctrl+z takes back the latest, a toast's Undo its own. Only real changes go on it.
-  Files can change outside Snaps, so file operations aren't kept past the session. Edits (below,
+  Files can change outside Apertiph, so file operations aren't kept past the session. Edits (below,
   and developing RAW if that comes) are kept in the library, not in the file, like darktable: they
   survive a restart, and the original is always there.
 - **Rotating the file** (r, Shift+r, Ctrl+z undoes; 2026-12-13): every app shows it rotated. JPEG
@@ -169,11 +171,11 @@ the library: Snaps then is just a viewer.
   "Integration").
 - **A move never loses a picture:** to another disk it is a copy with the file's date and extended
   attributes, written to the disk, read back and compared; only then the original goes. If it can't
-  go (a write-protected card), both stay and Snaps says so. Stopped in the middle, there may be a
+  go (a write-protected card), both stay and Apertiph says so. Stopped in the middle, there may be a
   file too many, never one missing or half written under a picture's name. What was half written then
-  (a hidden `.snaps-….part`) is removed a day later, when Snaps scans the folder or writes in it.
+  (a hidden `.apertiph-….part`) is removed a day later, when Apertiph scans the folder or writes in it.
   A link that would lead nowhere from its new place isn't moved.
-- **Closing the window** never stops work on files: the window goes, Snaps ends when the work is
+- **Closing the window** never stops work on files: the window goes, Apertiph ends when the work is
   done, and the desktop's notification says how it went.
 - **Names by a pattern** (user, 2026-12-13): renaming one picture or many, importing and exporting
   all name files by one pattern: plain text (prefix, suffix) around tokens, `{date}`
@@ -184,7 +186,7 @@ the library: Snaps then is just a viewer.
   clash get " (2)"…; a live preview shows the new names. Import and export also take `/` in it
   (`{date:%Y}/{date}_{n}`: folders by year). Undo for all.
 - **Place names** from GPS: the nearest town in GeoNames' list of towns of 5,000 people or more
-  (CC BY 4.0, shipped with Snaps, offline; `{country}` its ISO code). Optional, off by default:
+  (CC BY 4.0, shipped with Apertiph, offline; `{country}` its ISO code). Optional, off by default:
   OpenStreetMap's Nominatim online (ODbL; sends the coordinates, one a second, answers kept in the
   library).
 - **Import** (user, 2026-12-13): pictures from a folder, camera card or phone into a library
@@ -204,13 +206,13 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **A view of its own** (user, 2026-12-21), beside the grid and the viewer, with its own bar of
   tools. Edit… (`e`, the picture menu) opens it from the viewer, and from the grid with one picture
   chosen; Done or Escape goes back to where it was opened, on the same picture.
-- **One SVG drawing a picture**, in the library (SVG: no format of Snaps' own). The picture is a
+- **One SVG drawing a picture**, in the library (SVG: no format of Apertiph's own). The picture is a
   link in it, the crop its `viewBox`. What another program added is shown and kept as it is.
 - **What is hidden stays hidden:** the cover replaces the picture's own pixels, whole ones, before
   anything else is drawn. If another program changed a cover, or the picture is another size than
   when it was edited, the edits can't be used: the viewer shows the picture without them and says
   so; nothing may be sent or exported that way. The library also keeps a hash of the file that
-  was edited, all of it: if the file has changed since, Snaps says to check the covers. The file's
+  was edited, all of it: if the file has changed since, Apertiph says to check the covers. The file's
   date isn't used: copying or touching a file changes it, and the edits are still right then.
   Blurring can sometimes be undone by others; a solid cover can't.
 - **Tools:** Select, Text, Hide, Draw, Arrow, Shape (box, ellipse, line), Crop. A tool stays until another
@@ -227,11 +229,11 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **Send To… and Export…** give the picture with its edits, of pixels only: no metadata, no small
   preview of the original. One that can't be made that way (the file has changed since, the edits
   can't be read) isn't given: Send To… then sends none of the pictures. Copies to send lie in
-  `~/.cache/snaps/sent`, for the user alone, and are removed a day later, when something is sent
-  again. A format Snaps can't write (HEIC, RAW …) becomes JPEG, or PNG for one that isn't a photo.
+  `~/.cache/apertiph/sent`, for the user alone, and are removed a day later, when something is sent
+  again. A format Apertiph can't write (HEIC, RAW …) becomes JPEG, or PNG for one that isn't a photo.
   Copy To, Move To and Rename are for the original.
 - **Colours of a copy** are sRGB's: a copy of only the pixels has no colour profile, so those of a
-  picture that has one (most phones') are converted. On the screen Snaps doesn't use profiles yet.
+  picture that has one (most phones') are converted. On the screen Apertiph doesn't use profiles yet.
 - **A large picture** is shown no larger than the screen, as in the viewer; the edits are made on all
   of its pixels, off the main thread.
 - **Text** is typed in a small field beside it and shows on the picture meanwhile; leaving the field
@@ -244,19 +246,19 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **Colours** are told apart by brightness, not only by hue: amber, blue, white, black. Text has an
   outline, so it reads on any background.
 - **Rotating the file** turns its edits with it.
-- **The grid** shows the picture with its edits and a pencil. Those thumbnails are made anew each time Snaps
+- **The grid** shows the picture with its edits and a pencil. Those thumbnails are made anew each time Apertiph
   starts and are kept in memory only: the thumbnail cache is shared, and is about the file.
 - **As a file** next to the picture (`photo.jpg.svg`), with sidecar files switched on: the same drawing,
-  linked to the picture. It is only for other programs; Snaps doesn't read it back. Its last line says that
-  Snaps wrote it, with a hash of the rest, so one that somebody else made or changed isn't written over or
-  removed. It follows its picture when Snaps moves, copies, renames or trashes that.
+  linked to the picture. It is only for other programs; Apertiph doesn't read it back. Its last line says that
+  Apertiph wrote it, with a hash of the rest, so one that somebody else made or changed isn't written over or
+  removed. It follows its picture when Apertiph moves, copies, renames or trashes that.
 
 ### Albums point to pictures
 
 An album is only entries in the library that point to files (user, 2026-12-25; it replaces the rule of
 2026-12-07, that an album holds only pictures from library folders). Several albums can point to one
 file. **Nothing done with an album copies, moves, renames or deletes a file**, whichever way it is asked:
-the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one library file.
+the window, `apertiph add-to-album`, D-Bus, the bar. All albums are in the one library file.
 
 - **A picture outside the library's folders** can be in an album where it lies. The library keeps an
   entry for that one file; its folder isn't taken in. The entry has marks and quick edits like any
@@ -266,10 +268,10 @@ the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one libr
     the user added. One in a hidden folder of a library folder counts as outside too: no scan looks there.
   - It comes in only by being put in an album. It stays while it is in one, or has a rating, a tag, quick
     edits or is a favourite. When the last of these is taken away it no longer shows, and it is forgotten
-    the next time Snaps starts (until then Undo can give them back).
+    the next time Apertiph starts (until then Undo can give them back).
   - A library folder that is taken out leaves its pictures that are in albums as such entries. A
     library folder added around one makes it a picture like the others.
-- **An entry follows its file**, unlike a link. Moved or renamed in Snaps: always, wherever to. By
+- **An entry follows its file**, unlike a link. Moved or renamed in Apertiph: always, wherever to. By
   another program: a scan finds it by its fingerprint, in its own folder under another name or anywhere
   in the library's folders. (The folders of pictures outside are watched for what happens to those files
   only.) A file that was first copied into the library and then removed (a move to another disk) is found
@@ -277,14 +279,14 @@ the window, `snaps add-to-album`, D-Bus, the bar. All albums are in the one libr
   reached through another mount is one picture (its device and inode tell).
   - A copy that the user puts into the album meanwhile stays there beside the file that is back.
   - A rating, a tag or quick edits given to the copy meanwhile stay the copy's. The file that is back has
-    its own, as they were: Snaps can't tell which of the two the user means.
+    its own, as they were: Apertiph can't tell which of the two the user means.
 - **A file that isn't there** (deleted by another program, its disk away) stays in its albums as
   "Missing", for as long as it takes; only the album shows it. **Find File…** points it out again: the
   file chosen takes its places in all albums, and its marks if it has none itself. It can also be taken
-  out of the album. What Snaps itself put in the trash doesn't show in albums, and is back in its place
+  out of the album. What Apertiph itself put in the trash doesn't show in albums, and is back in its place
   when it is back.
 - **Files that won't last** (in a temporary folder, the session's runtime folder, a program's cache)
-  aren't put in: Snaps says so and offers to save copies in a folder first (file management), and those go
+  aren't put in: Apertiph says so and offers to save copies in a folder first (file management), and those go
   in. A library folder in such a place is the user's own choice, and is none.
 - **All or nothing:** what isn't an ordinary file (a folder, a device, a pipe, a link that leads nowhere),
   isn't a picture, or has a name that isn't text is refused before anything is written, with its name;
@@ -298,10 +300,10 @@ imported by file management, then put in the album if one was named.
 
 ## Library
 
-- One SQLite file in `~/.local/share/snaps/library.db`.
+- One SQLite file in `~/.local/share/apertiph/library.db`.
 - **Backups** (user, 2026-12-25), made by SQLite itself (never a plain copy of a file in use), readable
   by the user only, each checked before it counts, in `backups` next to the library:
-  - before a newer Snaps changes the library's tables (without one, it doesn't), and at most once a day
+  - before a newer Apertiph changes the library's tables (without one, it doesn't), and at most once a day
     when something has changed, off the window's thread;
   - the last 7 are kept, and one a month for the 6 months before them; the last 3 made before an upgrade,
     and with them the first of several made less than a day after each other;
@@ -310,67 +312,64 @@ imported by file management, then put in the album if one was named.
     ([how much it can take](database.md#backups-and-disk-space));
   - the newest good one never goes. One is never written over another, and one from a time to come (the
     clock was ahead) neither counts nor goes;
-  - the upgrade is one change, made by one Snaps while others wait: all of it, or nothing. A library from
-    a newer Snaps isn't opened;
-  - `snaps backups` lists them, `snaps restore BACKUP` goes back to one; the library there was is kept as
+  - the upgrade is one change, made by one Apertiph while others wait: all of it, or nothing. A library from
+    a newer Apertiph isn't opened;
+  - `apertiph backups` lists them, `apertiph restore BACKUP` goes back to one; the library there was is kept as
     a backup too (a damaged one, which SQLite can't copy, as its files are; the last 3).
   - A library file that is damaged, or gone while there are backups, is said to be so at the start, with the
-    offer to go back to the newest good backup. Snaps never starts silently with an empty one.
+    offer to go back to the newest good backup. Apertiph never starts silently with an empty one.
 - **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a
   fingerprint (size + a hash of the first and last bytes) so a moved or renamed file is found again
   and keeps its tags.
 - **What only the library knows:** tags, ratings, favourites, albums, quick edits. These are worth
-  keeping, so Snaps can export them (one TOML file) and import them again; and, when asked, write
+  keeping, so Apertiph can export them (one TOML file) and import them again; and, when asked, write
   tags and rating into XMP sidecars next to the pictures, and quick edits into SVG files, so other
   programs see them (off by default, because it writes into your folders). An import never takes the place
   of quick edits that a picture has.
-- **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
+- **Keeping up with the folders:** a scan when Apertiph starts (only what changed since last time, by
   folder date), and a watch on the folders while it runs. A file that is gone isn't
   shown, and stays in the library for 30 days in case it comes back from a move. One with a rating,
   a tag, an album or quick edits, or a favourite, stays for as long as it takes: it may be on a disk
-  that is unplugged. A library folder that isn't there is looked for every 30 seconds while Snaps runs.
+  that is unplugged. A library folder that isn't there is looked for every 30 seconds while Apertiph runs.
 - **Thumbnails:** the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file managers
-  and other viewers: what they made, Snaps reuses, and the other way round.
+  and other viewers: what they made, Apertiph reuses, and the other way round.
 
 ## Integration
 
-Snaps offers; it calls no bar on its own. The one thing it hands on is pictures you send (Send
+Apertiph offers; it calls no bar on its own. The one thing it hands on is pictures you send (Send
 To…), to a share hub named by a setting: by default the ostrobar bar's Share, when it's installed.
 
 - **`.desktop` file** with the image types it opens, so "Open with" and `xdg-open` find it.
-- **Command line** (one Snaps per session: a second `snaps` hands its command line to the running
+- **Command line** (one Apertiph per session: a second `apertiph` hands its command line to the running
   one and waits for its answer and exit status):
-  - `snaps [FILE|FOLDER]…`: open in the running window (or start one).
-  - `snaps --album NAME` / `--folder PATH`: open the grid there (a folder outside the library opens
+  - `apertiph [FILE|FOLDER]…`: open in the running window (or start one).
+  - `apertiph --album NAME` / `--folder PATH`: open the grid there (a folder outside the library opens
     in the viewer).
-  - `snaps add-to-album NAME FILE…`: put pictures into an album (made if needed) without opening a
+  - `apertiph add-to-album NAME FILE…`: put pictures into an album (made if needed) without opening a
     window. See "Albums point to pictures". The old `--copy`, `--add-folder` and `--to` are gone, and
-    D-Bus' `how` and `to`. `--move` is still taken, and means nothing: the bar's "Snaps album" gives it.
-  - `snaps slideshow [FOLDER|FILE…|--album NAME] [--interval SECONDS]`; without a target, what the
+    D-Bus' `how` and `to`. `--move` is still taken, and means nothing: the bar's "Apertiph album" gives it.
+  - `apertiph slideshow [FOLDER|FILE…|--album NAME] [--interval SECONDS]`; without a target, what the
     window shows.
-- **D-Bus** (`io.github.ostropunk.Snaps`, session bus): the same actions, plus `Current` (the picture on screen)
+- **D-Bus** (`io.github.ostropunk.Apertiph`, session bus): the same actions, plus `Current` (the picture on screen)
   and a `CurrentChanged` signal, for anything that wants to show or share what you're looking at.
-- **Theme:** Snaps follows the desktop's light/dark and accent through libadwaita, and loads an
-  optional user stylesheet (`~/.config/snaps/style.css`), so a bar or theme switcher can recolour it
+- **Theme:** Apertiph follows the desktop's light/dark and accent through libadwaita, and loads an
+  optional user stylesheet (`~/.config/apertiph/style.css`), so a bar or theme switcher can recolour it
   without knowing anything else about it. It may be a link: the file it points to is watched too.
 - **Send To…** (Ctrl+Shift+S, the picture menu): the chosen pictures go to a share hub, which asks
   where (the phone, the clipboard …). `share-command` in `settings.toml`, each word on its own,
-  `{uris}` the pictures as file: URIs one a line, `{label}` a name; not set: `ostrobar share
-  sendFrom snaps picture {uris} {label}` when `ostrobar` is installed; `[]`: off.
-- **`snaps add-to-album --choose FILE…`**: Snaps asks which album, in its window (a bar's "Send
-  to → Snaps album" uses it). It moves nothing.
+  `{uris}` the pictures as file: URIs one a line, `{paths}` as full paths, `{label}` a name; not set: `ostrobar share
+  send picture {paths} {label}` when `ostrobar` is installed; `[]`: off.
+- **`apertiph add-to-album --choose FILE…`**: Apertiph asks which album, in its window (a bar's "Send
+  to → Apertiph album" uses it). It moves nothing.
 
 ### On the ostrobar side (lives in ostrobar, not here)
 
-- A themeApps entry `snaps`: `~/.config/snaps/style.css` a link to the bar's file, so open windows
+- A themeApps entry `apertiph`: `~/.config/apertiph/style.css` a link to the bar's file, so open windows
   follow a theme switch.
-- Share's `picture` type (file: URIs): its receiver `bar.snaps` ("Snaps album":
-  `snaps add-to-album --choose --move`; `--move` can go, it means nothing any more), capture's "Send to…" under the last screenshot, the
-  phone and Copy taking pictures, and `share sendFrom` (an app's own receiver left out) for
-  Snaps' Send To….
+- Share's `picture` type (full paths): the bar asks which pill takes the pictures, such as the phone.
 - Set as wallpaper (done 2026-12-13, ostrobar d4cace6): Send To… → the bar's "Wallpaper"
   receiver (`bar.wallpaper`): one picture becomes the wallpaper of the current theme
-  (`wallpaper.pictures` in the bar's config.json, shown through its hyprpaper setup); Snaps needs
+  (`wallpaper.pictures` in the bar's config.json, shown through its hyprpaper setup); Apertiph needs
   nothing of its own for it.
 - Perhaps later a pill: slideshow controls, or the latest album.
 
@@ -385,7 +384,7 @@ Each one is usable on its own and ends with its tests passing.
    copy/move/rename/trash. Set as wallpaper came with the bar (milestone 5).
 4. **Contract** (done 2026-12-07): command line, D-Bus, single window, slideshow, user
    stylesheet; pictures from outside the library in albums (since 2026-12-25 where they lie).
-5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Snaps' Send To…
+5. **ostrobar side:** themeApps, Share receiver and sender (in the ostrobar repo); Apertiph's Send To…
    and `add-to-album --choose`. Set as wallpaper: the bar's Wallpaper receiver (2026-12-13).
 6. **More formats:** HEIC/AVIF (done 2026-12-13, libheif), then RAW previews (done 2026-12-13,
    LibRaw: the camera's embedded preview; date and camera through LibRaw for RAF/CR3), export/import
@@ -401,5 +400,5 @@ Each one is usable on its own and ends with its tests passing.
 - **Unit tests** for the library: scan, fingerprints and moves, missing files, albums, export/import.
   They run on a folder of generated pictures; no real photos in the repo.
 - **Interface tests** in a headless Wayland session (the same kind of VM as ostrobar's), driving
-  Snaps through its D-Bus interface and checking what it reports, including the accessibility tree.
+  Apertiph through its D-Bus interface and checking what it reports, including the accessibility tree.
 - **CI** runs both on every push.

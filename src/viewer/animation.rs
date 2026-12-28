@@ -108,9 +108,9 @@ impl Viewer {
         let animation = self.animation.borrow();
         let is_playing = animation.as_ref().is_some_and(|a| a.playing.is_some());
         let (icon, label) = if is_playing {
-            ("snaps-animation-pause-symbolic", t!("animation.pause"))
+            ("apertiph-animation-pause-symbolic", t!("animation.pause"))
         } else {
-            ("snaps-animation-play-symbolic", t!("animation.play"))
+            ("apertiph-animation-play-symbolic", t!("animation.play"))
         };
         self.controls.show_animation_button(animation.is_some(), icon, &label);
     }

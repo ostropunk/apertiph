@@ -1,7 +1,7 @@
 #!/bin/sh
 # Albums that point to pictures anywhere, and a damaged library, in a running Wayland session with its
 # own empty home:
-#   albums-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   albums-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. A picture outside the library's folders, one that goes
 # missing and is pointed out with Find File…, one that won't last where it is, the question before the
 # trash, and going back to a backup; each question also in a narrow window with text twice as large.
@@ -9,20 +9,20 @@
 # ydotool, python-gobject, gsettings, Hyprland; types into the session and changes its text size for a
 # while, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-6*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
-mkdir -p "$H/data/snaps" "$H/cache/viewer" "$H/config" "$H/Pictures" "$H/Elsewhere"
+mkdir -p "$O"; rm -f "$O"/apertiph-6*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
+mkdir -p "$H/data/apertiph" "$H/cache/viewer" "$H/config" "$H/Pictures" "$H/Elsewhere"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/01-* "$P"/03-* "$H/Pictures/"; cp "$P"/04-* "$H/Elsewhere/boat.jpg"; cp "$P"/07-* "$H/Elsewhere/circle.png"
 cp "$P"/05-* "$H/Elsewhere/other.jpg"; cp "$P"/02-* "$H/cache/viewer/temporary.jpg"
-DB="$H/data/snaps/library.db"
-export LANGUAGE=${LANGUAGE:-en} XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps
+DB="$H/data/apertiph/library.db"
+export LANGUAGE=${LANGUAGE:-en} XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph
 export YDOTOOL_SOCKET=/tmp/ydotool.sock
 trap 'gsettings set org.gnome.desktop.interface text-scaling-factor 1.0' EXIT
-pkill -x snaps; sleep 0.5
-start() { setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+pkill -x apertiph; sleep 0.5
+start() { setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 want() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
@@ -87,17 +87,17 @@ k -M ctrl l -m ctrl; sleep 1; shot 69-album-dialog-narrow-large 0.3; k -k Escape
 want "$(files)" "$before" "every file is where it was"
 
 # The library damaged: said at the start, and the backup taken.
-pkill -x snaps; sleep 1
-want "$(find "$H/data/snaps/backups" -name 'library-*.db' | wc -l)" 1 "the day's backup"
+pkill -x apertiph; sleep 1
+want "$(find "$H/data/apertiph/backups" -name 'library-*.db' | wc -l)" 1 "the day's backup"
 sql "PRAGMA wal_checkpoint(TRUNCATE)" >/dev/null
 head -c 6000 /dev/zero | tr '\0' x | dd of="$DB" conv=notrunc 2>/dev/null
 start; sleep 3; hears "The Library Is Damaged" "a damaged library" damaged; shot 6a-damaged-library 0.2
 large_and_narrow; shot 6b-damaged-narrow-large 0.3
 press "Go Back to the Backup"; sleep 3; as_before; shot 6c-gone-back 0.3
 want "$(sql "SELECT COUNT(*) FROM albums")" 2 "gone back: the albums"
-want "$(find "$H/data/snaps/backups" -name 'damaged-*.db' | wc -l)" 1 "the damaged library is kept"
+want "$(find "$H/data/apertiph/backups" -name 'damaged-*.db' | wc -l)" 1 "the damaged library is kept"
 want "$(files)" "$before" "every file is where it was, at the end"
-pkill -x snaps
-grep -i 'critical\|panicked' "$O/snaps.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
+pkill -x apertiph
+grep -i 'critical\|panicked' "$O/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
 rm -rf "$H"
 echo done

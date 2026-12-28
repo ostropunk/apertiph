@@ -32,7 +32,7 @@ impl ColourProfile {
             _ => Ok(()),
         });
         if let Err(e) = converted {
-            glib::g_warning!("snaps", "a picture's colour profile can't be used: {e}");
+            glib::g_warning!("apertiph", "a picture's colour profile can't be used: {e}");
         }
     }
 

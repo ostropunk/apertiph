@@ -1,5 +1,5 @@
 //! What only the library knows about pictures: ratings, favourites, tags and albums;
-//! and keeping it when Snaps moves a file or it goes missing.
+//! and keeping it when Apertiph moves a file or it goes missing.
 //!
 //! All of these take paths; pictures the library doesn't hold (outside its folders) are skipped.
 
@@ -43,7 +43,7 @@ pub(super) fn is_shown(p: &str) -> String {
 }
 
 /// Whether the picture `p` shows in the album `album`, which has it: also when it is missing, but for
-/// one that Snaps put in the trash, and one whose copy (which got its marks) is in the album. (`CROSS
+/// one that Apertiph put in the trash, and one whose copy (which got its marks) is in the album. (`CROSS
 /// JOIN`: SQLite is to begin with the few pictures with that fingerprint. Left to itself it goes through
 /// the whole album for each missing one, which takes seconds when a disk is unplugged.)
 pub(super) fn is_shown_in(album: &str, p: &str) -> String {
@@ -547,7 +547,7 @@ pub fn path_before(path: &Path) -> &Path {
     given_up().unwrap_or(path)
 }
 
-/// Snaps moved or renamed a picture: the record follows it (with its marks), out of the library's
+/// Apertiph moved or renamed a picture: the record follows it (with its marks), out of the library's
 /// folders too if it is in an album. (If it isn't, it left the library: missing, its marks kept in case
 /// it comes back.) A trashed picture that had the new name before keeps its own.
 pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
@@ -562,7 +562,7 @@ pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> 
         |r| r.get(0),
     )?;
     if is_outside && !stays {
-        tx.execute(GONE_BY_SNAPS, params![id, gone_for_good()])?;
+        tx.execute(GONE_BY_APERTIPH, params![id, gone_for_good()])?;
         return tx.commit();
     }
     give_up_path(&tx, &to.to_string_lossy())?;
@@ -573,15 +573,15 @@ pub fn moved(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> 
     tx.commit()
 }
 
-const GONE_BY_SNAPS: &str = "UPDATE pictures SET missing_since = ?2 WHERE id = ?1";
+const GONE_BY_APERTIPH: &str = "UPDATE pictures SET missing_since = ?2 WHERE id = ?1";
 
-/// Since when a picture that Snaps itself took away is missing: longer than [`REWRITE_SECS`]. No program
+/// Since when a picture that Apertiph itself took away is missing: longer than [`REWRITE_SECS`]. No program
 /// is about to save it again, so what gets its name next is another picture.
 fn gone_for_good() -> i64 {
     now() - REWRITE_SECS - 1
 }
 
-/// Snaps put pictures in the trash: they show nowhere, not in their albums either, but keep their marks
+/// Apertiph put pictures in the trash: they show nowhere, not in their albums either, but keep their marks
 /// and their places there, in case they come back.
 pub fn mark_trashed(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
     let sql = "UPDATE pictures SET missing_since = ?2, trashed = 1 WHERE id = ?1";
@@ -591,5 +591,5 @@ pub fn mark_trashed(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()
 /// Another program took pictures away, for the tests.
 #[cfg(test)]
 pub fn mark_missing(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
-    each_picture(conn, paths, GONE_BY_SNAPS, params![gone_for_good()]).map(|_| ())
+    each_picture(conn, paths, GONE_BY_APERTIPH, params![gone_for_good()]).map(|_| ())
 }

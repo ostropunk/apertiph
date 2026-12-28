@@ -66,7 +66,7 @@ fn window_viewer_under_the_edit_page_follows_its_files() {
         v.nav.push(&edit_page);
         let is_edit_page_up = || v.nav.visible_page().as_ref() == Some(&edit_page);
         assert!(is_edit_page_up());
-        for (gone, title) in [(&files[0], name_of(&files[1])), (&files[1], "Snaps".to_string())] {
+        for (gone, title) in [(&files[0], name_of(&files[1])), (&files[1], "Apertiph".to_string())] {
             v.files_changed(&[], std::slice::from_ref(gone));
             assert!(is_edit_page_up(), "without a question about its edits it would be gone");
             assert_eq!(v.title.title(), title);

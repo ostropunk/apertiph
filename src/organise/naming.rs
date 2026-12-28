@@ -446,7 +446,7 @@ impl Organiser {
                             // Back in the dialog, at the name (the chooser leaves the focus outside).
                             n.pattern.grab_focus();
                         }
-                        Err(e) => glib::g_debug!("snaps", "no folder chosen: {e}"),
+                        Err(e) => glib::g_debug!("apertiph", "no folder chosen: {e}"),
                     }
                 });
             });
@@ -953,7 +953,7 @@ mod tests {
         let (from, to) = (d.path().join("a.png"), d.path().join("out/a.jpg"));
         let pixel = |x: u32, y: u32| image::Rgb([(x * y) as u8, (x ^ y) as u8, (x + y) as u8]);
         let picture = image::RgbImage::from_fn(300, 200, pixel);
-        if let Some(limit) = std::env::var_os("SNAPS_TEST_LIMIT") {
+        if let Some(limit) = std::env::var_os("APERTIPH_TEST_LIMIT") {
             let bytes: libc::rlim_t = limit.to_str().unwrap().parse().unwrap();
             let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
             picture.save(&from).unwrap();
@@ -973,7 +973,7 @@ mod tests {
         for limit in [10_000_000, whole - 1000, whole / 2] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "organise::naming::tests::an_export_without_room_fails_whole"])
-                .env("SNAPS_TEST_LIMIT", limit.to_string())
+                .env("APERTIPH_TEST_LIMIT", limit.to_string())
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{limit}: {}", String::from_utf8_lossy(&out.stderr));

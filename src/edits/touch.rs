@@ -3,7 +3,7 @@
 use super::{Cover, Edits, Item, Outline, Pen, Point, Rect, draw};
 
 impl Item {
-    /// The straight box around it. None: not Snaps' to edit.
+    /// The straight box around it. None: not Apertiph's to edit.
     pub fn bounds(&self) -> Option<Rect> {
         match self {
             Item::Text { .. } => draw::ink(self),

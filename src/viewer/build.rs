@@ -69,12 +69,12 @@ pub(super) fn menu(state: MenuState) -> gio::Menu {
 }
 
 pub(super) fn widgets() -> Widgets {
-    let title = adw::WindowTitle::new("Snaps", "");
+    let title = adw::WindowTitle::new("Apertiph", "");
     // Only the title: everything else is on the bar over the picture (controls).
     let header = adw::HeaderBar::builder().title_widget(&title).build();
 
     let info_toggle = gtk::ToggleButton::builder()
-        .icon_name("snaps-info-symbolic")
+        .icon_name("apertiph-info-symbolic")
         .tooltip_text(t!("viewer.information"))
         .focus_on_click(false)
         .build();
@@ -98,7 +98,7 @@ pub(super) fn widgets() -> Widgets {
     let scroller = gtk::ScrolledWindow::builder().child(&canvas).hexpand(true).vexpand(true).build();
 
     let empty = adw::StatusPage::builder()
-        .icon_name("snaps-picture-symbolic")
+        .icon_name("apertiph-picture-symbolic")
         .title(t!("viewer.nothing_open"))
         .description(t!("viewer.nothing_open_note"))
         .build();
@@ -110,7 +110,7 @@ pub(super) fn widgets() -> Widgets {
         .build();
     empty.set_child(Some(&open_button));
     let error_page = adw::StatusPage::builder()
-        .icon_name("snaps-picture-missing-symbolic")
+        .icon_name("apertiph-picture-missing-symbolic")
         .title(t!("viewer.cant_show"))
         .build();
     // The scrolled window in it takes the focus: it gets a role that can have a name (`explain_error`).

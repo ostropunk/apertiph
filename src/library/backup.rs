@@ -70,7 +70,7 @@ fn is_empty(library: &Path) -> bool {
 pub enum Why {
     /// Something had changed since the last one.
     Daily,
-    /// A newer Snaps was about to change the tables.
+    /// A newer Apertiph was about to change the tables.
     BeforeUpgrade,
     /// The user went back to another.
     BeforeRestore,
@@ -152,7 +152,7 @@ impl Backup {
         local().map_or_else(|| self.made.clone(), |t| t.to_string())
     }
 
-    /// A line for `snaps backups`.
+    /// A line for `apertiph backups`.
     fn line(&self) -> String {
         let why = match self.why {
             Why::Daily => t!("backup.daily"),
@@ -172,7 +172,7 @@ pub fn list(library: &Path) -> Vec<Backup> {
     all
 }
 
-/// What `snaps backups` says.
+/// What `apertiph backups` says.
 pub fn list_text(library: &Path) -> String {
     let all = list(library);
     if all.is_empty() {
@@ -369,7 +369,7 @@ fn name_it(library: &Path, part: &Path, made: &str, why: Why) -> Result<Backup, 
     Ok(Backup { path: to, why, made })
 }
 
-/// Those of a Snaps that was stopped in the middle, a while ago (another may be writing one now).
+/// Those of an Apertiph that was stopped in the middle, a while ago (another may be writing one now).
 fn remove_old_parts(dir: &Path) {
     const LONG_AGO: Duration = Duration::from_secs(3600);
     // (`PART`, and what SQLite had beside it.)
@@ -392,6 +392,23 @@ fn copy_whole(conn: &Connection, to: &Path) -> Result<(), Error> {
     let mut copy = open_there(to)?;
     copy_all(conn, &mut copy)?;
     finish(copy, to)
+}
+
+/// Copies another library, which may be in use, into the new file `to`. A damaged one is copied as
+/// it is, with the newest changes that SQLite keeps in a file beside it.
+pub fn copy_library(from: &Path, to: &Path) -> Result<(), Error> {
+    let copy = || copy_whole(&Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY)?, to);
+    match copy() {
+        Err(e) if e.is_damage() => {
+            remove_part(to);
+            let newest = beside(from, "-wal");
+            if newest.exists() {
+                crate::fsx::copy_new(&newest, &beside(to, "-wal"))?;
+            }
+            Ok(crate::fsx::copy_new(from, to)?)
+        }
+        result => result,
+    }
 }
 
 fn new_private_file(at: &Path) -> io::Result<File> {
@@ -438,13 +455,13 @@ pub fn check(conn: &Connection) -> Result<(), Error> {
     if found == "ok" { Ok(()) } else { Err(Error::Damaged(found)) }
 }
 
-/// Opens a backup to read it, if it is whole and a library that this Snaps knows.
+/// Opens a backup to read it, if it is whole and a library that this Apertiph knows.
 fn open_backup(backup: &Backup) -> Result<Connection, Error> {
     let conn = Connection::open_with_flags(&backup.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     check(&conn)?;
     match schema::age(&conn)? {
         schema::Age::New => Err(Error::Damaged(t!("backup.not_a_library"))),
-        schema::Age::FromNewerSnaps => Err(Error::Newer(backup.name())),
+        schema::Age::FromNewerApertiph => Err(Error::Newer(backup.name())),
         schema::Age::Old | schema::Age::Current => Ok(conn),
     }
 }
@@ -531,7 +548,7 @@ fn replace(
             }
         }
         // Too damaged for SQLite to write to, or not there. What is beside it goes first: it would be
-        // taken for the new one's. (Stopped here, Snaps finds the library gone or damaged, and asks.)
+        // taken for the new one's. (Stopped here, Apertiph finds the library gone or damaged, and asks.)
         for ending in ["-wal", "-shm"] {
             match std::fs::remove_file(beside(library, ending)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
@@ -637,7 +654,7 @@ mod tests {
     /// A library with the album "One", and a backup of it; then "Two" is made too.
     fn setup(name: &str) -> (Setup, Backup) {
         let d = TempDir::new(name);
-        let db = d.path().join("snaps/library.db");
+        let db = d.path().join("apertiph/library.db");
         let conn = super::super::open(&db).unwrap();
         let s = Setup { d, db, conn };
         s.make_album("One");
@@ -948,7 +965,7 @@ mod tests {
 
     /// One from before an upgrade is brought up to date again; the backup itself stays as it was.
     #[test]
-    fn back_to_a_library_of_an_older_snaps() {
+    fn back_to_a_library_of_an_older_apertiph() {
         let (s, _) = setup("backup-old");
         let path = folder(&s.db).join("library-2026-03-01-000000-before-upgrade.db");
         let old = Connection::open(&path).unwrap();
@@ -981,7 +998,7 @@ mod tests {
     #[test]
     fn a_backup_of_a_library_in_use() {
         let d = TempDir::new("backup-in-use");
-        let db = d.path().join("snaps/library.db");
+        let db = d.path().join("apertiph/library.db");
         let conn = super::super::open(&db).unwrap();
         super::super::create_album(&conn, "Trip").unwrap();
         let other = super::super::open(&db).unwrap();
@@ -997,7 +1014,7 @@ mod tests {
         assert_eq!(list(&db).len(), 1);
     }
 
-    /// Those of a Snaps that was stopped, with what SQLite had beside them; not what another writes now.
+    /// Those of an Apertiph that was stopped, with what SQLite had beside them; not what another writes now.
     #[test]
     fn parts_left_over_go() {
         let (s, _) = setup("backup-parts");

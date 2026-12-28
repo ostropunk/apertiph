@@ -69,8 +69,8 @@ fn window_albums_follow_a_file_outside_the_library() {
         assert_eq!(o.names(), ["p03.png", "shot.png"]);
         let (spoken, under) = o.cell("shot.png");
         assert!(spoken.ends_with(&t!("cell.outside")), "{spoken}");
-        assert_eq!(under, ["snaps-outside-symbolic"]);
-        let icon = "/io/github/ostropunk/Snaps/icons/scalable/actions/snaps-outside-symbolic.svg";
+        assert_eq!(under, ["apertiph-outside-symbolic"]);
+        let icon = "/io/github/ostropunk/Apertiph/icons/scalable/actions/apertiph-outside-symbolic.svg";
         assert!(gio::resources_get_info(icon, gio::ResourceLookupFlags::NONE).is_ok());
         assert!(o.cell("p03.png").1.is_empty());
 

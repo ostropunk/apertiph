@@ -75,9 +75,10 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     stop.set_visible(false);
     let previous = button("go-previous-symbolic", &t!("viewer.previous"), "viewer.previous");
     let next = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
-    let left = button("snaps-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
-    let right = button("snaps-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
-    let animation = button("snaps-animation-play-symbolic", &t!("animation.play"), "viewer.play-animation");
+    let left = button("apertiph-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
+    let right = button("apertiph-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
+    let animation =
+        button("apertiph-animation-play-symbolic", &t!("animation.play"), "viewer.play-animation");
     animation.set_visible(false);
     let line = || gtk::Separator::new(gtk::Orientation::Vertical);
     bar.append(&previous);
@@ -235,7 +236,7 @@ impl Viewer {
             let id = glib::timeout_add_local_once(Duration::from_millis(wait), move || {
                 let Some(v) = weak.upgrade() else { return };
                 let weak = weak.clone();
-                // Not before what came in meanwhile: with Snaps busy that long, the second click may
+                // Not before what came in meanwhile: with Apertiph busy that long, the second click may
                 // be there, still to be read.
                 let id = glib::idle_add_local_once(move || {
                     if let Some(v) = weak.upgrade() {
@@ -326,7 +327,7 @@ impl Viewer {
         if c.shown.replace(on) == on {
             return;
         }
-        glib::g_debug!("snaps", "controls {}", if on { "shown" } else { "hidden" });
+        glib::g_debug!("apertiph", "controls {}", if on { "shown" } else { "hidden" });
         c.bar.set_can_target(on);
         c.fade.set_value_from(c.bar.opacity());
         c.fade.set_value_to(if on { 1.0 } else { 0.0 });

@@ -1,14 +1,14 @@
 #!/bin/sh
 # Organising in a running Wayland session, with its own empty home, driven by the keyboard:
-#   organise-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   organise-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # Rates, favourites, tags, makes an album, renames, copies, moves and trashes, and checks each in
 # the library file and on disk. Needs grim, wtype, ydotool (wtype's keymap loses Shift; ydotool
 # types through a real keyboard device), python-gobject; types into the session, so run it in a
 # test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-2*.png; : >"$O/snaps.log"
+mkdir -p "$O"; rm -f "$O"/apertiph-2*.png; : >"$O/apertiph.log"
 # On disk, not in /tmp: GIO can only trash on the same file system as the home.
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures/2024" "$H/Pictures/2023" "$H/Elsewhere"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
@@ -17,13 +17,13 @@ cp "$P"/05-* "$P"/07-* "$H/Pictures/2023/"
 # Dates in a known order: 01 newest.
 n=1; for f in "$H"/Pictures/2024/01-* "$H"/Pictures/2024/02-* "$H"/Pictures/2024/03-* "$H"/Pictures/2023/*; do
     touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
-DB="$H/data/snaps/library.db"
-pkill -x snaps; sleep 0.5
+DB="$H/data/apertiph/library.db"
+pkill -x apertiph; sleep 0.5
 start() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 want() { got=$(sql "$1"); [ "$got" = "$2" ] || fail "$3: got '$got', want '$2'"; }
@@ -78,6 +78,6 @@ k -M ctrl l -m ctrl; k "$H/Pictures/2023/"; sleep 0.4; ret; ret; sleep 0.5
 want "SELECT COUNT(*) FROM pictures WHERE path LIKE '%/2023/02-%' AND missing_since IS NULL" 1 "move: the record follows"
 shot 25-after 1
 
-grep -i -e critical -e warning "$O/snaps.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
-pkill -x snaps
+grep -i -e critical -e warning "$O/apertiph.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
+pkill -x apertiph
 rm -rf "$H"

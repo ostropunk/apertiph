@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.ostropunk.Apertiph
+Exec=/usr/bin/apertiph --gapplication-service

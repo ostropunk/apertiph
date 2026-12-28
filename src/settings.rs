@@ -1,4 +1,4 @@
-//! Settings Snaps keeps between runs: `~/.config/snaps/settings.toml`. Only what the user chose;
+//! Settings Apertiph keeps between runs: `~/.config/apertiph/settings.toml`. Only what the user chose;
 //! anything missing or unreadable is the default.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ pub const DEFAULT_INTERVAL: u32 = 5;
 pub const INTERVALS: &[u32] = &[3, 5, 10, 30];
 
 pub fn path() -> PathBuf {
-    gtk::glib::user_config_dir().join("snaps").join("settings.toml")
+    gtk::glib::user_config_dir().join("apertiph").join("settings.toml")
 }
 
 fn read() -> toml::Table {
@@ -28,7 +28,7 @@ fn read_from(file: &Path) -> Result<toml::Table, String> {
 /// say) is left as it is: writing it anew would lose all that's in it.
 fn change(edit: impl FnOnce(&mut toml::Table)) {
     if let Err(e) = change_in(&path(), edit) {
-        gtk::glib::g_warning!("snaps", "couldn't save {}: {e}", path().display());
+        gtk::glib::g_warning!("apertiph", "couldn't save {}: {e}", path().display());
     }
 }
 
@@ -98,7 +98,7 @@ pub fn set_import_move(on: bool) {
     set_flag("import-move", on)
 }
 
-/// Whether place names are looked up online (Nominatim), not only in the list Snaps has.
+/// Whether place names are looked up online (Nominatim), not only in the list Apertiph has.
 pub fn places_online() -> bool {
     flag("places-online")
 }
@@ -173,7 +173,7 @@ pub fn set_sort(sort: crate::library::Sort) {
 }
 
 /// What "Send To…" runs: a share hub's command, which asks where the pictures go. Each word on its
-/// own (no shell); `{uris}` becomes the pictures as file: URIs one a line, `{label}` a name for
+/// own (no shell); `{uris}` becomes the pictures as file: URIs one a line, `{paths}` as full paths, `{label}` a name for
 /// them. Not set: the ostrobar bar's Share, when it's installed. `[]` turns Send To off.
 pub fn share_command() -> Option<Vec<String>> {
     share_command_in(&read(), |p| gtk::glib::find_program_in_path(p).is_some())
@@ -187,9 +187,7 @@ fn share_command_in(t: &toml::Table, installed: impl Fn(&str) -> bool) -> Option
             (!words.is_empty()).then_some(words)
         }
         None => installed("ostrobar").then(|| {
-            ["ostrobar", "share", "sendFrom", "snaps", "picture", "{uris}", "{label}"]
-                .map(String::from)
-                .to_vec()
+            ["ostrobar", "share", "send", "picture", "{paths}", "{label}"].map(String::from).to_vec()
         }),
     }
 }
@@ -216,7 +214,7 @@ mod tests {
     #[test]
     fn share_command() {
         let bar = share_command_in(&table(""), |_| true).unwrap();
-        assert_eq!(bar[..3], ["ostrobar", "share", "sendFrom"]);
+        assert_eq!(bar[..5], ["ostrobar", "share", "send", "picture", "{paths}"]);
         assert_eq!(share_command_in(&table(""), |_| false), None);
         assert_eq!(
             share_command_in(&table(r#"share-command = ["myshare", "{uris}"]"#), |_| false),

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The controls over the picture and the picture menus, in a running Wayland session with its own home:
-#   controls-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   controls-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # The viewer's bar (showing when the viewer opens, fading, back with the pointer near it, each
 # control once), its buttons (pressed through tests/a11y.py), a click stepping on and a double
 # click zooming; the picture menu on a right click and the Menu key in the viewer and the grid;
@@ -8,20 +8,20 @@
 # magick, python-gobject; moves the pointer, so run it in a test machine. Lines starting with FAIL
 # are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(realpath "$(dirname "$0")")
-mkdir -p "$O"; rm -f "$O"/snaps-7*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
+mkdir -p "$O"; rm -f "$O"/apertiph-7*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/01-* "$P"/04-* "$P"/07-* "$H/Pictures/"
 n=1; for f in "$H"/Pictures/*; do touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
 J1=$(ls "$H"/Pictures/01-*); J4=$(ls "$H"/Pictures/04-*)
-pkill -x snaps; sleep 0.5
+pkill -x apertiph; sleep 0.5
 start() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 k() { wtype "$@"; sleep 0.4; }
 pgrep -x ydotoold >/dev/null || { sudo setsid -f ydotoold --socket-path=/tmp/ydotool.sock --socket-perm=0666 >/dev/null 2>&1; sleep 1; }
@@ -69,12 +69,12 @@ k -k Escape
 
 # The viewer: the bar shows when it opens, then fades (the log says which: it fades by its
 # opacity, so the screen reader sees it either way).
-state() { grep -o 'controls [a-z]*' "$O/snaps.log" | tail -1 | cut -d' ' -f2; }
+state() { grep -o 'controls [a-z]*' "$O/apertiph.log" | tail -1 | cut -d' ' -f2; }
 title() { python3 "$T/a11y.py" | grep -o "frame: '[^']*'" | head -1; }
 # The middle of the bar's place: the window's bottom middle, 42 px up.
 bar_xy() {
     hyprctl clients -j | python3 -c "import json,sys
-c=[c for c in json.load(sys.stdin) if c['class']=='io.github.ostropunk.Snaps'][0]
+c=[c for c in json.load(sys.stdin) if c['class']=='io.github.ostropunk.Apertiph'][0]
 print(c['at'][0]+c['size'][0]//2, c['at'][1]+c['size'][1]-42)"
 }
 k -k Home; k -k Return; sleep 1
@@ -142,13 +142,13 @@ shot 78-alone 0.2
 for b in "Next picture" "Previous picture" "Start slideshow (F5)"; do
     [ -z "$(where "$b")" ] || fail "alone: '$b' shows with one picture"
 done
-pkill -x snaps; sleep 0.5
-# A double click while Snaps is busy for longer than a double click takes (stopped here): it zooms, and
+pkill -x apertiph; sleep 0.5
+# A double click while Apertiph is busy for longer than a double click takes (stopped here): it zooms, and
 # doesn't step on, though the second click is read late.
 start "$J1"; sleep 3
 to 640 300; ydotool click 0xC0 >/dev/null; sleep 1; t1=$(title)
-ydotool click 0xC0 >/dev/null; pkill -STOP -x snaps; ydotool click 0xC0 >/dev/null; sleep 0.6; pkill -CONT -x snaps
+ydotool click 0xC0 >/dev/null; pkill -STOP -x apertiph; ydotool click 0xC0 >/dev/null; sleep 0.6; pkill -CONT -x apertiph
 sleep 1.2; want "$(title)" "$t1" "viewer: a double click read late stepped on"
-pkill -x snaps
+pkill -x apertiph
 rm -rf "$H"
 echo done

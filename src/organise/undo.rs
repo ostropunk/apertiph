@@ -1,4 +1,4 @@
-//! Undo: every change Snaps makes when asked (rotating, ratings, favourites, tags, albums,
+//! Undo: every change Apertiph makes when asked (rotating, ratings, favourites, tags, albums,
 //! renaming, moving, copying, the trash) goes on one list; Ctrl+Z, or the Undo in that change's
 //! toast, takes the latest back. Taking back isn't a change of its own (there's no redo), so
 //! pressing Ctrl+Z again takes back the one before.
@@ -315,7 +315,7 @@ impl Organiser {
     }
 
     /// Moves files back where they were (renamed or moved), the library's records with them.
-    /// Copies made by Snaps go to the trash (not deleted: they can come back from there).
+    /// Copies made by Apertiph go to the trash (not deleted: they can come back from there).
     fn unplace(
         self: &Rc<Self>,
         moved: Vec<(PathBuf, PathBuf)>,
@@ -752,13 +752,13 @@ mod tests {
     #[test]
     fn a_sidecar_goes_to_the_trash_and_back_with_its_picture() {
         let d = TempDir::new("trash-home");
-        if std::env::var_os("SNAPS_TEST_TRASH").is_none() {
+        if std::env::var_os("APERTIPH_TEST_TRASH").is_none() {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "organise::undo::tests::a_sidecar_goes_to_the_trash_and_back_with_its_picture",
                 ])
-                .env("SNAPS_TEST_TRASH", "1")
+                .env("APERTIPH_TEST_TRASH", "1")
                 .env("HOME", d.path())
                 .env("XDG_DATA_HOME", d.path().join("data"))
                 .env("GIO_USE_VFS", "local")

@@ -76,7 +76,7 @@ pub fn read(path: &Path) -> Info {
 /// Latitude, longitude.
 pub type Position = (f64, f64);
 
-/// What the camera recorded that Snaps goes by (names, the library's dates), read once.
+/// What the camera recorded that Apertiph goes by (names, the library's dates), read once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shot {
     /// When it was taken: Unix seconds (camera time read as local time).

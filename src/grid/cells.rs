@@ -50,7 +50,7 @@ impl LibraryView {
                     .width_request(52)
                     .height_request(52)
                     .can_shrink(true)
-                    .css_classes(["snaps-folder-picture"])
+                    .css_classes(["apertiph-folder-picture"])
                     .build();
                 grid.attach(&p, i % 2, i / 2, 1, 1);
             }
@@ -58,9 +58,9 @@ impl LibraryView {
                 .halign(gtk::Align::Start)
                 .width_request(52)
                 .height_request(10)
-                .css_classes(["snaps-folder-tab"])
+                .css_classes(["apertiph-folder-tab"])
                 .build();
-            let body = gtk::Box::builder().css_classes(["snaps-folder-body"]).build();
+            let body = gtk::Box::builder().css_classes(["apertiph-folder-body"]).build();
             // A picture asks for its thumbnail's size: the clamps keep the four small.
             let wide = adw::Clamp::builder().maximum_size(112).tightening_threshold(112).child(&grid).build();
             let tall = adw::Clamp::builder()
@@ -143,7 +143,7 @@ impl LibraryView {
                 let name = name_of(&folder.path);
                 label.set_label(&name);
                 clear(&marks);
-                marks.append(&small_icon("snaps-folder-symbolic"));
+                marks.append(&small_icon("apertiph-folder-symbolic"));
                 item.set_accessible_label(&t!(
                     "cell.folder_spoken",
                     name = name,
@@ -240,20 +240,20 @@ impl LibraryView {
             marks.append(&gtk::Label::builder().label(t!("cell.missing")).css_classes(["caption"]).build());
         }
         if pic.outside {
-            let icon = small_icon("snaps-outside-symbolic");
+            let icon = small_icon("apertiph-outside-symbolic");
             icon.set_tooltip_text(Some(&t!("cell.outside_note")));
             marks.append(&icon);
         }
         if pic.edited {
-            let icon = small_icon("snaps-pencil-symbolic");
+            let icon = small_icon("apertiph-pencil-symbolic");
             icon.set_tooltip_text(Some(&t!("cell.edited_note")));
             marks.append(&icon);
         }
         if pic.favourite {
-            marks.append(&small_icon("snaps-heart-symbolic"));
+            marks.append(&small_icon("apertiph-heart-symbolic"));
         }
         for _ in 0..pic.rating {
-            marks.append(&small_icon("snaps-star-symbolic"));
+            marks.append(&small_icon("apertiph-star-symbolic"));
         }
         item.set_accessible_label(&self.spoken(pic));
     }
@@ -390,7 +390,7 @@ impl LibraryView {
         let theme = gtk::IconTheme::for_display(&WidgetExt::display(&self.window));
         theme
             .lookup_icon(
-                "snaps-picture-missing-symbolic",
+                "apertiph-picture-missing-symbolic",
                 &[],
                 64,
                 1,

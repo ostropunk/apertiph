@@ -9,7 +9,7 @@
 //! - [`sidecar`]: the drawing in a file next to the picture
 //! - [`touch`]: where the items are, for choosing, moving and sizing them
 //!
-//! Positions are pixels of the picture the way Snaps shows it (its camera's turn applied), from
+//! Positions are pixels of the picture the way Apertiph shows it (its camera's turn applied), from
 //! its top left corner. No GTK widgets here.
 
 mod crop;
@@ -25,7 +25,7 @@ mod touch;
 pub use crop::CropShape;
 pub use finished::{copy_ending, finished_picture};
 pub use save::{can_save, save, save_new, save_new_smaller};
-pub use sidecar::{is_from_snaps, relink_sidecar, sidecar, write_sidecar};
+pub use sidecar::{is_from_apertiph, relink_sidecar, sidecar, write_sidecar};
 pub use touch::{even, inside};
 
 use gtk::cairo;
@@ -36,7 +36,7 @@ use crate::library::SavedEdits;
 pub enum Error {
     #[error("{}", t!("edits.unreadable", error = .0))]
     Unreadable(String),
-    /// Something that hides a part of the picture isn't as Snaps writes it. Showing the picture
+    /// Something that hides a part of the picture isn't as Apertiph writes it. Showing the picture
     /// without it could show what was hidden, so nothing is shown.
     #[error("{}", t!("edits.hidden_changed"))]
     HiddenChanged,
@@ -196,7 +196,7 @@ pub struct Edits {
     /// From the lowest to the topmost. What is hidden lies under all the others, wherever it is
     /// in the list.
     pub items: Vec<Item>,
-    /// The drawing's own attributes that aren't Snaps' (another program's namespaces, which its
+    /// The drawing's own attributes that aren't Apertiph's (another program's namespaces, which its
     /// items need).
     extra: Vec<(String, String)>,
 }

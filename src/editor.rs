@@ -392,7 +392,7 @@ impl Editor {
         )
     }
 
-    /// The places of the items that are Snaps' to edit.
+    /// The places of the items that are Apertiph's to edit.
     fn own_items(&self) -> Vec<usize> {
         let open = self.open.borrow();
         let items = open.as_ref().map_or(&[][..], |o| &o.history.now().items);

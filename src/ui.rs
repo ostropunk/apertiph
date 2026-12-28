@@ -192,7 +192,7 @@ mod high_as_its_lines {
 
     #[glib::object_subclass]
     impl ObjectSubclass for HighAsItsLines {
-        const NAME: &'static str = "SnapsHighAsItsLines";
+        const NAME: &'static str = "ApertiphHighAsItsLines";
         type Type = super::HighAsItsLines;
         type ParentType = gtk::LayoutManager;
     }

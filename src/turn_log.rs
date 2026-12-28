@@ -1,4 +1,4 @@
-//! How far each file has been turned while Snaps runs. The pages hear of a turn once all the files
+//! How far each file has been turned while Apertiph runs. The pages hear of a turn once all the files
 //! of it are done, seconds after the first of many; a picture read in between is told apart by
 //! this. A file is turned by one at a time, and what is read of it is never half of each.
 
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-/// A file's turns since Snaps started.
+/// A file's turns since Apertiph started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Turns {
     /// How many times it was turned.

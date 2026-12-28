@@ -1,5 +1,5 @@
-//! The application: one Snaps per session, the requests it gets (from its own command line, a
-//! second `snaps`, or D-Bus), and the window, made when something needs it.
+//! The application: one Apertiph per session, the requests it gets (from its own command line, a
+//! second `apertiph`, or D-Bus), and the window, made when something needs it.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use crate::library::{self, backup};
 use crate::window::{Reply, Window};
 use crate::{APP_ID, keys, organise};
 
-/// One Snaps per session: a second `snaps` hands its command line to the first and waits for
+/// One Apertiph per session: a second `apertiph` hands its command line to the first and waits for
 /// its answer (and exit status). The window is made when something needs it.
 struct App {
     app: adw::Application,
@@ -27,7 +27,7 @@ struct App {
 }
 
 impl App {
-    /// The window there is; not one that was closed while Snaps still has something to do, which has no
+    /// The window there is; not one that was closed while Apertiph still has something to do, which has no
     /// application any more. (One only hidden until its work is done has.)
     fn open_window(&self) -> Option<Rc<Window>> {
         self.window.borrow().clone().filter(|w| w.window.application().is_some())
@@ -59,7 +59,7 @@ impl App {
         w
     }
 
-    /// Carries out a request. Putting pictures into an album needs no window, unless Snaps has
+    /// Carries out a request. Putting pictures into an album needs no window, unless Apertiph has
     /// to ask where to save some that won't last where they are.
     fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
         // No album named: it's asked in the window.
@@ -74,7 +74,7 @@ impl App {
             w.handle(request, reply);
             return;
         }
-        // No window: none is made unless Snaps has to ask.
+        // No window: none is made unless Apertiph has to ask.
         let guard = self.app.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -149,7 +149,7 @@ impl App {
         drop(guard);
     }
 
-    /// A command line, from this process or a second `snaps`.
+    /// A command line, from this process or a second `apertiph`.
     fn command_line(self: &Rc<Self>, cmdline: &gio::ApplicationCommandLine) -> glib::ExitCode {
         let args: Vec<String> =
             cmdline.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -157,7 +157,7 @@ impl App {
         let request = match cli::parse(&args, &cwd) {
             Ok(r) => r,
             Err(e) => {
-                // (Only the first `snaps` checks its command line: this one was checked there.)
+                // (Only the first `apertiph` checks its command line: this one was checked there.)
                 let (text, code) = (e.render().to_string(), e.exit_code());
                 if code == 0 {
                     cmdline.print_literal(&text)
@@ -198,9 +198,9 @@ impl App {
     }
 }
 
-/// Runs Snaps with this command line (already checked).
+/// Runs Apertiph with this command line (already checked).
 pub fn run(args: &[String]) -> glib::ExitCode {
-    gio::resources_register_include!("snaps.gresource").expect("the built-in icons");
+    gio::resources_register_include!("apertiph.gresource").expect("the built-in icons");
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
@@ -421,7 +421,7 @@ mod tests {
         });
     }
 
-    /// The window is closed while Snaps still has something to do: what is asked for after that gets a
+    /// The window is closed while Apertiph still has something to do: what is asked for after that gets a
     /// new one.
     #[test]
     fn window_app_a_closed_window_is_not_used_again() {

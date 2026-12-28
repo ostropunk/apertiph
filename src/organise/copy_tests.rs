@@ -1,4 +1,4 @@
-//! What leaves Snaps by Send To… and Export… has the picture's edits, in a window of its own (see
+//! What leaves Apertiph by Send To… and Export… has the picture's edits, in a window of its own (see
 //! `testutil::in_a_window`).
 
 use std::time::Duration;
@@ -50,7 +50,7 @@ fn sent(list: &Path) -> Vec<PathBuf> {
 /// A share command that writes what it is given in a file, which this gives the path of.
 fn share_into(folder: &Path) -> PathBuf {
     let list = folder.join("sent");
-    let config = glib::user_config_dir().join("snaps");
+    let config = glib::user_config_dir().join("apertiph");
     std::fs::create_dir_all(&config).unwrap();
     let command = format!(
         "share-command = [\"sh\", \"-c\", \"printf %s \\\"$1\\\" >{0}.new && mv {0}.new {0}\", \"-\", \"{{uris}}\"]",

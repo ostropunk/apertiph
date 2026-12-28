@@ -1,7 +1,7 @@
-//! Every text Snaps shows, by key, in the chosen language: `t!("viewer.next")`,
+//! Every text Apertiph shows, by key, in the chosen language: `t!("viewer.next")`,
 //! `t!("files.renamed", name = new)`, `tn!("count.pictures", n)`. The texts are in
 //! `data/languages/<code>.toml` (English, `en.toml`, has every key; see `data/languages/README.md`),
-//! and a file of the user's own in `~/.local/share/snaps/languages/<code>.toml` goes over them,
+//! and a file of the user's own in `~/.local/share/apertiph/languages/<code>.toml` goes over them,
 //! or adds a language. Which language: `language` in settings.toml, else the system's
 //! (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), else English. A key missing in the language
 //! shows the English; missing there too, the key itself (and the log says so). Month names and
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
 
-/// The languages Snaps comes with: (code, file).
+/// The languages Apertiph comes with: (code, file).
 pub const BUILT_IN: &[(&str, &str)] =
     &[("en", include_str!("../data/languages/en.toml")), ("sv", include_str!("../data/languages/sv.toml"))];
 
@@ -69,7 +69,7 @@ fn short(v: &str) -> String {
 /// A language's texts: built in, the user's own file over them.
 fn load(code: &str) -> Texts {
     let mut texts = BUILT_IN.iter().find(|(c, _)| *c == code).map(|(_, f)| parse(f)).unwrap_or_default();
-    let own = gtk::glib::user_data_dir().join("snaps").join("languages").join(format!("{code}.toml"));
+    let own = gtk::glib::user_data_dir().join("apertiph").join("languages").join(format!("{code}.toml"));
     if let Ok(s) = std::fs::read_to_string(&own) {
         texts.extend(parse(&s));
     }
@@ -84,7 +84,7 @@ pub fn parse(s: &str) -> Texts {
     let mut out = Texts::new();
     match s.parse::<toml::Table>() {
         Ok(t) => walk(&t, "", &mut out),
-        Err(e) => gtk::glib::g_warning!("snaps", "a language file doesn't read: {e}"),
+        Err(e) => gtk::glib::g_warning!("apertiph", "a language file doesn't read: {e}"),
     }
     out
 }
@@ -226,7 +226,7 @@ pub fn text(key: &str, n: Option<u64>, args: &[(&str, &dyn Display)]) -> String 
         (Some(t), _) => pick(t, &l.code, n),
         (None, Some(t)) => pick(t, "en", n),
         (None, None) => {
-            gtk::glib::g_warning!("snaps", "no text for the key {key}");
+            gtk::glib::g_warning!("apertiph", "no text for the key {key}");
             key.to_string()
         }
     };
@@ -389,7 +389,7 @@ mod tests {
             let is_id = !text.contains(' ')
                 && !text.starts_with(char::is_uppercase)
                 && (name == "new" || text.contains('-'));
-            if text.starts_with(char::is_alphabetic) && text != "Snaps" && !is_id {
+            if text.starts_with(char::is_alphabetic) && text != "Apertiph" && !is_id {
                 found.push(text.to_string());
             }
         }
@@ -413,7 +413,7 @@ mod tests {
             organiser.tell(&format!("Saved {n}"));
             title.set_title(&t!("menu.open"));
             zoom.set_label("100%");
-            window.set_title(Some("Snaps"));
+            window.set_title(Some("Apertiph"));
             gio::SimpleAction::new("next", None);
         "#;
         let expected =

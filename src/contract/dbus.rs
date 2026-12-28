@@ -1,7 +1,7 @@
-//! The D-Bus interface, `io.github.ostropunk.Snaps` at `/io/github/ostropunk/Snaps` on the
+//! The D-Bus interface, `io.github.ostropunk.Apertiph` at `/io/github/ostropunk/Apertiph` on the
 //! session bus, next to GApplication's own: the command line's actions for other programs, and
 //! the picture on screen (`Current`, `CurrentChanged`) for anything that shows or shares it.
-//! Errors come back as `io.github.ostropunk.Snaps.Error.Failed` with a sentence for the user.
+//! Errors come back as `io.github.ostropunk.Apertiph.Error.Failed` with a sentence for the user.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -12,12 +12,12 @@ use gtk::{gio, glib, prelude::*};
 use crate::contract::cli::{Request, Show};
 use crate::library::add_to_album::Plan;
 
-pub const PATH: &str = "/io/github/ostropunk/Snaps";
-pub const INTERFACE: &str = "io.github.ostropunk.Snaps";
+pub const PATH: &str = "/io/github/ostropunk/Apertiph";
+pub const INTERFACE: &str = "io.github.ostropunk.Apertiph";
 
 const XML: &str = r#"
 <node>
-  <interface name="io.github.ostropunk.Snaps">
+  <interface name="io.github.ostropunk.Apertiph">
     <method name="Open">
       <arg name="paths" type="as" direction="in"/>
     </method>
@@ -108,7 +108,7 @@ impl Exported {
 }
 
 /// Puts the interface on the session bus connection, before GApplication takes the name on the
-/// same (shared) connection: a call that starts Snaps finds it there at once. `handle` carries
+/// same (shared) connection: a call that starts Apertiph finds it there at once. `handle` carries
 /// a request out and calls its reply once (maybe later, after a question to the user).
 pub fn export(handle: impl Fn(Request, crate::window::Reply) + 'static) -> Option<Exported> {
     let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
@@ -121,7 +121,7 @@ pub fn export(handle: impl Fn(Request, crate::window::Reply) + 'static) -> Optio
             let req = match request(method, &params) {
                 Ok(r) => r,
                 Err(e) => {
-                    invocation.return_dbus_error("io.github.ostropunk.Snaps.Error.Failed", &e);
+                    invocation.return_dbus_error("io.github.ostropunk.Apertiph.Error.Failed", &e);
                     return;
                 }
             };
@@ -131,7 +131,7 @@ pub fn export(handle: impl Fn(Request, crate::window::Reply) + 'static) -> Optio
                 Box::new(move |r| match r {
                     Ok((_, n)) if wants_count => invocation.return_value(Some(&(n as u32,).to_variant())),
                     Ok(_) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error("io.github.ostropunk.Snaps.Error.Failed", &e),
+                    Err(e) => invocation.return_dbus_error("io.github.ostropunk.Apertiph.Error.Failed", &e),
                 }),
             );
         })
@@ -143,7 +143,7 @@ pub fn export(handle: impl Fn(Request, crate::window::Reply) + 'static) -> Optio
     match r {
         Ok(_) => Some(Exported { current, conn }),
         Err(e) => {
-            glib::g_warning!("snaps", "D-Bus interface: {e}");
+            glib::g_warning!("apertiph", "D-Bus interface: {e}");
             None
         }
     }

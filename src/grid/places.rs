@@ -123,13 +123,13 @@ impl Tab {
         }
     }
 
-    /// Snaps' own (data/icons).
+    /// Apertiph's own (data/icons).
     pub fn icon(self) -> &'static str {
         match self {
-            Tab::Library => "snaps-library-symbolic",
-            Tab::Albums => "snaps-album-symbolic",
-            Tab::Folders => "snaps-folder-symbolic",
-            Tab::Dates => "snaps-calendar-symbolic",
+            Tab::Library => "apertiph-library-symbolic",
+            Tab::Albums => "apertiph-album-symbolic",
+            Tab::Folders => "apertiph-folder-symbolic",
+            Tab::Dates => "apertiph-calendar-symbolic",
         }
     }
 

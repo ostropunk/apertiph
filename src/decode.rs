@@ -349,10 +349,10 @@ pub fn play(path: PathBuf) -> async_channel::Receiver<Frame> {
         Ok(any)
     };
     let reading = std::thread::Builder::new()
-        .name("snaps-animation".into())
+        .name("apertiph-animation".into())
         .spawn(move || while pass().unwrap_or(false) {});
     if let Err(e) = reading {
-        gtk::glib::g_warning!("snaps", "no thread for an animation: {e}");
+        gtk::glib::g_warning!("apertiph", "no thread for an animation: {e}");
     }
     rx
 }
@@ -400,7 +400,7 @@ fn raw_name(path: &Path) -> &'static str {
     crate::raw::EXTENSIONS.iter().position(|x| *x == ext).map_or("RAW", |i| NAMES[i].as_str())
 }
 
-/// The formats Snaps reads through the image crate: each with its name, and the file ending its
+/// The formats Apertiph reads through the image crate: each with its name, and the file ending its
 /// files should have.
 const FORMATS: &[(ImageFormat, &str, &str)] = &[
     (ImageFormat::Jpeg, "JPEG", "jpg"),
@@ -415,7 +415,7 @@ const FORMATS: &[(ImageFormat, &str, &str)] = &[
     (ImageFormat::Pnm, "PNM", "pnm"),
 ];
 
-/// Whether Snaps reads this format (through the image crate).
+/// Whether Apertiph reads this format (through the image crate).
 pub fn reads(format: ImageFormat) -> bool {
     FORMATS.iter().any(|f| f.0 == format)
 }
@@ -531,7 +531,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every format's ending is one Snaps lists, and every RAW ending has its own name.
+    /// Every format's ending is one Apertiph lists, and every RAW ending has its own name.
     #[test]
     fn format_table() {
         for (format, name, ending) in FORMATS {

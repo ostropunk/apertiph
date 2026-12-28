@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/github/ostropunk/Snaps/icons/scalable/actions">
-    <file preprocess="xml-stripblanks" alias="snaps-picture-symbolic.svg">icons/snaps-picture-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-picture-missing-symbolic.svg">icons/snaps-picture-missing-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-folder-open-symbolic.svg">icons/snaps-folder-open-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-outside-symbolic.svg">icons/snaps-outside-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-info-symbolic.svg">icons/snaps-info-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-star-symbolic.svg">icons/snaps-star-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-turn-left-symbolic.svg">icons/snaps-turn-left-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-turn-right-symbolic.svg">icons/snaps-turn-right-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-undo-symbolic.svg">icons/snaps-undo-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-redo-symbolic.svg">icons/snaps-redo-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-animation-play-symbolic.svg">icons/snaps-animation-play-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-animation-pause-symbolic.svg">icons/snaps-animation-pause-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-heart-symbolic.svg">icons/snaps-heart-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-pencil-symbolic.svg">icons/snaps-pencil-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-library-symbolic.svg">icons/snaps-library-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-album-symbolic.svg">icons/snaps-album-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-folder-symbolic.svg">icons/snaps-folder-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="snaps-calendar-symbolic.svg">icons/snaps-calendar-symbolic.svg</file>
+  <gresource prefix="/io/github/ostropunk/Apertiph/icons/scalable/actions">
+    <file preprocess="xml-stripblanks" alias="apertiph-picture-symbolic.svg">icons/apertiph-picture-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-picture-missing-symbolic.svg">icons/apertiph-picture-missing-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-folder-open-symbolic.svg">icons/apertiph-folder-open-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-outside-symbolic.svg">icons/apertiph-outside-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-info-symbolic.svg">icons/apertiph-info-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-star-symbolic.svg">icons/apertiph-star-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-turn-left-symbolic.svg">icons/apertiph-turn-left-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-turn-right-symbolic.svg">icons/apertiph-turn-right-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-undo-symbolic.svg">icons/apertiph-undo-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-redo-symbolic.svg">icons/apertiph-redo-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-animation-play-symbolic.svg">icons/apertiph-animation-play-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-animation-pause-symbolic.svg">icons/apertiph-animation-pause-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-heart-symbolic.svg">icons/apertiph-heart-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-pencil-symbolic.svg">icons/apertiph-pencil-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-library-symbolic.svg">icons/apertiph-library-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-album-symbolic.svg">icons/apertiph-album-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-folder-symbolic.svg">icons/apertiph-folder-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="apertiph-calendar-symbolic.svg">icons/apertiph-calendar-symbolic.svg</file>
   </gresource>
 </gresources>

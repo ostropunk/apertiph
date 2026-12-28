@@ -17,7 +17,7 @@ pub fn sidecar(picture: &Path) -> PathBuf {
 
 /// What a new sidecar starts as.
 const NEW: &str = r#"<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
-<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Snaps">
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Apertiph">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"

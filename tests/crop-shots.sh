@@ -1,6 +1,6 @@
 #!/bin/sh
 # The Crop tool, and keys held down, in a running Wayland session, with its own empty home:
-#   crop-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   crop-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. Crops by the pointer and the keys, rotates and exports
 # what is cropped, tiles the edit page with large text, and holds Return and Ctrl+Z down. Checks the
 # size a screen reader hears, the library, and the pixels on the screen and in the exported files.
@@ -8,16 +8,16 @@
 # points into the session and changes its text size for a while, so run it in a test machine. Lines
 # starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-5[0-9]-*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)        # on disk, not in /tmp: GIO couldn't trash there
-mkdir -p "$H/data" "$H/cache" "$H/config/snaps" "$H/Pictures" "$H/Out"
+mkdir -p "$O"; rm -f "$O"/apertiph-5[0-9]-*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)        # on disk, not in /tmp: GIO couldn't trash there
+mkdir -p "$H/data" "$H/cache" "$H/config/apertiph" "$H/Pictures" "$H/Out"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
-echo 'export-size = 0' >"$H/config/snaps/settings.toml"
+echo 'export-size = 0' >"$H/config/apertiph/settings.toml"
 # In the grid in this order, the newest first.
 n=1; for nr in 07 04 03 05; do
     cp "$P/$nr"-* "$H/Pictures/"; touch -d "2024-06-$((20 - n)) 12:00" "$H/Pictures/$nr"-*; n=$((n + 1)); done
-DB="$H/data/snaps/library.db"
+DB="$H/data/apertiph/library.db"
 before=$(cd "$H/Pictures" && md5sum -- *)
 pgrep -x ydotoold >/dev/null || { sudo setsid -f ydotoold --socket-path=/tmp/ydotool.sock --socket-perm=0666 >/dev/null 2>&1; sleep 1; }
 export YDOTOOL_SOCKET=/tmp/ydotool.sock
@@ -26,16 +26,16 @@ text_size=$(gsettings get org.gnome.desktop.interface text-scaling-factor)
 clean_up() {
     ydotool key 28:0 44:0 106:0 29:0; ydotool click 0x80
     gsettings set org.gnome.desktop.interface text-scaling-factor "$text_size"
-    pkill -x snaps; rm -rf "$H"
+    pkill -x apertiph; rm -rf "$H"
 }
 trap clean_up EXIT; trap 'exit 1' INT TERM HUP
-pkill -x snaps; sleep 0.5
+pkill -x apertiph; sleep 0.5
 
 run() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 want() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
 # Numbers, each at most $1 from the one wanted: near 5 "GOT…" "WANT…" WHAT
@@ -63,11 +63,11 @@ to_grid() { go_to Tab "'0[0-9]-"; }
 hold() { ydotool key "$1:1"; sleep 1.5; ydotool key "$1:0"; sleep 0.8; }
 # The crop a screen reader hears: width, height, x, y.
 crop() { python3 "$T/a11y.py" | sed -n 's/.*Cropped to \([0-9]*\) × \([0-9]*\) at \([0-9]*\), \([0-9]*\).*/\1 \2 \3 \4/p' | head -1; }
-# Snaps' window: x, y, width, height, whether it floats.
+# Apertiph's window: x, y, width, height, whether it floats.
 window() {
     hyprctl clients -j | python3 -c 'import json, sys
 for c in json.load(sys.stdin):
-    if c["class"] == "io.github.ostropunk.Snaps": print(*c["at"], *c["size"], c["floating"]); break'
+    if c["class"] == "io.github.ostropunk.Apertiph": print(*c["at"], *c["size"], c["floating"]); break'
 }
 # 07 is orange behind a dark circle: where its orange shows on the screen, as x y width height. What is
 # cropped away is darker, so it doesn't count. (Not what is smaller than 3 pixels.)
@@ -160,8 +160,8 @@ if [ -f "$E" ]; then
         magick compare -metric RMSE "$H/want.png" "$E" null: 2>&1 | sed 's/.*(\(.*\)).*/\1/')
     echo "$dark" | awk '!/^[0-9.e-]+$/ || $1 > 0.02 { exit 1 }' || fail "07 exported: not the part that was kept ($dark)"
 else fail "07 isn't exported: '$(ls "$H/Out")'"; fi
-sed -i 's/^export-size.*/export-size = 1280/' "$H/config/snaps/settings.toml"
-grep -q '^export-size = 1280' "$H/config/snaps/settings.toml" || fail "the smaller size isn't set"
+sed -i 's/^export-size.*/export-size = 1280/' "$H/config/apertiph/settings.toml"
+grep -q '^export-size = 1280' "$H/config/apertiph/settings.toml" || fail "the smaller size isn't set"
 sleep 3; to_grid; k -k Home; k -k Right; k -k Right; k -k Menu; sleep 0.5; press "Export…"; sleep 0.5
 press "Export"; sleep 5
 E=$(ls "$H"/Out/03-*.jpg 2>/dev/null)
@@ -227,5 +227,5 @@ k -k Return; sleep 1; hears_not "button: 'Done'" "Cancel leaves"
 want "$(kept 07)" 'viewBox="229 158 316 316"' "Cancel changes nothing"
 
 # GTK says this about any page shown again after a screen reader read it.
-grep -i 'critical\|panicked' "$O/snaps.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
+grep -i 'critical\|panicked' "$O/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
 echo done

@@ -1,6 +1,6 @@
-# Snaps: specs
+# Apertiph: specs
 
-What Snaps is built from. What it does is in [design.md](design.md).
+What Apertiph is built from. What it does is in [design.md](design.md).
 
 ## Language and toolkit
 
@@ -10,7 +10,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | GTK | 4.24 | LGPL-2.1-or-later | Wayland, AT-SPI (Orca), fast list views for the grid |
 | libadwaita | 1.10 | LGPL-2.1-or-later | light/dark, accent, adaptive layout |
 | libheif (system, shared) | 1.23 | LGPL-3.0-or-later | HEIC and AVIF (its decoders: libde265, aom/dav1d) |
-| LibRaw (system, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | camera RAW previews, through Snaps' own few lines of FFI (`raw.rs`): the Rust LibRaw crates bundle their own LibRaw, and `rawler` (LGPL-2.1, compiled in) would put LGPL terms on Snaps' binary |
+| LibRaw (system, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | camera RAW previews, through Apertiph's own few lines of FFI (`raw.rs`): the Rust LibRaw crates bundle their own LibRaw, and `rawler` (LGPL-2.1, compiled in) would put LGPL terms on Apertiph's binary |
 | librsvg (system, shared) | 2.63 | LGPL-2.1-or-later | drawing quick edits (SVG); GTK needs it already |
 | crate `gtk4` | 0.11 | MIT | Rust bindings |
 | crate `libadwaita` | 0.9 | MIT | Rust bindings |
@@ -24,12 +24,12 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation, place |
 | `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library |
 | `notify` | 9 | CC0-1.0 | watching folders (inotify) |
-| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints, whether an SVG sidecar is as Snaps wrote it |
+| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints, whether an SVG sidecar is as Apertiph wrote it |
 | `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
 | `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
 | `moxcms` | 0.7 | BSD-3-Clause OR Apache-2.0 | the colours of a copy, from the picture's colour profile to sRGB. (In the program before too: `image` uses it) |
-| `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Snaps, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
+| `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Apertiph, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
 | `toml` | 0.9 | MIT OR Apache-2.0 | settings; export/import |
 | `serde` (feature `derive`) | 1 | MIT OR Apache-2.0 | the export file's shape |
@@ -60,7 +60,7 @@ Three layers. The lower ones never use the higher ones.
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `sidecar` (the drawing as a file next to the picture); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
-| `turn_log.rs` | how far each file was turned while Snaps runs, so that a picture read meanwhile is read again |
+| `turn_log.rs` | how far each file was turned while Apertiph runs, so that a picture read meanwhile is read again |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
 | `settings.rs` | `settings.toml` |
 | `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
@@ -86,7 +86,8 @@ Three layers. The lower ones never use the higher ones.
 | Where | What |
 |---|---|
 | `main.rs` | checks the command line, then runs `app` |
-| `app.rs` | one Snaps per session; requests from the command line and D-Bus; makes the window when needed |
+| `from_snaps.rs` | the first start after Snaps: copies its library (by SQLite's backup API, also while Snaps runs), backups, settings, style and languages, in a folder of its own first. If something can't be copied, Apertiph says so and doesn't start: it would make an empty library, and the copying wouldn't be done again. A library that is damaged or gone comes as it is, and Apertiph asks about it as always |
+| `app.rs` | one Apertiph per session; requests from the command line and D-Bus; makes the window when needed |
 | `contract/` | `cli` (the command line), `dbus` (the interface), `style` (the user stylesheet) |
 
 How the parts are written:
@@ -133,35 +134,36 @@ one after the other, so the window never waits for the lock. A scan that fails i
 
 | What | Where |
 |---|---|
-| Library | `~/.local/share/snaps/library.db` |
-| Its backups | `~/.local/share/snaps/backups/` (0700): `library-YYYY-MM-DD-HHMMSS.db` (UTC; the day's), `…-before-upgrade.db`, `…-before-restore.db`; `damaged-….db`: a damaged library as it was (files 0600). Copied by SQLite's backup API, `PRAGMA integrity_check`, then renamed into place |
-| Settings | `~/.config/snaps/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `rename-pattern`, `import-pattern`, `export-pattern`, the patterns used last; `import-move`, `places-online`, true or false, off unless chosen; `export-size`, the longest side, 0 the file as it is; `export-folder`; `language`, a language code, else the system's) |
-| User stylesheet | `~/.config/snaps/style.css` |
+| Library | `~/.local/share/apertiph/library.db` |
+| Its backups | `~/.local/share/apertiph/backups/` (0700): `library-YYYY-MM-DD-HHMMSS.db` (UTC; the day's), `…-before-upgrade.db`, `…-before-restore.db`; `damaged-….db`: a damaged library as it was (files 0600). Copied by SQLite's backup API, `PRAGMA integrity_check`, then renamed into place |
+| Settings | `~/.config/apertiph/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `rename-pattern`, `import-pattern`, `export-pattern`, the patterns used last; `import-move`, `places-online`, true or false, off unless chosen; `export-size`, the longest side, 0 the file as it is; `export-folder`; `language`, a language code, else the system's) |
+| User stylesheet | `~/.config/apertiph/style.css` |
+| Snaps' folders | `~/.local/share/snaps/` and `~/.config/snaps/`: copied from at the first start, and never changed |
 | Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
 
 ## D-Bus
 
-`io.github.ostropunk.Snaps` on the session bus, object `/io/github/ostropunk/Snaps` (GApplication
+`io.github.ostropunk.Apertiph` on the session bus, object `/io/github/ostropunk/Apertiph` (GApplication
 owns the name and puts its own `org.gtk.Application` there too). Paths must be whole (from `/`).
-Errors: `io.github.ostropunk.Snaps.Error.Failed`, with a sentence for the user.
+Errors: `io.github.ostropunk.Apertiph.Error.Failed`, with a sentence for the user.
 
 | Member | Arguments | Does |
 |---|---|---|
-| `Open` | `as paths` | as `snaps PATH…` |
-| `ShowAlbum` | `s name` | as `snaps --album` |
-| `ShowFolder` | `s path` | as `snaps --folder` |
-| `AddToAlbum` | `s name, as files` → `u added` | as `snaps add-to-album`; `""` asks which album. Answers once the user has (if asked) |
-| `Slideshow` | `as paths, s album, u interval` | as `snaps slideshow`; empty/0: not given |
+| `Open` | `as paths` | as `apertiph PATH…` |
+| `ShowAlbum` | `s name` | as `apertiph --album` |
+| `ShowFolder` | `s path` | as `apertiph --folder` |
+| `AddToAlbum` | `s name, as files` → `u added` | as `apertiph add-to-album`; `""` asks which album. Answers once the user has (if asked) |
+| `Slideshow` | `as paths, s album, u interval` | as `apertiph slideshow`; empty/0: not given |
 | `Current` | property `s` | the picture on screen, `""` when none |
 | `CurrentChanged` | signal `s path` | it changed (also `PropertiesChanged`) |
 
-`data/io.github.ostropunk.Snaps.service` (installed in `/usr/share/dbus-1/services/`) starts Snaps
-for a call when it isn't running. `gdbus introspect --session --dest io.github.ostropunk.Snaps
---object-path /io/github/ostropunk/Snaps` lists it all.
+`data/io.github.ostropunk.Apertiph.service` (installed in `/usr/share/dbus-1/services/`) starts Apertiph
+for a call when it isn't running. `gdbus introspect --session --dest io.github.ostropunk.Apertiph
+--object-path /io/github/ostropunk/Apertiph` lists it all.
 
 ## Icons
 
-The icons Snaps shows on its own pages (`data/icons`) are drawn for it (MIT), so it looks the same
+The icons Apertiph shows on its own pages (`data/icons`) are drawn for it (MIT), so it looks the same
 under any icon theme; the rest come from the user's theme.
 
 ## Memory and speed targets
@@ -189,7 +191,7 @@ under any icon theme; the rest come from the user's theme.
 
 ## License
 
-Snaps: MIT. Everything above may be used by an MIT program; GTK and libadwaita are linked
+Apertiph: MIT. Everything above may be used by an MIT program; GTK and libadwaita are linked
 dynamically (LGPL). `data/places.tsv` is GeoNames' data (CC BY 4.0: credited in the README and
 the package's license files); Nominatim's answers are OpenStreetMap's (ODbL), kept only in the
 user's library.

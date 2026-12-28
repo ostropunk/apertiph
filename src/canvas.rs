@@ -37,12 +37,12 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Canvas {
-        const NAME: &'static str = "SnapsCanvas";
+        const NAME: &'static str = "ApertiphCanvas";
         type Type = super::Canvas;
         type ParentType = gtk::Widget;
 
         fn class_init(klass: &mut Self::Class) {
-            klass.set_css_name("snaps-canvas");
+            klass.set_css_name("apertiph-canvas");
             klass.set_accessible_role(gtk::AccessibleRole::Img);
         }
     }
@@ -122,7 +122,7 @@ impl Layer {
         if self.drawn.is_none() {
             match render(drawing, &picture, &seen, sharp) {
                 Ok(texture) => self.drawn = Some(Drawn { picture, seen, sharp, texture }),
-                Err(e) => glib::g_warning!("snaps", "the edits can't be drawn: {e}"),
+                Err(e) => glib::g_warning!("apertiph", "the edits can't be drawn: {e}"),
             }
         }
         if let Some(Drawn { texture, .. }) = &self.drawn {

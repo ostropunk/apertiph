@@ -34,7 +34,9 @@ pub enum Error {
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 struct File {
-    snaps_export: u32,
+    // (Its name when Apertiph was called Snaps.)
+    #[serde(alias = "snaps_export")]
+    apertiph_export: u32,
     #[serde(default)]
     exported: String,
     #[serde(default, rename = "picture")]
@@ -87,7 +89,7 @@ pub struct Exported {
 /// Writes the library's marks to `to`.
 pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
     let mut file = File {
-        snaps_export: VERSION,
+        apertiph_export: VERSION,
         exported: gtk::glib::DateTime::now_local()
             .and_then(|t| t.format_iso8601())
             .map(|s| s.to_string())
@@ -145,8 +147,8 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
     }
     let done = Exported { pictures: file.pictures.len(), albums: file.albums.len() };
     let text = format!(
-        "# What Snaps' library knows about these pictures: ratings, favourites, tags, albums, edits.\n\
-         # Import it again in Snaps (Import Library… in the menu, or `snaps import FILE`).\n\n{}",
+        "# What Apertiph's library knows about these pictures: ratings, favourites, tags, albums, edits.\n\
+         # Import it again in Apertiph (Import Library… in the menu, or `apertiph import FILE`).\n\n{}",
         toml::to_string(&file)?
     );
     // Whole or not at all.
@@ -251,8 +253,8 @@ fn add_edits(conn: &Connection, picture: i64, edits: &SavedEdits) -> rusqlite::R
 /// Adds the marks in `from` to the library.
 pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
     let file: File = toml::from_str(&std::fs::read_to_string(from)?)?;
-    if file.snaps_export > VERSION {
-        return Err(Error::Newer(file.snaps_export));
+    if file.apertiph_export > VERSION {
+        return Err(Error::Newer(file.apertiph_export));
     }
     let (tx, wanted) = make_entries(conn, &file)?;
     let mut done = Imported::default();

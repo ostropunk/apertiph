@@ -296,7 +296,7 @@ fn a_copy_doesnt_replace_one_that_is_only_away() {
     assert_eq!(s.paths(View::Album(id)), [shot]);
 }
 
-/// Put in the trash by Snaps: out of its albums, and at its place in them when it comes back.
+/// Put in the trash by Apertiph: out of its albums, and at its place in them when it comes back.
 #[test]
 fn a_trashed_picture_leaves_its_albums_until_it_is_back() {
     let s = setup("album-trash");
@@ -325,9 +325,9 @@ fn a_trashed_picture_leaves_its_albums_until_it_is_back() {
     assert!(s.shown(View::Album(id)).iter().any(|p| p.path == files[0] && p.missing));
 }
 
-/// Moved in Snaps: always followed. Out of the library's folders it stays in its albums.
+/// Moved in Apertiph: always followed. Out of the library's folders it stays in its albums.
 #[test]
-fn a_move_in_snaps_is_followed_anywhere() {
+fn a_move_in_apertiph_is_followed_anywhere() {
     let s = setup("album-move");
     let (a, there) = (s.lib.join("a.png"), s.out.join("a.png"));
     let id = s.add("Trip", std::slice::from_ref(&a));
@@ -374,7 +374,7 @@ fn a_missing_picture_is_pointed_out() {
     let (shot, other) = (s.out.join("shot.png"), s.out.join("other.png"));
     let ids = [s.add("One", std::slice::from_ref(&shot)), s.add("Two", std::slice::from_ref(&shot))];
     set_rating(&s.conn, std::slice::from_ref(&shot), 4).unwrap();
-    // The same file, where Snaps doesn't look.
+    // The same file, where Apertiph doesn't look.
     let elsewhere = s.d.path().canonicalize().unwrap().join("elsewhere/s.png");
     std::fs::create_dir(elsewhere.parent().unwrap()).unwrap();
     std::fs::rename(&shot, &elsewhere).unwrap();
@@ -579,7 +579,7 @@ fn an_export_brings_outside_pictures_along() {
     scan(&mut new, true).unwrap();
     assert_eq!(shown(&new, "Gone"), [(found.join("x.png"), false, false, 0)]);
 
-    // From an older Snaps: its albums' folder means nothing now. And paths that aren't places.
+    // From when it was called Snaps: its albums' folder means nothing now. And paths that aren't places.
     let old = format!(
         "snaps_export = 1\n[[picture]]\npath = '{0}'\nrating = 9\n[[picture]]\npath = 'a/b.png'\noutside = true\n\
          [[album]]\nname = 'Old'\nfolder = '/x'\npictures = ['{0}', 'a/b.png', '/dev/null']\n\
@@ -643,10 +643,10 @@ fn many_missing_pictures_cost_little_time() {
     assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
 }
 
-/// While a Snaps starts, which forgets the pictures outside that nothing is known of: one that is just
+/// While an Apertiph starts, which forgets the pictures outside that nothing is known of: one that is just
 /// put in an album isn't among them, and the answer is that it went in.
 #[test]
-fn a_starting_snaps_forgets_none_that_is_being_added() {
+fn a_starting_apertiph_forgets_none_that_is_being_added() {
     let s = setup("album-starting");
     let is_done = std::sync::atomic::AtomicBool::new(false);
     let done = std::sync::atomic::Ordering::Relaxed;
@@ -708,7 +708,7 @@ fn a_copy_gives_the_place_back() {
             for round in 0..2 {
                 std::fs::rename(&own, &away).unwrap();
                 s.scan();
-                // (For long, and Snaps was started again.)
+                // (For long, and Apertiph was started again.)
                 s.conn
                     .execute("UPDATE pictures SET missing_since = 5 WHERE missing_since IS NOT NULL", [])
                     .unwrap();
@@ -818,7 +818,7 @@ fn a_picture_whose_name_was_taken_is_found() {
 /// The folder mounted in a second place: a file reached that way is the picture there is.
 #[test]
 fn a_file_reached_through_another_mount_is_one_picture() {
-    const IN_CHILD: &str = "SNAPS_TEST_MOUNTS";
+    const IN_CHILD: &str = "APERTIPH_TEST_MOUNTS";
     if let Some(top) = std::env::var_os(IN_CHILD).map(PathBuf::from) {
         let conn = open(&top.join("db/library.db")).unwrap();
         add_root(&conn, &top.join("lib")).unwrap();

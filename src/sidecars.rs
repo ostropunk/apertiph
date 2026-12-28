@@ -1,5 +1,5 @@
 //! The files that belong to a picture and lie next to it: the XMP sidecar, whoever wrote it, and
-//! the quick edits' SVG, if Snaps did. They go where their picture goes. No GTK here.
+//! the quick edits' SVG, if Apertiph did. They go where their picture goes. No GTK here.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ fn places(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     if marks.0.is_file() {
         places.push(marks);
     }
-    if drawing.0.is_file() && edits::is_from_snaps(&drawing.0) {
+    if drawing.0.is_file() && edits::is_from_apertiph(&drawing.0) {
         places.push(drawing);
     }
     places
@@ -61,7 +61,7 @@ fn relink(picture: &Path) {
     if let Err(e) = edits::relink_sidecar(picture)
         && e.kind() != io::ErrorKind::NotFound
     {
-        gtk::glib::g_warning!("snaps", "{}: {e}", edits::sidecar(picture).display());
+        gtk::glib::g_warning!("apertiph", "{}: {e}", edits::sidecar(picture).display());
     }
 }
 
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p("d.cr2.xmp")).unwrap(), "of another");
     }
 
-    /// The drawing too, with a link to the picture's new name; one that isn't Snaps' stays.
+    /// The drawing too, with a link to the picture's new name; one that isn't Apertiph's stays.
     #[test]
     fn a_drawing_goes_with_its_picture() {
         let d = crate::testutil::TempDir::new("sidecar-drawing");

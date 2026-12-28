@@ -76,7 +76,7 @@ impl ThumbLoader {
             let (queue, wanted, tx, at) = (queue.clone(), wanted.clone(), tx.clone(), at.clone());
             let turn_log = turn_log.clone();
             std::thread::Builder::new()
-                .name(format!("snaps-thumbs-{i}"))
+                .name(format!("apertiph-thumbs-{i}"))
                 .spawn(move || {
                     let cache = thumbs::Cache::default();
                     loop {

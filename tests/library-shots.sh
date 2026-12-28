@@ -1,12 +1,12 @@
 #!/bin/sh
 # The library in a running Wayland session, with its own empty home (data, cache, config):
-#   library-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   library-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. Needs grim, wtype, ydotool and python-gobject; it types into
 # the session, so run it in a test machine. Screenshots, the accessibility tree and a log go to
 # OUT-FOLDER; lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-1*.png; : >"$O/snaps.log"
-H=$(mktemp -d /tmp/snaps-home.XXXXXX)
+mkdir -p "$O"; rm -f "$O"/apertiph-1*.png; : >"$O/apertiph.log"
+H=$(mktemp -d /tmp/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures/2024/summer" "$H/Pictures/2023"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
@@ -14,12 +14,12 @@ cp "$P"/01-* "$P"/02-* "$H/Pictures/2024/"
 cp "$P"/03-* "$P"/04-* "$H/Pictures/2024/summer/"
 cp "$P"/05-* "$P"/06-* "$P"/07-* "$P"/08-* "$H/Pictures/2023/"
 cp "$P"/09-broken.png "$H/Pictures/"
-pkill -x snaps; sleep 0.5
+pkill -x apertiph; sleep 0.5
 start() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 
 start; shot 10-welcome 2
@@ -68,12 +68,12 @@ wtype -M alt 1 -m alt; sleep 1               # back to Library: All Pictures aga
 python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "Alt+1: not back on the Library tab"
 n=$(ls "$H/cache/thumbnails/large" 2>/dev/null | wc -l)
 [ "$n" -ge 6 ] || fail "only $n thumbnails made (want the 6 or more on screen)"
-[ -n "$(ls "$H/cache/thumbnails/fail/snaps-1" 2>/dev/null)" ] || fail "the broken picture isn't remembered as failed"
+[ -n "$(ls "$H/cache/thumbnails/fail/apertiph-1" 2>/dev/null)" ] || fail "the broken picture isn't remembered as failed"
 
 wtype -k Return; shot 12-viewer 2   # the grid has the focus: opens its first picture
-python3 "$T/a11y.py" | grep -q "frame: '.* – Snaps'" || fail "Return in the grid didn't open the viewer"
+python3 "$T/a11y.py" | grep -q "frame: '.* – Apertiph'" || fail "Return in the grid didn't open the viewer"
 wtype -k Escape; shot 13-back 1
-python3 "$T/a11y.py" | grep -q "frame: 'Snaps'" || fail "Escape didn't go back to the library"
+python3 "$T/a11y.py" | grep -q "frame: 'Apertiph'" || fail "Escape didn't go back to the library"
 
 # Tab leaves the grid (arrows move in it): out to the sidebar, back in, out to the header bar.
 # (Shift through ydotool: wtype loses it.)
@@ -137,11 +137,11 @@ rm -f "$odd"; sleep 5
 python3 "$T/a11y.py" | grep -q "All Pictures, 9 pictures" || fail "a removed picture wasn't noticed"
 
 # Sorted by file name (settings.toml, as the ☰ menu's Sort By saves it) after a restart.
-mkdir -p "$H/config/snaps"; printf 'sort = "name"\nsort-reverse = false\n' >"$H/config/snaps/settings.toml"
-pkill -x snaps; sleep 0.5; start; shot 15-restart 1.2
+mkdir -p "$H/config/apertiph"; printf 'sort = "name"\nsort-reverse = false\n' >"$H/config/apertiph/settings.toml"
+pkill -x apertiph; sleep 0.5; start; shot 15-restart 1.2
 first=$(python3 "$T/a11y.py" | grep "table cell:" | head -1); echo "sorted by name, first: $first"
 echo "$first" | grep -q "01-plasma" || fail "Sort By File Name didn't put 01-… first"
-grep "scan in" "$O/snaps.log" | sed 's/.*snaps-DEBUG: [0-9:.]* //'
-grep -i -e critical -e warning "$O/snaps.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
-pkill -x snaps
+grep "scan in" "$O/apertiph.log" | sed 's/.*apertiph-DEBUG: [0-9:.]* //'
+grep -i -e critical -e warning "$O/apertiph.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv
+pkill -x apertiph
 rm -rf "$H"

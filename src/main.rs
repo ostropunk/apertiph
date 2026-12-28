@@ -1,4 +1,4 @@
-//! Snaps: a picture viewer that can also organise. Here: the command line is checked, then the
+//! Apertiph: a picture viewer that can also organise. Here: the command line is checked, then the
 //! application runs (`app`). How the code is laid out: docs/specs.md, "The code".
 
 #[macro_use]
@@ -12,6 +12,7 @@ mod editor;
 mod edits;
 mod fitted;
 mod folder;
+mod from_snaps;
 mod fsx;
 mod grid;
 mod heif;
@@ -42,16 +43,21 @@ use gtk::glib;
 
 use crate::contract::cli;
 
-pub const APP_ID: &str = "io.github.ostropunk.Snaps";
+pub const APP_ID: &str = "io.github.ostropunk.Apertiph";
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     // Started by D-Bus (the .service file): GApplication's own flag, no command line of ours.
     let service = args.iter().any(|a| a == "--gapplication-service");
+    // Before anything is read, also the language of the answers below.
+    let brought = from_snaps::bring_over(&glib::user_config_dir(), &glib::user_data_dir());
+    let mut with_window = true;
     if !service {
         // Mistakes, --help and --version answered here, in this terminal, before any window.
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        if let Err(e) = cli::parse(&args, &cwd) {
+        let request = cli::parse(&args, &cwd);
+        with_window = request.as_ref().is_ok_and(cli::Request::opens_window);
+        if let Err(e) = request {
             use std::io::IsTerminal;
             let code = e.exit_code();
             let tty =
@@ -64,6 +70,10 @@ fn main() -> glib::ExitCode {
             }
             return glib::ExitCode::from(code as u8);
         }
+    }
+    if let Err(e) = brought {
+        from_snaps::tell_failure(&e, with_window);
+        return glib::ExitCode::FAILURE;
     }
     app::run(&args)
 }

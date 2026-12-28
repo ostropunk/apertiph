@@ -1,4 +1,4 @@
-//! Real keys, as a compositor sends them, in Snaps' own window: what a held one repeats, and what the
+//! Real keys, as a compositor sends them, in Apertiph's own window: what a held one repeats, and what the
 //! menus and questions do with it. Needs a Wayland session of its own: tests/grid.sh gives it one, if
 //! cage is installed, and tests/keyboard.py presses the keys. (GTK's other backends send the repeats otherwise.)
 
@@ -8,7 +8,7 @@ use crate::window::Window;
 
 const A_MOMENT: Duration = Duration::from_millis(700);
 
-/// Snaps with twenty pictures, and somebody at the keyboard.
+/// Apertiph with twenty pictures, and somebody at the keyboard.
 pub struct AtTheKeys {
     pub window: Rc<Window>,
     pub paths: Vec<PathBuf>,
@@ -34,7 +34,7 @@ impl Drop for Keyboard {
 
 /// tests/keyboard.py, pressing what `args` say.
 fn keyboard(args: &str, flags: gio::SubprocessFlags) -> gio::Subprocess {
-    let script = std::env::var("SNAPS_TEST_KEYS").unwrap();
+    let script = std::env::var("APERTIPH_TEST_KEYS").unwrap();
     let args: Vec<&std::ffi::OsStr> =
         [script.as_str()].into_iter().chain(args.split_whitespace()).map(AsRef::as_ref).collect();
     gio::Subprocess::newv(&args, flags).unwrap()
@@ -42,7 +42,7 @@ fn keyboard(args: &str, flags: gio::SubprocessFlags) -> gio::Subprocess {
 
 /// Runs `test` with the pictures of a new folder; without a keyboard for it, not at all.
 pub fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
-    if std::env::var_os("SNAPS_TEST_KEYS").is_none() {
+    if std::env::var_os("APERTIPH_TEST_KEYS").is_none() {
         eprintln!("no keyboard for tests (tests/grid.sh has one, with cage): skipped");
         return;
     }
@@ -347,7 +347,7 @@ fn keys_that_open_a_menu_choose_its_picture() {
     });
 }
 
-/// Keys pressed straight after the Menu key are for the menu, also while Snaps is busy: the grid and the
+/// Keys pressed straight after the Menu key are for the menu, also while Apertiph is busy: the grid and the
 /// viewer stay at the picture that the menu was opened for.
 #[test]
 fn keys_straight_after_the_menu_key_are_for_the_menu() {
@@ -377,7 +377,7 @@ fn keys_straight_after_the_menu_key_are_for_the_menu() {
         stays_open("in the viewer").await;
         assert_eq!(viewer.current().as_ref(), Some(&k.paths[1]));
 
-        // Another picture comes while the menu is open (`snaps next`): the menu isn't for that one.
+        // Another picture comes while the menu is open (`apertiph next`): the menu isn't for that one.
         k.press("Menu").await;
         assert!(k.open_menu().is_some());
         viewer.page.activate_action("viewer.next", None).unwrap();
@@ -443,7 +443,7 @@ fn keys_delete_and_undo_in_both_pages() {
     });
 }
 
-/// Another key let go of while Return is held (GTK's repeats have the time of that then), and Snaps
+/// Another key let go of while Return is held (GTK's repeats have the time of that then), and Apertiph
 /// busy for longer than repeats take: the question still isn't answered.
 #[test]
 fn keys_held_down_are_known_after_another_is_let_go_of() {

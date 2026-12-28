@@ -1,4 +1,4 @@
-# Snaps
+# Apertiph
 
 A picture viewer for Linux that can also organise. Your folders are your albums; a small library on
 top adds tags, ratings and albums of pictures from anywhere. It never changes your files unless
@@ -8,13 +8,42 @@ Early days: the viewer, the library, organising and the command line work (miles
 [docs/design.md](docs/design.md) for what it will do and [docs/specs.md](docs/specs.md) for what
 it is built from.
 
+**The name** is aperture and aperitif, with the *ph* of photograph, and is said like "aperitif" without its
+middle *i*: *apertif*. Both words come from the Latin *aperire*, to open.
+
+## If you used Snaps
+
+Apertiph was called Snaps before. **Quit Snaps before you install Apertiph.** The first time Apertiph starts,
+it copies your library, its backups, your settings, your style and your own languages from Snaps' folders.
+That is done once: what you do in Snaps after that doesn't come along. If something can't be copied, such as
+when the disk is full, Apertiph says so, doesn't start, and tries again the next time.
+
+- **The command** is `apertiph`, not `snaps`. On D-Bus it is `io.github.ostropunk.Apertiph`.
+- **Your pictures** aren't touched. The files with edits beside them (`photo.jpg.svg`) and libraries that
+  you exported from Snaps work as before.
+- **A style from a theme** that is there already, such as ostrobar's, goes before the one you had in Snaps.
+- **Opening pictures:** if pictures opened in Snaps, let them open in Apertiph, all types at once:
+
+  ```sh
+  app=io.github.ostropunk.Apertiph.desktop
+  xdg-mime default $app $(sed -n 's/^MimeType=//p' /usr/share/applications/$app | tr ';' ' ')
+  ```
+
+- **With pacman,** Apertiph takes the place of Snaps. If you have the local repository `[snaps]`, either go
+  on using it (`APERTIPH_PACMAN_REPO=/srv/pacman/snaps packaging/arch/local-repo.sh`), or take `[snaps]` out of
+  `/etc/pacman.conf` when you add `[apertiph]`. With both, pacman keeps Snaps.
+- **To go back to Snaps,** install its package again (`sudo pacman -U …/snaps-….pkg.tar.zst`). Its library is as
+  you left it. Then update with `--ignore snaps`, or Apertiph takes its place again.
+- **When you are sure that you have everything,** you can remove Snaps' own files: `~/.local/share/snaps`,
+  `~/.config/snaps` and `~/.cache/snaps`.
+
 ## Use
 
-**The library.** Add the folders your pictures are in (the +); Snaps finds the pictures in them
+**The library.** Add the folders your pictures are in (the +); Apertiph finds the pictures in them
 and their sub-folders, and keeps watching them. Tabs at the top (Alt+1 to Alt+4) choose what the
 list on the left holds: **Library** (All Pictures, Favourites, Recently Added, Ratings, Tags),
 **Albums**, **Folders** (the folder tree) or **Dates** (years and months); each tab remembers what
-it showed, and Snaps opens on the tab used last. The list chooses what the grid shows, newest first (by the date the picture was
+it showed, and Apertiph opens on the tab used last. The list chooses what the grid shows, newest first (by the date the picture was
 taken, else the file's date); ☰ → Sort By sorts by date taken, file name, rating or date added,
 with Reverse Order to turn it round (remembered). Return or a double click opens a picture; Escape goes back. The viewer's controls are on one see-through bar
 along the bottom (previous, the slideshow, next, rotate, zoom, full screen, information, ☰); the
@@ -26,7 +55,7 @@ a folder from the library (−) leaves its pictures where they are.
 **Organising.** Choose pictures in the grid (Ctrl+click, Shift+click, Ctrl+a) or open one, then
 use the picture menu (☰ or F10; or right-click a picture, long-press it, or press Menu or
 Shift+F10) or its keys. With none chosen, the keys act on the picture with the focus;
-when the picture they are for has left the list, or is out of sight, Snaps says so first. Ratings, favourites, tags and albums live in the
+when the picture they are for has left the list, or is out of sight, Apertiph says so first. Ratings, favourites, tags and albums live in the
 library only; the files stay as they are. Rotate, copy, move, rename and trash do change files, and only
 when you ask. + makes a new album; **Make Album from Folder…** (a right click or the Menu key on a
 folder in the sidebar or the grid, or ☰ with the folder shown) makes one holding that folder's
@@ -39,7 +68,7 @@ picture rotates at once and its file once you stop pressing; in the grid, the ch
 the two rotate buttons at the left of the header bar). A
 camera's orientation tag counts: a picture rotates from the way it is shown. Nothing is lost:
 JPEG is rotated losslessly (libjpeg-turbo moves its blocks; a picture whose size isn't a whole
-number of blocks loses a strip of a few pixels at one edge, and Snaps says so); PNG, lossless
+number of blocks loses a strip of a few pixels at one edge, and Apertiph says so); PNG, lossless
 WebP and BMP (not the rare compressed ones) have their pixels saved rotated, keeping their other
 data; lossy WebP and TIFF, every page of it, get only their orientation tag changed, which some apps
 ignore. What another program put behind the picture in its file stays there. GIF and the rest rotate on screen only.
@@ -59,11 +88,11 @@ Pictures holding a second picture or a video (motion photos, depth maps) aren't 
 | Ctrl+Shift+s | send to (the phone, the clipboard …): see Send To below |
 | Delete | move to the trash (asks first); in the grid the next picture is chosen then |
 
-Snaps keeps what it knows in `~/.local/share/snaps/library.db` (what is in it:
+Apertiph keeps what it knows in `~/.local/share/apertiph/library.db` (what is in it:
 [docs/database.md](docs/database.md)) and its thumbnails in the shared
 thumbnail cache (`~/.cache/thumbnails`), which file managers use too.
 
-**The viewer.** `snaps [FILE|FOLDER]…`: a file opens with its folder's other pictures around it; a folder opens at
+**The viewer.** `apertiph [FILE|FOLDER]…`: a file opens with its folder's other pictures around it; a folder opens at
 its first picture. Pictures can also be dropped onto the window.
 
 | Key | Does |
@@ -117,37 +146,37 @@ sets the seconds (3, 5, 10 or 30, remembered).
 With the pointer: Ctrl+wheel or pinch zooms, the wheel steps through pictures (scrolls when zoomed
 in), dragging moves a zoomed picture, a double click switches between fit and 100%.
 
-**From the command line** (a running Snaps gets it; `snaps --help` for all):
+**From the command line** (a running Apertiph gets it; `apertiph --help` for all):
 
 | Command | Does |
 |---|---|
-| `snaps [FILE\|FOLDER]…` | show them in the viewer |
-| `snaps --album NAME` / `--folder PATH` | show an album / a library folder in the grid |
-| `snaps add-to-album NAME FILE…` | put pictures into an album (made if needed), no window |
-| `snaps slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
-| `snaps export FILE` | write ratings, favourites, tags and albums to a TOML file |
-| `snaps import FILE` | add the marks in such a file to the library (nothing is taken away) |
-| `snaps backups` | list the backups of the library |
-| `snaps restore BACKUP` | go back to one of them (`latest`: the newest good one); the library there is now is kept |
+| `apertiph [FILE\|FOLDER]…` | show them in the viewer |
+| `apertiph --album NAME` / `--folder PATH` | show an album / a library folder in the grid |
+| `apertiph add-to-album NAME FILE…` | put pictures into an album (made if needed), no window |
+| `apertiph slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
+| `apertiph export FILE` | write ratings, favourites, tags and albums to a TOML file |
+| `apertiph import FILE` | add the marks in such a file to the library (nothing is taken away) |
+| `apertiph backups` | list the backups of the library |
+| `apertiph restore BACKUP` | go back to one of them (`latest`: the newest good one); the library there is now is kept |
 
 **Albums point to pictures.** Nothing done with an album copies, moves, renames or deletes a file, and
 several albums can have the same picture. It can lie anywhere: one outside the library's folders gets an
 entry of its own (its folder isn't taken in), with ratings, tags and edits like the others, and shows
-with a small mark. If the file is moved or renamed, Snaps finds it again: always when Snaps did it, else
+with a small mark. If the file is moved or renamed, Apertiph finds it again: always when Apertiph did it, else
 in the same folder or in the library's folders. If it is gone, or its disk isn't connected, it stays in
 the album as **Missing**; **Find File…** in its menu points it out. A picture in a folder for temporary
-files wouldn't last: Snaps asks where to save a copy of it first.
+files wouldn't last: Apertiph asks where to save a copy of it first.
 
-Other programs can do the same over D-Bus (`io.github.ostropunk.Snaps`, see
+Other programs can do the same over D-Bus (`io.github.ostropunk.Apertiph`, see
 [docs/specs.md](docs/specs.md#d-bus)), and read the picture on screen. A stylesheet in
-`~/.config/snaps/style.css` goes over the theme, and is read again whenever it changes (a link
-too: the file it points to). `snaps add-to-album --choose FILE…` asks which album, in the window.
+`~/.config/apertiph/style.css` goes over the theme, and is read again whenever it changes (a link
+too: the file it points to). `apertiph add-to-album --choose FILE…` asks which album, in the window.
 
 **Send To…** (Ctrl+Shift+s, in the picture menu) hands the chosen pictures to a share hub, which
 asks where they go: with the ostrobar bar installed its Share (the phone, the clipboard, and
 Wallpaper for one picture: the wallpaper of the bar's current theme). Another
-hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/snaps/settings.toml`
-(`{uris}`: file: URIs, one a line); `share-command = []` turns it off. A picture with edits goes as a
+hub: `share-command = ["my-share", "{uris}", "{label}"]` in `~/.config/apertiph/settings.toml`
+(`{uris}`: file: URIs, one a line; `{paths}`: full paths instead); `share-command = []` turns it off. A picture with edits goes as a
 copy that is kept for a day only: for a wallpaper, save a copy of your own and send that.
 
 Pictures are known by their ending, else by their first bytes (a download that lost its `.jpg`
@@ -178,19 +207,19 @@ a folder's menu in the sidebar (right click, or the Menu key) has **Rename Pictu
 - **Export…** (the picture menu) copies the chosen pictures to a folder, named by a pattern, as
   they are or smaller (3840, 2048 or 1280 px on the longest side) as JPEG, without the camera's
   data and the place, for sharing.
-- **Places** come from GeoNames' list of towns of 5,000 people or more, built into Snaps: nothing
+- **Places** come from GeoNames' list of towns of 5,000 people or more, built into Apertiph: nothing
   leaves the computer. **Look Up Places Online** (☰, off by default) asks OpenStreetMap's
   Nominatim instead (finer names, in your language; it sends the pictures' positions, one a
   second, needs `curl`, and keeps the answers in the library).
 
-**Languages.** English and Swedish are built in; Snaps follows the system's language, or
-`language = "sv"` in `~/.config/snaps/settings.toml`. Every text is looked up by a key in a file a
+**Languages.** English and Swedish are built in; Apertiph follows the system's language, or
+`language = "sv"` in `~/.config/apertiph/settings.toml`. Every text is looked up by a key in a file a
 language (`data/languages/`), so another language, or your own wording of a few texts, is one file
-in `~/.local/share/snaps/languages/<code>.toml`: see [data/languages/README.md](data/languages/README.md).
+in `~/.local/share/apertiph/languages/<code>.toml`: see [data/languages/README.md](data/languages/README.md).
 
 **Keeping your marks.** Ratings, favourites, tags, albums and edits live only in the library. ☰ →
-**Export Library…** (or `snaps export FILE`) writes them to one TOML file; **Import Library…** (or
-`snaps import FILE`) adds them to a library again, on this computer or another. Pictures are found
+**Export Library…** (or `apertiph export FILE`) writes them to one TOML file; **Import Library…** (or
+`apertiph import FILE`) adds them to a library again, on this computer or another. Pictures are found
 by their path, else by their fingerprint, so files moved or renamed since are still found. A picture
 that has edits in the library already keeps those.
 
@@ -199,14 +228,14 @@ next to it when you change them, where darktable, digiKam and others read them; 
 already there (darktable's, say) keeps everything else in it. A picture's edits go to `NAME.EXT.svg`
 when you change them: a drawing over the picture, which a browser or Inkscape opens. It links to your
 file, so what you hid is still in the picture beside it. To give a picture away, use Send To… or Export….
-Snaps doesn't read the drawing back, and leaves an SVG alone that it didn't write or that was changed since.
-Whoever wrote it, an XMP sidecar goes with its picture when Snaps renames, moves, copies, imports or
-trashes that, and back with Undo. So does an SVG that Snaps wrote.
+Apertiph doesn't read the drawing back, and leaves an SVG alone that it didn't write or that was changed since.
+Whoever wrote it, an XMP sidecar goes with its picture when Apertiph renames, moves, copies, imports or
+trashes that, and back with Undo. So does an SVG that Apertiph wrote.
 
-Snaps also keeps **backups** of the library file, in `~/.local/share/snaps/backups` (for you only):
+Apertiph also keeps **backups** of the library file, in `~/.local/share/apertiph/backups` (for you only):
 one a day when something has changed (the last 7, and one a month for 6 months before them), and one
-before a newer Snaps changes it. `snaps backups` lists them, `snaps restore latest` (or a name from the
-list) goes back to one; the library there was is kept too. If the file is damaged or gone, Snaps says so
+before a newer Apertiph changes it. `apertiph backups` lists them, `apertiph restore latest` (or a name from the
+list) goes back to one; the library there was is kept too. If the file is damaged or gone, Apertiph says so
 when it starts and offers the newest good backup.
 
 ## Build
@@ -214,48 +243,46 @@ when it starts and offers the newest good backup.
 Needs Rust 1.85 or newer, GTK 4.14+ and libadwaita 1.8+ (with their development files).
 
 ```sh
-cargo build --release      # → target/release/snaps
+cargo build --release      # → target/release/apertiph
 cargo test
 ```
 
-`data/io.github.ostropunk.Snaps.desktop` (to `/usr/share/applications/`) makes it show up under
-"Open with"; `data/io.github.ostropunk.Snaps.service` (to `/usr/share/dbus-1/services/`) starts it
+`data/io.github.ostropunk.Apertiph.desktop` (to `/usr/share/applications/`) makes it show up under
+"Open with"; `data/io.github.ostropunk.Apertiph.service` (to `/usr/share/dbus-1/services/`) starts it
 for a D-Bus call.
 
-On Arch, `packaging/arch/PKGBUILD` builds a package from the committed `main` of `~/src/snaps`
-(another checkout: `SNAPS_REPO=/path`) that installs all of the above to `/usr`.
+On Arch, `packaging/arch/PKGBUILD` builds a package from the committed `main` of `~/src/apertiph`
+(another checkout: `APERTIPH_REPO=/path`) that installs all of the above to `/usr`.
 `packaging/arch/local-repo.sh` builds it into a local pacman repository, so pacman (and yay)
-install and update Snaps like any other package. Once, set up the repository (outside the home
+install and update Apertiph like any other package. Once, set up the repository (outside the home
 folder: pacman downloads as the `alpm` user):
 
 ```sh
-sudo install -d -o "$USER" -g "$USER" /srv/pacman/snaps
-printf '\n[snaps]\nSigLevel = Optional TrustAll\nServer = file:///srv/pacman/snaps\n' | sudo tee -a /etc/pacman.conf
+sudo install -d -o "$USER" -g "$USER" /srv/pacman/apertiph
+printf '\n[apertiph]\nSigLevel = Optional TrustAll\nServer = file:///srv/pacman/apertiph\n' | sudo tee -a /etc/pacman.conf
 ```
 
 Then, after each change on `main`:
 
 ```sh
 packaging/arch/local-repo.sh   # build, into the repository
-sudo pacman -Syu               # or yay: installs or updates Snaps with the rest
+sudo pacman -Syu               # or yay: installs or updates Apertiph with the rest
 ```
 
-**Before an update from a Snaps that has no `snaps backups`:** the first start of the new one changes the library file (your
-ratings, tags and albums; no picture), after a copy of it is kept (`snaps backups`). Don't go back to the
-older Snaps after that without going back to that copy too: it opens the changed library without a word,
-can't put pictures into albums, and forgets pictures whose files have been away for a month, with their
-marks. To go back:
+**Going back to an older version:** a newer Apertiph may change the library file (your ratings, tags, albums and
+edits; no picture) the first time it starts, and an older one refuses a library it doesn't know. A copy from
+before the change is kept, so:
 
-1. Quit Snaps.
-2. Install the older package without starting it: `sudo pacman -U /var/cache/pacman/pkg/snaps-….pkg.tar.zst`.
-   Pacman keeps those that were installed there; `/srv/pacman/snaps` has only the newest, as
-   `local-repo.sh` removes the one before.
-3. Put a copy of the file `~/.local/share/snaps/backups/library-…-before-upgrade.db` in the place of
-   `~/.local/share/snaps/library.db`, and remove `library.db-wal` and `library.db-shm` next to it.
+1. Quit Apertiph.
+2. Install the older package without starting it: `sudo pacman -U /var/cache/pacman/pkg/apertiph-….pkg.tar.zst`.
+   Pacman keeps those that were installed there; the repository has only the newest, as `local-repo.sh`
+   removes the one before.
+3. Put a copy of the file `~/.local/share/apertiph/backups/library-…-before-upgrade.db` in the place of
+   `~/.local/share/apertiph/library.db`, and remove `library.db-wal` and `library.db-shm` next to it.
 
-What was done in Snaps since the update (ratings, tags, albums, edits) is lost by that; keep a copy of the
-`library.db` there was if you may want it. The next `sudo pacman -Syu` installs the new Snaps again, and its
-first start changes the library again: `sudo pacman -Syu --ignore snaps` leaves the older one.
+What was done since the update (ratings, tags, albums, edits) is lost by that; keep a copy of the
+`library.db` there was if you may want it. The next `sudo pacman -Syu` installs the newer Apertiph again, and that
+changes the library again. `sudo pacman -Syu --ignore apertiph` leaves the older one.
 
 Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`.
 
@@ -265,42 +292,42 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   missing pictures, the folder tree, marks, tags, albums, views, export and import), putting
   pictures into albums (every file stays where it is, byte for byte), backups of the library and going back to one, rotating files, XMP sidecars, HEIC/AVIF, the command line, the D-Bus calls
   and the thumbnail cache. It makes its own pictures. RAW previews are checked on camera files:
-  `SNAPS_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
+  `APERTIPH_RAW_SAMPLES=DIR cargo test` (free samples: raw.pixls.us, CC0).
 - `tests/grid.sh`: the tests that need a window (`window_…`), on GTK's broadway backend, which shows nothing on the
   desktop: what an action is for while the list changes, Delete and Undo, large text and little room, the slideshow,
   messages, and closing the window while there is work to finish. With `cage` installed it also runs those that press
   real keys (`keys_…`, with `tests/keyboard.py`), in a Wayland session without a screen. `cargo test` leaves all of
   these out, so run both before each commit, as the CI does.
 - In a Wayland session on a test machine (it types into the session):
-  `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/snaps DIR OUT` takes a
-  screenshot of every viewer screen; `tests/library-shots.sh target/release/snaps DIR OUT` goes
+  `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/apertiph DIR OUT` takes a
+  screenshot of every viewer screen; `tests/library-shots.sh target/release/apertiph DIR OUT` goes
   through the library in a home of its own (from the empty start to a restart) and prints `FAIL:`
-  lines for what didn't work; `tests/organise-shots.sh target/release/snaps DIR OUT` rates, tags,
+  lines for what didn't work; `tests/organise-shots.sh target/release/apertiph DIR OUT` rates, tags,
   makes an album, renames, copies, moves and trashes, checking the library file and the disk (it
-  also needs ydotool); `tests/turn-shots.sh target/release/snaps DIR OUT` rotates pictures in the
+  also needs ydotool); `tests/turn-shots.sh target/release/apertiph DIR OUT` rotates pictures in the
   grid and the viewer and undoes, checking the files with ImageMagick; `tests/controls-shots.sh
-  target/release/snaps DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
+  target/release/apertiph DIR OUT` checks the viewer's bar (fading in and out, its buttons, making
   room for a toast), the picture menu on a right click and the Menu key, and the grid's rotate
   buttons (it moves the pointer with Hyprland and ydotool);
-  `tests/names-shots.sh target/release/snaps DIR OUT` renames many by a pattern (also from the header buttons and a folder's right-click menu), exports (smaller)
+  `tests/names-shots.sh target/release/apertiph DIR OUT` renames many by a pattern (also from the header buttons and a folder's right-click menu), exports (smaller)
   and imports from a card, each with Undo;
-  `tests/crop-shots.sh target/release/snaps DIR OUT` crops by the pointer and the keys, rotates and
+  `tests/crop-shots.sh target/release/apertiph DIR OUT` crops by the pointer and the keys, rotates and
   exports what is cropped, tiles the edit page with large text, and holds Return and Ctrl+Z down;
-  `tests/asking-shots.sh target/release/snaps DIR OUT` turns the settings in ☰ on and off, and
+  `tests/asking-shots.sh target/release/apertiph DIR OUT` turns the settings in ☰ on and off, and
   deletes an album and removes a folder, each first cancelled;
-  `tests/albums-shots.sh target/release/snaps DIR OUT` has pictures outside the library, a missing one,
+  `tests/albums-shots.sh target/release/apertiph DIR OUT` has pictures outside the library, a missing one,
   Find File… and a damaged library, also with large text in a narrow window;
-  `tests/menus-shots.sh target/release/snaps DIR OUT` opens the picture menu with quick keys and clicks on
+  `tests/menus-shots.sh target/release/apertiph DIR OUT` opens the picture menu with quick keys and clicks on
   a busy machine, shows the albums' questions in Swedish, and goes back to a backup with the window open;
-  `tests/language-shots.sh target/release/snaps DIR OUT` checks the Swedish texts, a language
-  file of the user's own and the `language` setting (the other tests run Snaps in English);
-  `tests/formats-shots.sh target/release/snaps DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
-  XMP sidecars, and exports and imports; `tests/contract-shots.sh target/release/snaps DIR OUT` drives the command
+  `tests/language-shots.sh target/release/apertiph DIR OUT` checks the Swedish texts, a language
+  file of the user's own and the `language` setting (the other tests run Apertiph in English);
+  `tests/formats-shots.sh target/release/apertiph DIR RAWDIR OUT` shows HEIC, AVIF and RAWs, writes
+  XMP sidecars, and exports and imports; `tests/contract-shots.sh target/release/apertiph DIR OUT` drives the command
   line, add-to-album (from outside the library, refusals, the question, cancel; no file touched), D-Bus, the slideshow and
   the stylesheet (for starting by D-Bus it needs the `.service` file in
-  `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Snaps open, prints what a screen reader sees.
-  `G_MESSAGES_DEBUG=snaps` logs how long each picture took to decode.
+  `~/.local/share/dbus-1/services`, with its `Exec` pointing at the binary); `tests/a11y.py`, with Apertiph open, prints what a screen reader sees.
+  `G_MESSAGES_DEBUG=apertiph` logs how long each picture took to decode.
 
-License: MIT. The icons in `data/icons` are drawn for Snaps, under the same license.
+License: MIT. The icons in `data/icons` are drawn for Apertiph, under the same license.
 `data/places.tsv` is made from [GeoNames](https://www.geonames.org) (`packaging/places.sh`),
 under CC BY 4.0.

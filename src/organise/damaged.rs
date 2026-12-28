@@ -1,4 +1,4 @@
-//! The library file is damaged or gone: Snaps says so, and offers the newest good backup. And what
+//! The library file is damaged or gone: Apertiph says so, and offers the newest good backup. And what
 //! follows when another library took the place of the one there was, also from the command line.
 
 use super::*;
@@ -26,7 +26,7 @@ impl Organiser {
     }
 
     pub fn library_is_damaged(self: &Rc<Self>, error: &str) {
-        glib::g_warning!("snaps", "library {}: {error}", library::default_path().display());
+        glib::g_warning!("apertiph", "library {}: {error}", library::default_path().display());
         if self.damaged.is_told.replace(true) {
             return;
         }

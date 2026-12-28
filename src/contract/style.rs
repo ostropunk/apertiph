@@ -1,5 +1,5 @@
-//! The user's own stylesheet, `~/.config/snaps/style.css`, on top of the theme: a bar or theme
-//! switcher can recolour Snaps by writing it. Read at the start and again whenever it changes.
+//! The user's own stylesheet, `~/.config/apertiph/style.css`, on top of the theme: a bar or theme
+//! switcher can recolour Apertiph by writing it. Read at the start and again whenever it changes.
 //! It may be a link (a bar's theme, a dotfiles manager): then a change of the file it points to
 //! counts too.
 
@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gtk::{gdk, gio, glib, prelude::*};
 
 pub fn path() -> PathBuf {
-    glib::user_config_dir().join("snaps").join("style.css")
+    glib::user_config_dir().join("apertiph").join("style.css")
 }
 
 fn load(provider: &gtk::CssProvider) {
@@ -25,7 +25,7 @@ fn load(provider: &gtk::CssProvider) {
 fn watch_folder(dir: &Path, file: PathBuf, changed: impl Fn() + 'static) -> Option<gio::FileMonitor> {
     let monitor = gio::File::for_path(dir)
         .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-        .inspect_err(|e| glib::g_debug!("snaps", "not watching {}: {e}", dir.display()))
+        .inspect_err(|e| glib::g_debug!("apertiph", "not watching {}: {e}", dir.display()))
         .ok()?;
     monitor.connect_changed(move |_, f, other, _| {
         let ours = |f: Option<&gio::File>| f.and_then(|f| f.path()).is_some_and(|p| p == file);
@@ -49,7 +49,7 @@ pub fn watch() {
     let Some(display) = gdk::Display::default() else { return };
     let provider = gtk::CssProvider::new();
     provider.connect_parsing_error(|_, section, error| {
-        glib::g_warning!("snaps", "{}: {}: {}", path().display(), section.to_str(), error.message());
+        glib::g_warning!("apertiph", "{}: {}: {}", path().display(), section.to_str(), error.message());
     });
     load(&provider);
     gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER);
@@ -65,13 +65,13 @@ pub fn watch() {
         }
     };
     follow();
-    let folder = glib::user_config_dir().join("snaps");
+    let folder = glib::user_config_dir().join("apertiph");
     let _ = std::fs::create_dir_all(&folder);
     let own = watch_folder(&folder, path(), move || {
         load(&provider);
         follow();
     });
-    // Kept for as long as Snaps runs.
+    // Kept for as long as Apertiph runs.
     std::mem::forget(own);
     std::mem::forget(target);
 }

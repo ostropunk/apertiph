@@ -1,5 +1,5 @@
 //! Thumbnails in the freedesktop thumbnail cache (`~/.cache/thumbnails`), shared with file
-//! managers and other viewers: what they made, Snaps reuses, and the other way round.
+//! managers and other viewers: what they made, Apertiph reuses, and the other way round.
 //! <https://specifications.freedesktop.org/thumbnail-spec/latest/>
 
 use std::fs::File;
@@ -16,7 +16,7 @@ use crate::library::SavedEdits;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Size {
-    #[allow(dead_code)] // in the spec; Snaps uses the bigger two
+    #[allow(dead_code)] // in the spec; Apertiph uses the bigger two
     Normal,
     Large,
     XLarge,
@@ -40,7 +40,7 @@ impl Size {
     }
 }
 
-const FAIL_DIR: &str = "fail/snaps-1";
+const FAIL_DIR: &str = "fail/apertiph-1";
 
 pub fn uri(path: &Path) -> Option<String> {
     gtk::glib::filename_to_uri(path, None).ok().map(|u| u.to_string())
@@ -78,7 +78,7 @@ impl Cache {
     }
 
     /// Drops what the cache has for `path` (all sizes, and a failure), for a picture that changed
-    /// within the second its thumbnail is dated by. Everyone's thumbnails, not only Snaps'.
+    /// within the second its thumbnail is dated by. Everyone's thumbnails, not only Apertiph's.
     pub fn forget(&self, path: &Path) {
         let Some(uri) = uri(path) else { return };
         for size in [Size::Normal, Size::Large, Size::XLarge] {
@@ -177,7 +177,7 @@ fn write(dest: &Path, img: &RgbaImage, uri: &str, mtime: u64) -> std::io::Result
         let text = |e: &mut png::Encoder<_>, k: &str, v: &str| e.add_text_chunk(k.into(), v.into());
         text(&mut enc, "Thumb::URI", uri).map_err(std::io::Error::other)?;
         text(&mut enc, "Thumb::MTime", &mtime.to_string()).map_err(std::io::Error::other)?;
-        text(&mut enc, "Software", "Snaps").map_err(std::io::Error::other)?;
+        text(&mut enc, "Software", "Apertiph").map_err(std::io::Error::other)?;
         let mut w = enc.write_header().map_err(std::io::Error::other)?;
         w.write_image_data(img.as_raw()).map_err(std::io::Error::other)?;
         w.finish().map_err(std::io::Error::other)?;

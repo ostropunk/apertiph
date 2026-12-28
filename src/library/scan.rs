@@ -249,7 +249,7 @@ const BATCH_TIME: Duration = Duration::from_secs(1);
 /// without the folder's date changing).
 ///
 /// The library is locked only while something is written, a moment at a time; what was seen before
-/// is looked at again just before (see `lock_after`), as Snaps itself may have moved a file
+/// is looked at again just before (see `lock_after`), as Apertiph itself may have moved a file
 /// meanwhile. A folder counts as seen when all of it is written: a scan that is stopped goes on from
 /// there the next time.
 pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rusqlite::Result<ScanReport> {
@@ -378,7 +378,7 @@ pub(super) fn write_new(
 
 /// Looks at the disk with `look`, then locks the library to write what that saw. Not the other way
 /// round: a slow disk (a network folder) would keep everything else from writing. If something else
-/// wrote in between, or the lock was long in coming, it is looked at again: Snaps may have moved a
+/// wrote in between, or the lock was long in coming, it is looked at again: Apertiph may have moved a
 /// file, or another program saved one.
 fn lock_after<T>(
     conn: &Connection,

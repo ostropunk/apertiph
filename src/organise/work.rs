@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Held while work is going on: Snaps stays, and so does the window (hidden, if it was closed).
+/// Held while work is going on: Apertiph stays, and so does the window (hidden, if it was closed).
 pub(super) struct Working {
     organiser: Rc<Organiser>,
     _stay: Option<gio::ApplicationHoldGuard>,
@@ -77,7 +77,7 @@ impl Organiser {
     pub(super) fn notify_if_hidden(&self, text: &str) {
         if self.closed.get() && !self.window.is_visible() {
             if let Some(app) = self.window.application() {
-                let n = gio::Notification::new("Snaps");
+                let n = gio::Notification::new("Apertiph");
                 n.set_body(Some(text));
                 app.send_notification(None, &n);
             }

@@ -1,5 +1,5 @@
 //! The window's way of writing to the library: on a thread with a connection of its own, one
-//! write after the other. Another writer (a scan, an import, another Snaps) may have the library
+//! write after the other. Another writer (a scan, an import, another Apertiph) may have the library
 //! locked for a moment; the window goes on meanwhile. The window's own connection only reads.
 
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ impl Writer {
             }
         };
         std::thread::Builder::new()
-            .name("snaps-writer".into())
+            .name("apertiph-writer".into())
             .spawn(work)
             .expect("a thread for writing to the library");
         Writer { writes }

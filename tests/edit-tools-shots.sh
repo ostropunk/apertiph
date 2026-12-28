@@ -1,23 +1,23 @@
 #!/bin/sh
 # The edit page's tools in a running Wayland session, with its own empty home:
-#   edit-tools-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   edit-tools-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # Puts, drags, writes and draws one of each, changes how they look, and checks the library and what
 # a screen reader hears. Needs grim, wtype, ydotool, python-gobject, Hyprland; types and points into
 # the session, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-9*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
+mkdir -p "$O"; rm -f "$O"/apertiph-9*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/07-* "$H/Pictures/"
-DB="$H/data/snaps/library.db"
-pkill -x snaps; sleep 0.5
+DB="$H/data/apertiph/library.db"
+pkill -x apertiph; sleep 0.5
 run() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 svg() { sql "SELECT svg FROM edits e JOIN pictures p ON p.id=e.picture WHERE p.path LIKE '%/$1-%'"; }
@@ -76,6 +76,6 @@ k -k Return; sleep 1.5; shot 94-viewer 0.3; k -k Escape; sleep 0.5
 edit; k t; k -k Return; sleep 0.4; k "Sist"; hyprctl dispatch 'hl.dsp.window.close()' >/dev/null; sleep 0.8
 hears "Keep your edits?" "closing while writing"; press "Keep"; sleep 1
 has 07 '>Sist</tspan>' "the last text"
-grep -i 'critical\|panicked\|warning' "$O/snaps.log" | grep -v 'gtk_at_context_set_accessible_role\|gdk_frame_timings' && fail "warnings in the log"
-pkill -x snaps; rm -rf "$H"
+grep -i 'critical\|panicked\|warning' "$O/apertiph.log" | grep -v 'gtk_at_context_set_accessible_role\|gdk_frame_timings' && fail "warnings in the log"
+pkill -x apertiph; rm -rf "$H"
 echo done

@@ -21,7 +21,7 @@ const MOST_BETWEEN_REPEATS: Duration = Duration::from_secs(3);
 const MENU_TAKES: Duration = Duration::from_millis(200);
 
 /// The name of the controllers that hear the keys.
-const HEARS_KEYS: &str = "snaps-held-keys";
+const HEARS_KEYS: &str = "apertiph-held-keys";
 
 /// A key that is down, as far as is known: its release may go unheard.
 struct Down {
@@ -245,7 +245,7 @@ mod tests {
         let enter = held.pressed(36, 1050, at(50), false);
         assert_eq!(held.pressed(36, 1050, at(650), false), Press { is_repeat: true, ..enter });
         held.released(38, 1700);
-        // Snaps was busy for longer than repeats take.
+        // Apertiph was busy for longer than repeats take.
         assert_eq!(held.pressed(36, 1700, at(6000), false), Press { is_repeat: true, ..enter });
         // The same after another window had the keyboard, but not a press at another time.
         held.lost_the_keyboard(true);

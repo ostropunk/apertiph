@@ -400,7 +400,7 @@ impl Viewer {
 
     fn show_error_page(self: &Rc<Self>, title: &str, detail: &str) {
         self.shown.set(self.shown.get() + 1);
-        self.title.set_title("Snaps");
+        self.title.set_title("Apertiph");
         self.title.set_subtitle("");
         self.page.set_title(&t!("viewer.picture"));
         self.explain_error(title, detail);
@@ -440,7 +440,7 @@ impl Viewer {
         self.tell_current(self.current().as_deref());
         self.schedule_slide();
         let Some(path) = self.current() else {
-            self.title.set_title("Snaps");
+            self.title.set_title("Apertiph");
             self.title.set_subtitle("");
             self.page.set_title(&t!("viewer.picture"));
             self.stack.set_visible_child_name("empty");
@@ -622,7 +622,7 @@ impl Viewer {
         }
     }
 
-    /// Snaps moved, renamed or trashed files: the list follows.
+    /// Apertiph moved, renamed or trashed files: the list follows.
     fn files_changed(self: &Rc<Self>, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf]) {
         let current = self.current();
         // (Of many, each is looked up, not looked for.)

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::fsx::name_of;
 
-/// File name endings Snaps lists in a folder. A file opened by name is shown whatever its name.
+/// File name endings Apertiph lists in a folder. A file opened by name is shown whatever its name.
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "gif", "bmp", "tif", "tiff", "ico", "tga", "qoi",
     "ppm", "pgm", "pbm", "pam", "pnm", "heic", "heif", "hif", "avif",
@@ -45,7 +45,7 @@ pub fn repaired_name(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(format!("{stem}.{ending}")))
 }
 
-/// The format a file's first bytes say, if it is one Snaps reads (by the image crate: HEIC and
+/// The format a file's first bytes say, if it is one Apertiph reads (by the image crate: HEIC and
 /// AVIF are `heif::kind`).
 pub fn format_by_content(path: &Path) -> Option<image::ImageFormat> {
     let f = image::guess_format(&crate::fsx::first_bytes::<32>(path)?).ok()?;
@@ -242,7 +242,7 @@ mod tests {
         let o = open(&[d.path().join("2.png")]).unwrap();
         assert_eq!(o.index, 1);
         assert_eq!(o.files.len(), 3);
-        // A file with an ending Snaps doesn't list is still shown, in name order.
+        // A file with an ending Apertiph doesn't list is still shown, in name order.
         let o = open(&[d.path().join("odd.raw")]).unwrap();
         assert_eq!(o.files.len(), 4);
         assert_eq!(name_of(&o.files[o.index]), "odd.raw");

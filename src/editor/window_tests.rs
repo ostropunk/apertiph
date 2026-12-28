@@ -103,7 +103,7 @@ fn window_edit_nothing_goes_on_to_the_next_picture() {
     });
 }
 
-/// Edits know their file again after Snaps turned it, and after nothing else.
+/// Edits know their file again after Apertiph turned it, and after nothing else.
 #[test]
 fn window_edit_kept_edits_follow_a_turn_but_not_a_change() {
     let folder = TempDir::new("turn-edited");
@@ -134,7 +134,7 @@ fn window_edit_kept_edits_follow_a_turn_but_not_a_change() {
         editor.put();
         editor.done();
         turned().await;
-        assert!(!is_outdated(&editor).await, "turned by Snaps");
+        assert!(!is_outdated(&editor).await, "turned by Apertiph");
         let edits = || library::edits(&editor.conn, &path).unwrap().unwrap();
         assert!(edits().are_made_on(&library::whole_fingerprint_now(&path)));
         // From before all of the file was looked at: turned with it too.

@@ -263,7 +263,7 @@ impl LibraryView {
         let dialog = gtk::FileDialog::builder()
             .title(t!("transfer.export_title"))
             .accept_label(t!("transfer.export"))
-            .initial_name("snaps-library.toml")
+            .initial_name("apertiph-library.toml")
             .filters(&Self::toml_filter())
             .modal(true)
             .build();

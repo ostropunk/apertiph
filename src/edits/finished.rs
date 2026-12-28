@@ -179,6 +179,6 @@ mod tests {
         std::fs::File::open(&path).unwrap().set_modified(before.modified().unwrap()).unwrap();
         assert_eq!(library::fingerprint_now(&path), earlier.fingerprint, "what the ends say");
         assert!(finished_picture(&path, &saved).is_err());
-        assert!(finished_picture(&path, &earlier).is_ok(), "kept before Snaps looked at all of it");
+        assert!(finished_picture(&path, &earlier).is_ok(), "kept before Apertiph looked at all of it");
     }
 }

@@ -48,7 +48,7 @@ impl Window {
         toasts.set_child(Some(&nav));
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("Snaps")
+            .title("Apertiph")
             .default_width(1200)
             .default_height(800)
             .content(&toasts)
@@ -65,7 +65,7 @@ impl Window {
         let organiser =
             Organiser::new(conn.clone(), crate::library::Writer::start(db.clone()), &window, &toasts);
         if let Some(e) = failed.filter(|e| !crate::library::backup::is_damage(e)) {
-            glib::g_warning!("snaps", "library {}: {e}", db.display());
+            glib::g_warning!("apertiph", "library {}: {e}", db.display());
             organiser.tell(&t!("library.couldnt_open", error = e));
         }
         let library = LibraryView::new(&window, conn.clone(), &db, organiser.clone());
@@ -88,12 +88,12 @@ impl Window {
         });
         nav.add(&library.page);
 
-        // The window is named after the page it shows: the picture's, or just Snaps.
+        // The window is named after the page it shows: the picture's, or just Apertiph.
         let (w, home) = (window.clone(), library.page.clone());
         let name_window = move |nav: &adw::NavigationView| {
             let title = nav.visible_page().filter(|p| *p != home).map(|p| p.title());
             w.set_title(Some(
-                &title.map_or("Snaps".to_string(), |name| t!("viewer.window_title", name = name)),
+                &title.map_or("Apertiph".to_string(), |name| t!("viewer.window_title", name = name)),
             ));
         };
         nav.connect_visible_page_notify(name_window.clone());
@@ -148,8 +148,8 @@ impl Window {
         let make_room = Rc::new(move || {
             let page = n.upgrade().and_then(|n| n.visible_page());
             let bars = [
-                ("snaps-above-tabs", below.get() && page == grid.upgrade()),
-                ("snaps-above-edit-bars", page == edit.upgrade()),
+                ("apertiph-above-tabs", below.get() && page == grid.upgrade()),
+                ("apertiph-above-edit-bars", page == edit.upgrade()),
             ];
             for (class, is_wanted) in bars {
                 if is_wanted { t.add_css_class(class) } else { t.remove_css_class(class) }
@@ -408,10 +408,10 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    /// Runs Snaps with a window, does `then` once it is there, and comes back when Snaps has ended.
+    /// Runs Apertiph with a window, does `then` once it is there, and comes back when Apertiph has ended.
     fn session(then: impl FnOnce(Rc<Window>) + 'static) {
         let app = adw::Application::builder()
-            .application_id("org.example.SnapsTest")
+            .application_id("org.example.ApertiphTest")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
         let (kept, then) = (Rc::new(std::cell::RefCell::new(None)), std::cell::Cell::new(Some(then)));
@@ -421,7 +421,7 @@ mod tests {
             *kept.borrow_mut() = Some(w.clone());
             then.take().expect("activated once")(w);
         });
-        glib::timeout_add_seconds_local_once(60, || panic!("Snaps didn't end"));
+        glib::timeout_add_seconds_local_once(60, || panic!("Apertiph didn't end"));
         app.run_with_args::<&str>(&[]);
     }
 
@@ -429,11 +429,11 @@ mod tests {
     /// another disk. Needs a display and a home of its own: tests/grid.sh gives it both.
     #[test]
     fn window_closing_waits_for_the_work() {
-        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+        if std::env::var_os("APERTIPH_TEST_WINDOW").is_none() {
             eprintln!("no display for tests (tests/grid.sh has one): skipped");
             return;
         }
-        gio::resources_register_include!("snaps.gresource").unwrap();
+        gio::resources_register_include!("apertiph.gresource").unwrap();
         let d = TempDir::new("closing");
         let picture = d.path().join("a.png");
         image::RgbImage::new(30, 20).save(&picture).unwrap();
@@ -552,11 +552,11 @@ mod tests {
     /// Edited from the grid: back there, the picture shows with its edits.
     #[test]
     fn window_grid_shows_what_was_edited_from_it() {
-        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+        if std::env::var_os("APERTIPH_TEST_WINDOW").is_none() {
             eprintln!("no display for tests (tests/grid.sh has one): skipped");
             return;
         }
-        gio::resources_register_include!("snaps.gresource").unwrap();
+        gio::resources_register_include!("apertiph.gresource").unwrap();
         let d = TempDir::new("edited-from-grid");
         let folder = d.path().canonicalize().unwrap();
         let picture = folder.join("a.png");
@@ -592,14 +592,14 @@ mod tests {
     }
 
     /// Closing the window at once after Send To…, Save a Copy and the library's Export: each is made
-    /// first. (Snaps' process ends with the window.)
+    /// first. (Apertiph's process ends with the window.)
     #[test]
     fn window_closing_waits_for_copies() {
-        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+        if std::env::var_os("APERTIPH_TEST_WINDOW").is_none() {
             eprintln!("no display for tests (tests/grid.sh has one): skipped");
             return;
         }
-        gio::resources_register_include!("snaps.gresource").unwrap();
+        gio::resources_register_include!("apertiph.gresource").unwrap();
         let d = TempDir::new("closing-copies");
         let folder = d.path().canonicalize().unwrap();
         let picture = folder.join("a.png");
@@ -614,7 +614,7 @@ mod tests {
             fingerprint: crate::library::whole_fingerprint_now(&picture),
         };
         crate::library::set_edits(&conn, &picture, Some(&saved)).unwrap();
-        let config = glib::user_config_dir().join("snaps");
+        let config = glib::user_config_dir().join("apertiph");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("settings.toml"), "share-command = [\"true\", \"{uris}\"]").unwrap();
 
@@ -624,7 +624,7 @@ mod tests {
             w.viewer.page.activate_action("pic.send-to", None).unwrap();
             w.window.close();
         });
-        let sent = glib::user_cache_dir().join("snaps/sent");
+        let sent = glib::user_cache_dir().join("apertiph/sent");
         let is_copy = |p: &Path| image::image_dimensions(p).is_ok_and(|size| size == (2900, 1900));
         let folder_in = |p: &Path| std::fs::read_dir(p).unwrap().next().unwrap().unwrap().path();
         assert!(sent.exists() && is_copy(&folder_in(&sent).join("0/a.png")), "sent");

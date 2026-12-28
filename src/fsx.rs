@@ -1,9 +1,9 @@
-//! Files, the way Snaps handles them everywhere: a file's name as text, moving and copying
+//! Files, the way Apertiph handles them everywhere: a file's name as text, moving and copying
 //! without ever writing over another file, and replacing a file in one step. No GTK here.
 //!
 //! The rule for the user's files: one is removed only when its whole contents are proved to be on
-//! the disk somewhere else, and nothing half written ever has a picture's name. When Snaps or the
-//! computer stops in the middle, there may be a file too many (a hidden `.snaps-….part`, or the
+//! the disk somewhere else, and nothing half written ever has a picture's name. When Apertiph or the
+//! computer stops in the middle, there may be a file too many (a hidden `.apertiph-….part`, or the
 //! original beside its copy), never one too few.
 
 use std::collections::BTreeSet;
@@ -46,7 +46,7 @@ pub fn name_taken(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
-/// Held while one of the user's files is being changed, moved or removed: Snaps does one of these
+/// Held while one of the user's files is being changed, moved or removed: Apertiph does one of these
 /// at a time. A picture renamed while it was being turned would be there twice after, turned under
 /// its old name.
 static CHANGING: Mutex<()> = Mutex::new(());
@@ -246,11 +246,11 @@ pub fn make_folder(dir: &Path) -> io::Result<()> {
     new.into_iter().rev().try_for_each(sync_folder_of)
 }
 
-/// How long a `.snaps-….part` file is left alone, whoever wrote it.
+/// How long a `.apertiph-….part` file is left alone, whoever wrote it.
 const KEEP_PART_SECS: i64 = 24 * 3600;
 
-/// Removes the file if it is what a Snaps that was stopped in the middle left behind: a hidden file
-/// with a [`Part`]'s name, untouched for a day, of a Snaps that isn't running. (What it was to be a
+/// Removes the file if it is what an Apertiph that was stopped in the middle left behind: a hidden file
+/// with a [`Part`]'s name, untouched for a day, of an Apertiph that isn't running. (What it was to be a
 /// copy of is where it was: a part never had a picture's name.)
 pub fn remove_if_left_over(path: &Path) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
@@ -261,7 +261,7 @@ fn remove_if_left_over_at(path: &Path, now: i64) {
     let Some(process) = process_of_part(&name_of(path)) else { return };
     let Ok(meta) = path.symlink_metadata() else { return };
     // (Not its date: a copy is given that of the original. And a process with that number that isn't
-    // a Snaps only puts it off.)
+    // an Apertiph only puts it off.)
     let is_old = meta.ctime() < now - KEEP_PART_SECS;
     let is_in_use = Path::new("/proc").join(process.to_string()).exists();
     if meta.is_file() && is_old && !is_in_use {
@@ -269,15 +269,17 @@ fn remove_if_left_over_at(path: &Path, now: i64) {
     }
 }
 
-/// The number of the process that wrote a file with this name, if it is a [`Part`]'s.
+/// The number of the process that wrote a file with this name, if it is a [`Part`]'s (also one
+/// from when Apertiph was called Snaps).
 fn process_of_part(name: &str) -> Option<u32> {
-    let numbers = name.strip_prefix(".snaps-")?.strip_suffix(".part")?;
+    let numbers =
+        name.strip_prefix(".apertiph-").or_else(|| name.strip_prefix(".snaps-"))?.strip_suffix(".part")?;
     let (process, count) = numbers.split_once('-')?;
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     (is_number(process) && is_number(count)).then(|| process.parse().ok())?
 }
 
-/// Removes what was left over in `dir`, the first time that Snaps writes there.
+/// Removes what was left over in `dir`, the first time that Apertiph writes there.
 fn tidy_once(dir: &Path) {
     static TIDIED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
     if TIDIED.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf()) {
@@ -300,10 +302,10 @@ impl Part {
         tidy_once(to.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new(".")));
         loop {
             let n = COUNT.fetch_add(1, Ordering::Relaxed);
-            let path = to.with_file_name(format!(".snaps-{}-{n}.part", std::process::id()));
+            let path = to.with_file_name(format!(".apertiph-{}-{n}.part", std::process::id()));
             match File::options().read(true).write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok(Part { path, file, placed: false }),
-                // Left by a Snaps that was stopped.
+                // Left by an Apertiph that was stopped.
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
             }
@@ -664,7 +666,7 @@ mod tests {
     fn a_failed_copy_leaves_nothing() {
         let d = TempDir::new("fsx-fail");
         let (a, b) = (d.path().join("a"), d.path().join("b"));
-        if let Some(limit) = std::env::var_os("SNAPS_TEST_LIMIT") {
+        if let Some(limit) = std::env::var_os("APERTIPH_TEST_LIMIT") {
             fs::write(&a, vec![7; 900_000]).unwrap();
             let bytes: libc::rlim_t = limit.to_str().unwrap().parse().unwrap();
             let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
@@ -683,7 +685,7 @@ mod tests {
         for limit in [900_000, 899_999, 450_000, 1] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "fsx::tests::a_failed_copy_leaves_nothing"])
-                .env("SNAPS_TEST_LIMIT", limit.to_string())
+                .env("APERTIPH_TEST_LIMIT", limit.to_string())
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{limit}: {}", String::from_utf8_lossy(&out.stdout));
@@ -694,23 +696,23 @@ mod tests {
         assert!(names(d.path()).is_empty());
     }
 
-    /// Only what a stopped Snaps left is removed, and only after a day.
+    /// Only what a stopped Apertiph left is removed, and only after a day.
     #[test]
     fn left_over_parts_are_removed() {
         let d = TempDir::new("fsx-left-over");
         // (No process has so high a number.)
-        let left = ".snaps-4999999-3.part";
-        let ours = format!(".snaps-{}-900000.part", std::process::id());
+        let left = ".apertiph-4999999-3.part";
+        let ours = format!(".apertiph-{}-900000.part", std::process::id());
         let others = [
             ours.as_str(),
-            ".snaps-4999999-3.part.jpg",
-            ".snaps-4999999-.part",
-            ".snaps-x-3.part",
-            ".snaps-4999999.part",
-            "snaps-4999999-3.part",
+            ".apertiph-4999999-3.part.jpg",
+            ".apertiph-4999999-.part",
+            ".apertiph-x-3.part",
+            ".apertiph-4999999.part",
+            "apertiph-4999999-3.part",
             "a.jpg",
         ];
-        let folder = ".snaps-4999999-4.part";
+        let folder = ".apertiph-4999999-4.part";
         fs::create_dir(d.path().join(folder)).unwrap();
         for name in others.iter().chain([&left]) {
             fs::write(d.path().join(name), "x").unwrap();

@@ -75,7 +75,7 @@ impl Edits {
         Handle::from_data(svg.as_bytes()).map(Some).map_err(|e| Error::NotDrawn(e.to_string()))
     }
 
-    /// Whether only Snaps' own items are drawn on top, whose bounds librsvg knows (another
+    /// Whether only Apertiph's own items are drawn on top, whose bounds librsvg knows (another
     /// program's may reach beyond them, by a filter).
     fn bounds_known(&self) -> bool {
         !self.items.iter().any(|i| matches!(i, Item::Other(_)))

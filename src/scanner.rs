@@ -111,7 +111,7 @@ impl Scanner {
         let (etx, erx) = async_channel::unbounded();
         let wtx = tx.clone();
         std::thread::Builder::new()
-            .name("snaps-scanner".into())
+            .name("apertiph-scanner".into())
             .spawn(move || {
                 let conn = match library::open(&db) {
                     Ok(c) => c,
@@ -135,7 +135,7 @@ impl Scanner {
                 let mut next_backup = Instant::now();
                 let mut has_told_no_backup = false;
                 if let Err(e) = library::forget_unmarked_outside(&conn) {
-                    gtk::glib::g_warning!("snaps", "library: {e}");
+                    gtk::glib::g_warning!("apertiph", "library: {e}");
                 }
                 // Changes in the folders become scans of the folders they happened in.
                 let watcher_tx = wtx.clone();
@@ -212,7 +212,7 @@ impl Scanner {
                         match library::backup::make_daily(&conn, &db) {
                             Ok(made) => {
                                 if let Some(b) = made {
-                                    gtk::glib::g_debug!("snaps", "backup {}", b.path.display());
+                                    gtk::glib::g_debug!("apertiph", "backup {}", b.path.display());
                                 }
                                 has_told_no_backup = false;
                             }
@@ -300,7 +300,7 @@ impl Scanner {
                             let t = std::time::Instant::now();
                             let mut r = library::ScanReport::default();
                             let result = library::scan_telling(&conn, full, &force, &mut r);
-                            gtk::glib::g_debug!("snaps", "scan in {} ms: {r:?}", t.elapsed().as_millis());
+                            gtk::glib::g_debug!("apertiph", "scan in {} ms: {r:?}", t.elapsed().as_millis());
                             // Also after a scan that failed: some of it may be in the library.
                             if r.changed() {
                                 let _ = etx.send_blocking(Event::Changed);
@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(errors, 2, "said once, and once after that");
     }
 
-    /// A disk that is plugged in while Snaps runs: its pictures show without being asked for, and
+    /// A disk that is plugged in while Apertiph runs: its pictures show without being asked for, and
     /// so do those added to it later.
     #[test]
     fn a_disk_that_comes_back_is_scanned_and_watched() {

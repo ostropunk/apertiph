@@ -19,7 +19,7 @@ pub struct TempDir(PathBuf);
 impl TempDir {
     pub fn new(name: &str) -> Self {
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!("snaps-test-{name}-{}-{n}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("apertiph-test-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
@@ -36,7 +36,7 @@ impl TempDir {
             return None;
         }
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let p = shm.join(format!("snaps-test-{name}-{}-{n}", std::process::id()));
+        let p = shm.join(format!("apertiph-test-{name}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&p).ok()?;
         Some(TempDir(p))
     }
@@ -55,7 +55,7 @@ impl Drop for TempDir {
 /// Runs a test where no file can be larger than `bytes`, as on a disk that is nearly full: in a process
 /// of its own, as that goes for all of it. `name`: the test's, with its modules.
 pub fn with_room_for(bytes: u64, name: &str, test: impl FnOnce()) {
-    const IS_THERE: &str = "SNAPS_TEST_LITTLE_SPACE";
+    const IS_THERE: &str = "APERTIPH_TEST_LITTLE_SPACE";
     if std::env::var_os(IS_THERE).is_none() {
         let mut own = std::process::Command::new(std::env::current_exe().unwrap());
         let out = own.args(["--exact", name]).env(IS_THERE, "1").output().unwrap();
@@ -86,13 +86,13 @@ pub fn turned(img: &RgbaImage, quarters: u32) -> RgbaImage {
 /// Runs a test that needs windows, in an application of its own. Each is a process: GTK has one thread.
 /// Without a display for them (tests/grid.sh gives one) it is skipped.
 pub fn in_a_window(test: impl AsyncFnOnce(&adw::Application) + 'static) {
-    if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+    if std::env::var_os("APERTIPH_TEST_WINDOW").is_none() {
         eprintln!("no display for tests (tests/grid.sh has one): skipped");
         return;
     }
-    gio::resources_register_include!("snaps.gresource").unwrap();
+    gio::resources_register_include!("apertiph.gresource").unwrap();
     let app = adw::Application::builder()
-        .application_id("org.example.SnapsTest")
+        .application_id("org.example.ApertiphTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     let test = Cell::new(Some(test));

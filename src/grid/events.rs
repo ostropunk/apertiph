@@ -16,7 +16,7 @@ impl LibraryView {
                     Event::Busy(b) => v.busy.set_visible(b),
                     Event::Changed => v.library_changed(),
                     Event::Misnamed(paths) => v.organiser.offer_repair(paths),
-                    Event::Error(e) => glib::g_warning!("snaps", "library: {e}"),
+                    Event::Error(e) => glib::g_warning!("apertiph", "library: {e}"),
                     Event::Damaged(e) => v.organiser.library_is_damaged(&e),
                     Event::NoBackup(e) => v.organiser.tell_later(&t!("backup.failed", error = e)),
                 }

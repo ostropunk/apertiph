@@ -1,27 +1,27 @@
 #!/bin/sh
 # The picture menu with quick keys and clicks on a busy machine, the albums' questions in Swedish, and
 # going back to a backup with the window open, in a running Wayland session with its own empty home:
-#   menus-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
-# PICTURE-FOLDER as made by make-pictures.sh. Busy: a program on every processor, and Snaps stopped while
+#   menus-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
+# PICTURE-FOLDER as made by make-pictures.sh. Busy: a program on every processor, and Apertiph stopped while
 # the keys and clicks are sent, so that it gets them all at once. Checks what a screen reader hears, and
 # the library. Needs grim, wtype, ydotool, python-gobject, gsettings, Hyprland; types into the session and
 # changes its text size for a while, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-m*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
-mkdir -p "$H/data/snaps" "$H/cache/viewer" "$H/config" "$H/Pictures" "$H/Elsewhere"
+mkdir -p "$O"; rm -f "$O"/apertiph-m*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
+mkdir -p "$H/data/apertiph" "$H/cache/viewer" "$H/config" "$H/Pictures" "$H/Elsewhere"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 for i in 1 2 3 4 5 6; do cp "$P"/04-* "$H/Pictures/p$i.jpg"; printf %s $i >>"$H/Pictures/p$i.jpg"; done
 cp "$P"/05-* "$H/Elsewhere/boat.jpg"; cp "$P"/02-* "$H/cache/viewer/temporary.jpg"
-DB="$H/data/snaps/library.db"
-export XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps
+DB="$H/data/apertiph/library.db"
+export XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph
 export YDOTOOL_SOCKET=/tmp/ydotool.sock
 BUSY=
-trap 'pkill -CONT -x snaps; [ -n "$BUSY" ] && kill $BUSY 2>/dev/null; gsettings set org.gnome.desktop.interface text-scaling-factor 1.0' EXIT
-pkill -x snaps; sleep 0.5
-start() { setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1; }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+trap 'pkill -CONT -x apertiph; [ -n "$BUSY" ] && kill $BUSY 2>/dev/null; gsettings set org.gnome.desktop.interface text-scaling-factor 1.0' EXIT
+pkill -x apertiph; sleep 0.5
+start() { setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 want() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
@@ -45,8 +45,8 @@ large_and_narrow() {
     float; hyprctl dispatch 'hl.dsp.window.resize({ x = 440, y = 740 })' >/dev/null; sleep 1.5
 }
 as_before() { gsettings set org.gnome.desktop.interface text-scaling-factor 1.0; float; sleep 1; }
-# What is sent while Snaps is stopped comes to it all at once.
-at_once() { pkill -STOP -x snaps; sleep 0.2; "$@"; sleep 0.3; pkill -CONT -x snaps; sleep 1.5; }
+# What is sent while Apertiph is stopped comes to it all at once.
+at_once() { pkill -STOP -x apertiph; sleep 0.2; "$@"; sleep 0.3; pkill -CONT -x apertiph; sleep 1.5; }
 
 python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE roots (path TEXT PRIMARY KEY)'); c.execute('INSERT INTO roots VALUES (?)', (sys.argv[2],)); c.commit()" "$DB" "$H/Pictures"
 export LANGUAGE=en
@@ -85,7 +85,7 @@ at_once two_clicks; shot m1-two-clicks 0.2
 if tree | grep -q "Move File to Trash"; then k -k Escape; sleep 0.4; other=$second; fi
 focus | grep -q "$other" || fail "two right clicks: the focus is on $(focus), want $other"
 want "$(python3 "$T/a11y.py" --selected)" "selected: 1" "two right clicks: what is chosen"
-kill $BUSY; BUSY=; pkill -x snaps; sleep 1
+kill $BUSY; BUSY=; pkill -x apertiph; sleep 1
 
 # The questions in Swedish: as they are, and in a narrow window with large text.
 export LANGUAGE=sv
@@ -114,7 +114,7 @@ mv "$H/away.jpg" "$H/Elsewhere/boat.jpg"; k -M ctrl z -m ctrl; sleep 3
 want "$(sql "SELECT p.path LIKE '%/boat.jpg', p.missing_since IS NULL FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path NOT LIKE '%/p_.jpg'")" "1|1" "Find File undone as the file is back"
 tree | grep "boat.jpg" | grep -q "saknas" && fail "the file is back, and shows as missing"
 tree | grep -q "boat.jpg" || fail "the file is back, and doesn't show"
-pkill -x snaps; sleep 1
+pkill -x apertiph; sleep 1
 
 # Going back to a backup and forth, with the window open.
 export LANGUAGE=en
@@ -131,7 +131,7 @@ n=$("$B" backups | wc -l); "$B" restore "$day" >/dev/null; "$B" restore "$later"
 echo "backups: $n, after back and forth again: $("$B" backups | wc -l)"
 "$B" add-to-album "Made Last" "$H/Pictures/p2.jpg" >/dev/null || fail "writing after going back"
 sleep 1; hears "Made Last" "an album made after going back" album-last
-pkill -x snaps
-grep -i 'critical\|panicked' "$O/snaps.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
+pkill -x apertiph
+grep -i 'critical\|panicked' "$O/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
 rm -rf "$H"
 echo done

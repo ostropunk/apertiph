@@ -1,4 +1,4 @@
-//! Every key Snaps answers to, in one table. The keys of actions (`win.…`, `viewer.…`, `pic.…`)
+//! Every key Apertiph answers to, in one table. The keys of actions (`win.…`, `viewer.…`, `pic.…`)
 //! are bound from it, and the shortcuts window (`?`) lists it; keys handled in code (arrows,
 //! Escape, the grid's own) are only listed. A new key goes here, and in the README's tables.
 
@@ -201,7 +201,7 @@ pub fn toast_keys(nav: &adw::NavigationView, to_page: impl Fn() + 'static) -> gt
 pub fn shortcuts_dialog() -> adw::ShortcutsDialog {
     keycap_font();
     let dialog = adw::ShortcutsDialog::new();
-    dialog.add_css_class("snaps-keys");
+    dialog.add_css_class("apertiph-keys");
     let mut sections: Vec<&str> = vec![];
     for k in KEYS {
         if !k.section.is_empty() && !sections.contains(&k.section) {
@@ -227,7 +227,7 @@ fn keycap_font() {
         return;
     }
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(".snaps-keys .keycap { font-family: \"Adwaita Sans\", sans-serif; }");
+    provider.load_from_string(".apertiph-keys .keycap { font-family: \"Adwaita Sans\", sans-serif; }");
     gtk::style_context_add_provider_for_display(
         &display,
         &provider,

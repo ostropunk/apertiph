@@ -1,22 +1,22 @@
 # The library's database
 
-Everything Snaps knows about your pictures is in one SQLite file: `~/.local/share/snaps/library.db`
-(`$XDG_DATA_HOME/snaps/library.db`, if you have set that). The pictures themselves aren't in it, only
+Everything Apertiph knows about your pictures is in one SQLite file: `~/.local/share/apertiph/library.db`
+(`$XDG_DATA_HOME/apertiph/library.db`, if you have set that). The pictures themselves aren't in it, only
 where they are. This page describes schema version 8 (`PRAGMA user_version`).
 
-**Reading it is safe, also while Snaps runs.** The file is in SQLite's WAL mode: one program can write
+**Reading it is safe, also while Apertiph runs.** The file is in SQLite's WAL mode: one program can write
 while others read. Open it read-only:
 
 ```sh
-sqlite3 -readonly ~/.local/share/snaps/library.db
+sqlite3 -readonly ~/.local/share/apertiph/library.db
 ```
 
 What was written last may still be in `library.db-wal` beside it. SQLite reads both, so leave the two
-files next to it alone, and don't copy the library with `cp` while Snaps runs.
+files next to it alone, and don't copy the library with `cp` while Apertiph runs.
 
-**Don't write to it.** Snaps relies on rules that the file can't enforce by itself. The `sqlite3` shell,
+**Don't write to it.** Apertiph relies on rules that the file can't enforce by itself. The `sqlite3` shell,
 for one, has foreign keys switched off, so deleting an album there leaves its places behind. To change
-marks from outside, use `snaps export` and `snaps import`.
+marks from outside, use `apertiph export` and `apertiph import`.
 
 ## How the tables connect
 
@@ -44,7 +44,7 @@ Yes and no are 1 and 0. "Never empty" means never `NULL`.
 
 ### `pictures`
 
-One row for each picture's file that Snaps keeps track of.
+One row for each picture's file that Apertiph keeps track of.
 
 | Column | Type | Means |
 |---|---|---|
@@ -53,14 +53,14 @@ One row for each picture's file that Snaps keeps track of.
 | `folder` | TEXT | the folder the file is in. The empty text `''` when `path` starts with `missing:` |
 | `size` | INTEGER | the file's size in bytes. 0 for a picture that came with an import and whose file hasn't been found. Never empty |
 | `mtime` | INTEGER | the date of the file when it was last looked at (of a picture that came with an import and hasn't been found: when it was imported). Never empty |
-| `taken` | INTEGER | the date taken, from the picture's own EXIF data. Cameras store no time zone, so it is read as local time. Empty when the file doesn't say; Snaps then goes by `mtime` |
+| `taken` | INTEGER | the date taken, from the picture's own EXIF data. Cameras store no time zone, so it is read as local time. Empty when the file doesn't say; Apertiph then goes by `mtime` |
 | `fingerprint` | TEXT | recognises the file's contents wherever it lies: an MD5, 32 hexadecimal digits, of its size, its first 64 KiB and its last. `''` for a picture that came with an import that had none |
 | `missing_since` | INTEGER | since when the file isn't there. Empty while it is |
 | `rating` | INTEGER | stars, 0 to 5; 0 is no rating. Never empty |
 | `favourite` | INTEGER | whether it is a favourite. Never empty |
 | `added` | INTEGER | when the file came to this computer: what Recently Added goes by. If it is empty, `mtime` counts |
 | `outside` | INTEGER | whether the file lies where no scan looks: outside the folders in `roots`, or in a hidden folder. Never empty |
-| `trashed` | INTEGER | whether Snaps itself put the file in the trash. Never empty |
+| `trashed` | INTEGER | whether Apertiph itself put the file in the trash. Never empty |
 
 ### `tags`
 
@@ -84,7 +84,7 @@ One row for each tag that a picture has.
 |---|---|---|
 | `id` | INTEGER | the album's number. Never empty |
 | `name` | TEXT | its name; `Trip` and `trip` are the same album. Never empty |
-| `created` | INTEGER | when it was made. Snaps always sets it, though the table would let it be empty |
+| `created` | INTEGER | when it was made. Apertiph always sets it, though the table would let it be empty |
 
 ### `album_pictures`
 
@@ -153,7 +153,7 @@ must be unique.)
 ## How a picture keeps its identity
 
 - **`id`** is the picture. Tags, albums and edits hold on to it, so they stay when the file moves.
-- **`path`** is where its file is now. When Snaps moves or renames the file, it changes the path in the
+- **`path`** is where its file is now. When Apertiph moves or renames the file, it changes the path in the
   same row. (One moved out of the library's folders that is in no album is missing instead.)
 - **`fingerprint`** finds the file when another program moved it. A scan that comes upon a new file with
   the fingerprint of a missing picture gives that picture the new path. Two files with the same contents
@@ -162,7 +162,7 @@ must be unique.)
   picture shows only in its albums.
 - **`outside`** marks a picture that has a row of its own without its folder being in the library: it was
   put in an album where it lay, or its folder was taken out of the library since.
-- **`trashed`** tells a file that Snaps put in the trash from one that just isn't there. It doesn't show
+- **`trashed`** tells a file that Apertiph put in the trash from one that just isn't there. It doesn't show
   as missing in albums, but gets its places back if the file comes back.
 
 If another file takes the path of a missing picture, the missing one keeps its row and gets a path that
@@ -180,12 +180,12 @@ starts with `missing:`.
 
 A picture's row isn't removed because its file is gone. It goes only when nothing would be lost with it:
 no rating, tag, album, edits, and not a favourite. Then it goes at a scan after 30 days missing; or, for
-one outside the library's folders, the next time Snaps starts.
+one outside the library's folders, the next time Apertiph starts.
 
 ## Versions
 
-A library from an older Snaps is brought up to date when it is opened, through all versions in one
-transaction: it has the old version or the newest, never one in between. One from a newer Snaps isn't
+A library from an older Apertiph is brought up to date when it is opened, through all versions in one
+transaction: it has the old version or the newest, never one in between. One from a newer Apertiph isn't
 opened.
 
 | Version | Changed |
@@ -193,14 +193,14 @@ opened.
 | 1 | `roots`, `folders`, and `pictures` with what a scan finds |
 | 2 | `rating`, `favourite` and `added` in `pictures`; `tags`, `picture_tags`, `albums`, `album_pictures` |
 | 3 | `folder` in `albums`: where its pictures were copied to |
-| 4 | no new columns: `added` is when the file came to the computer, not when Snaps first saw it |
+| 4 | no new columns: `added` is when the file came to the computer, not when Apertiph first saw it |
 | 5 | no new columns: every folder is looked into once more, for pictures without a file ending |
 | 6 | `places` |
 | 7 | `edits` |
 | 8 | `outside` and `trashed` in `pictures`, `stands_in_for` in `album_pictures`, four indexes; `folder` in `albums` is gone, as albums only point to pictures |
 
-Before that, Snaps makes a backup of the library as it was, and changes nothing if it can't. (Snaps has
-done so since version 8.) `snaps backups` lists the backups, and `snaps restore` goes back to one; an
+Before that, Apertiph makes a backup of the library as it was, and changes nothing if it can't. (Apertiph has
+done so since version 8.) `apertiph backups` lists the backups, and `apertiph restore` goes back to one; an
 older library is then brought up to date again. Where they are: [specs.md](specs.md#paths).
 
 ## Backups and disk space
@@ -260,7 +260,7 @@ WHERE missing_since IS NULL
 ORDER BY path;
 ```
 
-The missing ones, and since when, but not those Snaps put in the trash:
+The missing ones, and since when, but not those Apertiph put in the trash:
 
 ```sql
 SELECT path, datetime(missing_since, 'unixepoch', 'localtime') AS since

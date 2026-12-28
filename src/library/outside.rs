@@ -1,6 +1,6 @@
 //! Pictures outside the library's folders: the library keeps an entry for the one file, not for its
 //! folder, so that it can be in an album and have a rating, tags and quick edits like any other. What
-//! finds such a file again is here, and what points an album to a file that Snaps can't find itself.
+//! finds such a file again is here, and what points an album to a file that Apertiph can't find itself.
 //!
 //! No scan looks where these are, so every scan looks at each of them (see `scan::scan_telling`).
 
@@ -62,7 +62,7 @@ pub fn known_elsewhere(conn: &Connection, path: &Path) -> rusqlite::Result<Optio
 /// name isn't valid text: the library couldn't tell it from others.
 ///
 /// The caller does the rest in the transaction, and ends it: an entry outside the library's folders that
-/// nothing is known of yet is one that a Snaps that starts forgets (`forget_unmarked_outside`).
+/// nothing is known of yet is one that an Apertiph that starts forgets (`forget_unmarked_outside`).
 pub fn make_entries<'c>(conn: &'c Connection, paths: &[PathBuf]) -> rusqlite::Result<Transaction<'c>> {
     /// So often it is tried again when one that was known is forgotten just before the transaction.
     const TRIES: usize = 5;
@@ -375,7 +375,7 @@ pub fn undo_pointing(conn: &Connection, pointed: &PointedOut) -> rusqlite::Resul
     tx.commit()
 }
 
-/// Forgets the pictures outside the library's folders that nothing is known of any more. When Snaps
+/// Forgets the pictures outside the library's folders that nothing is known of any more. When Apertiph
 /// starts: until it ends, Undo may give them back.
 pub fn forget_unmarked_outside(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute(&format!("DELETE FROM pictures WHERE outside AND NOT {}", has_marks("pictures")), [])

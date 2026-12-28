@@ -272,8 +272,8 @@ pub(super) fn widgets() -> (adw::NavigationPage, gio::SimpleActionGroup, Widgets
     let over = gtk::Overlay::builder().child(&canvas).build();
     stack.add_named(&over, Some("picture"));
 
-    let undo = ui::icon_button("snaps-undo-symbolic", &t!("edit.undo"), "edit.undo");
-    let redo = ui::icon_button("snaps-redo-symbolic", &t!("edit.redo"), "edit.redo");
+    let undo = ui::icon_button("apertiph-undo-symbolic", &t!("edit.undo"), "edit.undo");
+    let redo = ui::icon_button("apertiph-redo-symbolic", &t!("edit.redo"), "edit.redo");
     let delete = word_button(&t!("edit.delete"), &t!("edit.delete_note"), "edit.delete");
     let [select, text, hide, draw, arrow, shape, crop] = TOOLS.map(|(name, _)| name);
     let tools = choices(

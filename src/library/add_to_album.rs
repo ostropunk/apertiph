@@ -1,10 +1,10 @@
-//! Putting pictures into an album by name, from anywhere: `snaps add-to-album`, D-Bus, the album
+//! Putting pictures into an album by name, from anywhere: `apertiph add-to-album`, D-Bus, the album
 //! dialog. An album is only entries that point to pictures: nothing here copies, moves, renames or
 //! deletes a file, wherever it lies (one outside the library's folders gets an entry of its own, see
 //! `outside`). Files that won't last where they are aren't put in: the caller asks the user first
 //! ([`Outcome::Temporary`]).
 //!
-//! No GTK here: it runs on its own connection, off the main thread, or in a `snaps` with no window.
+//! No GTK here: it runs on its own connection, off the main thread, or in an `apertiph` with no window.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

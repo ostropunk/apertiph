@@ -6,7 +6,7 @@
 //! - Lossy WebP and TIFF: only their orientation tag changes (saving lossy WebP again would cost
 //!   quality; TIFF keeps its metadata in the file's own structure). Some apps ignore the tag.
 //!
-//! A camera's orientation tag counts: a picture is turned from the way Snaps shows it.
+//! A camera's orientation tag counts: a picture is turned from the way Apertiph shows it.
 //! No GTK here.
 
 use std::fs;
@@ -48,7 +48,7 @@ pub enum How {
     Tag,
 }
 
-/// Whether Snaps can turn the file (by its name, else its first bytes; the whole file is checked
+/// Whether Apertiph can turn the file (by its name, else its first bytes; the whole file is checked
 /// when turning).
 pub fn can_turn(path: &Path) -> bool {
     let format = ImageFormat::from_path(path).ok().or_else(|| crate::folder::format_by_content(path));
@@ -92,7 +92,7 @@ pub fn turn_file(path: &Path, quarters: u32) -> Result<How, Error> {
     Ok(how)
 }
 
-/// What some programs put behind the end of the picture in its file: kept, though Snaps can't
+/// What some programs put behind the end of the picture in its file: kept, though Apertiph can't
 /// know what it is.
 fn after_picture(format: ImageFormat, data: &[u8]) -> &[u8] {
     let end = match format {
@@ -800,7 +800,7 @@ mod tests {
         RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 7) as u8, (y * 13) as u8, (x * y) as u8, 255 - x as u8]))
     }
 
-    /// The picture as Snaps shows it (its orientation applied).
+    /// The picture as Apertiph shows it (its orientation applied).
     fn shown(path: &Path) -> RgbaImage {
         crate::decode::decode(path).unwrap().frames.remove(0).image
     }
@@ -1079,7 +1079,7 @@ mod tests {
             f.extend((0..colours).flat_map(|i| [(i * 37) as u8, (i * 91) as u8, (i * 151) as u8, 0]));
             f.extend((0..size).map(|i| (i * 73 + i / 3) as u8));
             f.extend(profile);
-            // The unused ends of rows are 0, as Snaps writes them.
+            // The unused ends of rows are 0, as Apertiph writes them.
             let used = w * bits as usize;
             for row in f[start..start + size].chunks_mut(size / h) {
                 for bit in used..row.len() * 8 {

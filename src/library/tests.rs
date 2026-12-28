@@ -269,7 +269,7 @@ fn an_old_library_is_brought_up_to_date() {
     open(&db).unwrap(); // opening again changes nothing
 }
 
-/// Two of them open an old library at the same time (the window, and `snaps add-to-album`): both can,
+/// Two of them open an old library at the same time (the window, and `apertiph add-to-album`): both can,
 /// all is in it, and the one backup is the library as it was.
 #[test]
 fn two_open_an_old_library_at_once() {
@@ -332,7 +332,7 @@ fn an_upgrade_that_fails_changes_nothing() {
         backup::list(&db)
     };
     for i in 0..6 {
-        // (Something is changed in between by the Snaps that made it.)
+        // (Something is changed in between by the Apertiph that made it.)
         old.execute("INSERT INTO albums (name) VALUES (?1)", [i]).unwrap();
         for _ in 0..2 {
             open(&db).unwrap_err();
@@ -344,9 +344,9 @@ fn an_upgrade_that_fails_changes_nothing() {
     assert!(kept.contains(&first[0]) && kept.len() == 4, "{kept:?}");
 }
 
-/// One from a newer Snaps isn't written to: what this one doesn't know would be lost.
+/// One from a newer Apertiph isn't written to: what this one doesn't know would be lost.
 #[test]
-fn a_library_of_a_newer_snaps_is_left_alone() {
+fn a_library_of_a_newer_apertiph_is_left_alone() {
     let d = TempDir::new("lib-newer");
     let db = d.path().join("library.db");
     drop(open(&db).unwrap());
@@ -695,9 +695,9 @@ fn only_the_same_picture_gets_its_marks_back() {
     assert_eq!((rating(&p[0]), rating(&p[1]), rating(&p[2])), (0, 5, 5));
 }
 
-/// A new picture with the name of one that Snaps has just put in the trash has none of its marks.
+/// A new picture with the name of one that Apertiph has just put in the trash has none of its marks.
 #[test]
-fn a_picture_trashed_in_snaps_isnt_rewritten() {
+fn a_picture_trashed_in_apertiph_isnt_rewritten() {
     let (_d, mut conn, p) = three("lib-trashed-name");
     set_rating(&conn, &p[..1], 5).unwrap();
     std::fs::remove_file(&p[0]).unwrap();
@@ -707,7 +707,7 @@ fn a_picture_trashed_in_snaps_isnt_rewritten() {
     assert_eq!(marks(&conn, &p[0]).unwrap().unwrap(), Marks::default());
 }
 
-/// Outside Snaps, a marked picture gets the name of another marked one, just deleted: it keeps its
+/// Outside Apertiph, a marked picture gets the name of another marked one, just deleted: it keeps its
 /// own marks. One without marks is taken for the other, saved again by way of a second file.
 #[test]
 fn a_marked_picture_keeps_its_marks_under_anothers_name() {
@@ -810,7 +810,7 @@ fn a_copy_leaves_the_marks_of_a_picture_that_is_away() {
     }
 }
 
-/// A folder renamed outside Snaps, twice: its pictures have the marks they had last, also two that
+/// A folder renamed outside Apertiph, twice: its pictures have the marks they had last, also two that
 /// are the same.
 #[test]
 fn a_renamed_folder_keeps_the_last_marks() {
@@ -1009,7 +1009,7 @@ fn the_writer_makes_changes_in_order() {
     });
 }
 
-/// Snaps renames a picture while a scan is going on, and the scan sees the new name first.
+/// Apertiph renames a picture while a scan is going on, and the scan sees the new name first.
 #[test]
 fn a_scan_that_sees_a_rename_first_keeps_the_marks() {
     let (_d, mut conn, p) = three("lib-rename-race");
@@ -1102,7 +1102,7 @@ fn a_library_of_version_6_loses_nothing() {
     assert_eq!(marks(&conn, &root.join("2024/back.png")).unwrap().unwrap().rating, 4);
 }
 
-/// Snaps moves a picture that a scan has just looked at and is waiting to write: it isn't there twice.
+/// Apertiph moves a picture that a scan has just looked at and is waiting to write: it isn't there twice.
 #[test]
 fn a_picture_moved_while_a_scan_waits_is_there_once() {
     let (d, conn, p) = three("lib-moved-meanwhile");

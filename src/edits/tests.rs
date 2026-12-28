@@ -52,7 +52,7 @@ fn svg_there_and_back() {
     assert_eq!(Edits::from_svg(&empty.to_svg(None)).unwrap(), empty);
 }
 
-/// However fine the positions, what was written is still Snaps' own when read, and stays the same.
+/// However fine the positions, what was written is still Apertiph's own when read, and stays the same.
 #[test]
 fn fine_positions_stay_editable() {
     for i in 0..200 {
@@ -237,7 +237,7 @@ fn text_and_dots_are_drawn() {
     let marks = |item| one((200, 100), item).draw(blank()).unwrap().pixels().filter(|p| **p != WHITE).count();
     let text = |turns| Item::Text {
         at: p(100.0, 50.0),
-        text: "Snaps".into(),
+        text: "Apertiph".into(),
         size: 20.0,
         colour: Colour::BLACK,
         turns,
@@ -450,7 +450,7 @@ fn items_are_sized_and_moved_within_the_picture() {
     assert!(matches!(text.moved(3.0, -2.0, size), Item::Text { at, .. } if at == p(8.0, 38.0)));
 }
 
-/// Another program's drawing, or a damaged one, may not end Snaps by how deep it goes; and one that is
+/// Another program's drawing, or a damaged one, may not end Apertiph by how deep it goes; and one that is
 /// turned many times can still be read.
 #[test]
 fn things_inside_one_another_have_a_limit() {

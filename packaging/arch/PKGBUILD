@@ -1,18 +1,21 @@
 # Maintainer: ostropunk
-# Builds the committed main branch of a local checkout (SNAPS_REPO, default ~/src/snaps).
+# Builds the committed main branch of a local checkout (APERTIPH_REPO, default ~/src/apertiph).
 # For the AUR: point source at the public repository and a release tag, and drop pkgver().
-pkgname=snaps
+pkgname=apertiph
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='A picture viewer that can also organise'
 arch=('x86_64')
-url='https://github.com/ostropunk/snaps'
+url='https://github.com/ostropunk/apertiph'
 license=('MIT' 'CC-BY-4.0')
 depends=('gtk4' 'libadwaita' 'glib2' 'pango' 'graphene' 'libgcc' 'glibc' 'libjpeg-turbo' 'libheif' 'libraw' 'librsvg' 'cairo')
 optdepends=('curl: looking up places online')
 makedepends=('cargo' 'git')
+# It was called snaps before: pacman puts this in its place.
+replaces=('snaps')
+conflicts=('snaps')
 options=('!lto' '!debug')
-source=("$pkgname::git+file://${SNAPS_REPO:-$HOME/src/snaps}#branch=main")
+source=("$pkgname::git+file://${APERTIPH_REPO:-$HOME/src/apertiph}#branch=main")
 sha256sums=('SKIP')
 
 pkgver() {
@@ -44,11 +47,11 @@ check() {
 
 package() {
   cd "$pkgname"
-  install -Dm755 target/release/snaps "$pkgdir/usr/bin/snaps"
-  install -Dm644 data/io.github.ostropunk.Snaps.desktop \
-    "$pkgdir/usr/share/applications/io.github.ostropunk.Snaps.desktop"
-  install -Dm644 data/io.github.ostropunk.Snaps.service \
-    "$pkgdir/usr/share/dbus-1/services/io.github.ostropunk.Snaps.service"
+  install -Dm755 target/release/apertiph "$pkgdir/usr/bin/apertiph"
+  install -Dm644 data/io.github.ostropunk.Apertiph.desktop \
+    "$pkgdir/usr/share/applications/io.github.ostropunk.Apertiph.desktop"
+  install -Dm644 data/io.github.ostropunk.Apertiph.service \
+    "$pkgdir/usr/share/dbus-1/services/io.github.ostropunk.Apertiph.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 data/places.NOTICE "$pkgdir/usr/share/licenses/$pkgname/GEONAMES"
 }

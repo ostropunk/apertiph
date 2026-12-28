@@ -2,8 +2,8 @@
 //! linked, not embedded), then the items, each with its kind as `class`; the crop is the
 //! drawing's `viewBox`.
 //!
-//! An item another program changed into something Snaps wouldn't write itself is kept word for word
-//! (`Item::Other`): it shows, but isn't Snaps' to edit. Only what hides something is never taken
+//! An item another program changed into something Apertiph wouldn't write itself is kept word for word
+//! (`Item::Other`): it shows, but isn't Apertiph's to edit. Only what hides something is never taken
 //! that way (`Error::HiddenChanged`).
 
 use quick_xml::Reader;
@@ -16,7 +16,7 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The `id` of the picture itself.
 const PICTURE: &str = "picture";
 /// How many elements may lie inside one another: each takes some of the stack when it is written or
-/// removed. Snaps writes three, and one more around another program's item each time it is turned.
+/// removed. Apertiph writes three, and one more around another program's item each time it is turned.
 const MOST_NESTED: usize = 1000;
 /// From one line of text to the next, in font sizes.
 const LINE_HEIGHT: f64 = 1.2;
@@ -196,7 +196,7 @@ impl Edits {
     }
 }
 
-/// An item as Snaps writes it. `nr`: its place in the drawing, for a name of its own.
+/// An item as Apertiph writes it. `nr`: its place in the drawing, for a name of its own.
 fn element(item: &Item, nr: usize) -> Element {
     match item {
         Item::Hide { area, cover: Cover::Solid(c) } => {
@@ -325,7 +325,7 @@ impl Edits {
     }
 }
 
-/// Snaps makes no cover without a size (one below 0 isn't drawn by other programs), and no blur that
+/// Apertiph makes no cover without a size (one below 0 isn't drawn by other programs), and no blur that
 /// what is under it can be read through.
 fn hides_something(item: &Item) -> bool {
     let Item::Hide { area, cover } = item else { return false };
@@ -409,7 +409,7 @@ fn add_text(open: &mut [Element], text: &str) {
     }
 }
 
-/// What the element would be if Snaps wrote it. The caller checks that it did, by writing it again.
+/// What the element would be if Apertiph wrote it. The caller checks that it did, by writing it again.
 fn item(e: &Element) -> Option<Item> {
     let rect =
         || Some(Rect { x: e.number("x")?, y: e.number("y")?, w: e.number("width")?, h: e.number("height")? });

@@ -1,26 +1,26 @@
 #!/bin/sh
 # The edit page in a running Wayland session, with its own empty home:
-#   edit-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   edit-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # Hides parts by keys and by dragging, keeps, undoes, discards, rotates and saves a copy, from the
 # grid and the viewer, and checks the library, the files and what a screen reader hears. Needs
 # grim, wtype, ydotool, magick, python-gobject, Hyprland; types and points into the session, so run
 # it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-8*.png; : >"$O/snaps.log"
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
+mkdir -p "$O"; rm -f "$O"/apertiph-8*.png; : >"$O/apertiph.log"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
 mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures" "$H/Elsewhere"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/04-* "$P"/07-* "$P"/08-* "$H/Pictures/"; cp "$P"/05-* "$H/Elsewhere/"
 n=1; for f in "$H"/Pictures/*; do touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
-J=$(ls "$H"/Pictures/04-*); DB="$H/data/snaps/library.db"; before=$(md5sum <"$J")
-mkdir -p "$H/config/snaps"; echo "xmp-sidecars = true" >"$H/config/snaps/settings.toml"
-pkill -x snaps; sleep 0.5
+J=$(ls "$H"/Pictures/04-*); DB="$H/data/apertiph/library.db"; before=$(md5sum <"$J")
+mkdir -p "$H/config/apertiph"; echo "xmp-sidecars = true" >"$H/config/apertiph/settings.toml"
+pkill -x apertiph; sleep 0.5
 run() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 want() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
@@ -91,7 +91,7 @@ else fail "no copy saved"; fi
 # Another request meanwhile asks first; so does closing.
 run "$H/Elsewhere"/05-*; sleep 1.5; hears "Keep your edits?" "opened from outside"; press "Go On Editing"
 hears "Covered part, 1 of 1" "still editing"
-k q; sleep 0.8; pgrep -x snaps >/dev/null || fail "q closed Snaps with unfinished edits"
+k q; sleep 0.8; pgrep -x apertiph >/dev/null || fail "q closed Apertiph with unfinished edits"
 hears "Keep your edits?" "closing"; press "Go On Editing"
 run "$H/Elsewhere"/05-*; sleep 1.5; press "Keep"; sleep 1.5
 has 07 'fill="#000000"' "Keep"; hears "05-plasma" "then the other picture"
@@ -109,6 +109,6 @@ k -k Escape; sleep 1
 # No Edit for an animated picture.
 k -k End; k e; sleep 0.6; hears "Animated pictures can't be edited" "GIF"
 # GTK says the first about any page shown again after a screen reader read it (the viewer too).
-grep -i 'critical\|panicked' "$O/snaps.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
-pkill -x snaps; rm -rf "$H"
+grep -i 'critical\|panicked' "$O/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
+pkill -x apertiph; rm -rf "$H"
 echo done

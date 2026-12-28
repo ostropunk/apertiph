@@ -1,7 +1,6 @@
 //! "Send To…": pictures handed to a share hub, which asks where they go (the phone, the
 //! clipboard …). Which hub: the setting `share-command` (settings.rs); by default the ostrobar
-//! bar's Share, when it's installed (`ostrobar share sendFrom snaps picture URIS LABEL`; "snaps"
-//! keeps Snaps' own receiver there out of what it offers). Without one the action is off.
+//! bar's Share, when it's installed (`ostrobar share send picture PATHS LABEL`). Without one the action is off.
 
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
@@ -21,17 +20,20 @@ pub fn uris(paths: &[PathBuf]) -> String {
         .join("\n")
 }
 
-/// The command with `{uris}` and `{label}` filled in (each a whole word, or a part of one).
+/// The command with `{paths}` (one a line), `{uris}` and `{label}` filled in (each a whole word, or a part of one).
 pub fn filled(command: &[String], paths: &[PathBuf], label: &str) -> Vec<String> {
     let uris = uris(paths);
-    command.iter().map(|w| w.replace("{uris}", &uris).replace("{label}", label)).collect()
+    let full: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+    let full = full.join("\n");
+    let fill = |w: &String| w.replace("{uris}", &uris).replace("{paths}", &full).replace("{label}", label);
+    command.iter().map(fill).collect()
 }
 
 /// Copies sent earlier are kept this long: the hub may still ask where they go.
 const SENT_KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn sent_folder() -> PathBuf {
-    glib::user_cache_dir().join("snaps").join("sent")
+    glib::user_cache_dir().join("apertiph").join("sent")
 }
 
 /// The files to send: a copy in `folder` for each picture with edits, else its own. One that can't
@@ -121,6 +123,13 @@ mod tests {
     use crate::testutil::TempDir;
 
     #[test]
+    fn paths_one_a_line() {
+        let cmd = ["hub", "{paths}"].map(String::from);
+        let got = filled(&cmd, &[PathBuf::from("/a/b c.png"), PathBuf::from("/x/#1%.jpg")], "");
+        assert_eq!(got, ["hub", "/a/b c.png\n/x/#1%.jpg"]);
+    }
+
+    #[test]
     fn uris_one_a_line() {
         let got = uris(&[PathBuf::from("/a/b c.png"), PathBuf::from("/x/#1%.jpg")]);
         assert_eq!(got, "file:///a/b%20c.png\nfile:///x/%231%25.jpg");
@@ -191,7 +200,7 @@ mod tests {
         files_to_send(vec![], &sent).unwrap();
         assert_eq!(names_in(&sent), ["new"]);
 
-        // A link in its place: what it leads to isn't Snaps' to clean.
+        // A link in its place: what it leads to isn't Apertiph's to clean.
         let elsewhere = d.path().join("elsewhere");
         make(&elsewhere);
         let link = d.path().join("link");

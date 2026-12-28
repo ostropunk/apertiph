@@ -57,7 +57,7 @@ pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, 
 pub enum Change {
     /// Ratings, favourites, tags or albums.
     Marks,
-    /// Files Snaps moved or renamed (from, to), and those it put in the trash.
+    /// Files Apertiph moved or renamed (from, to), and those it put in the trash.
     Files { moved: Vec<(PathBuf, PathBuf)>, removed: Vec<PathBuf> },
     /// The pictures the user deleted (now in the trash): all of those asked for.
     Deleted(Vec<PathBuf>),
@@ -211,7 +211,7 @@ pub struct Organiser {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     listeners: RefCell<Vec<Listener>>,
-    /// The files turned while Snaps runs, for those who read them meanwhile.
+    /// The files turned while Apertiph runs, for those who read them meanwhile.
     pub turn_log: TurnLog,
     /// What was done, for Undo.
     history: undo::History,
@@ -251,7 +251,7 @@ fn toast(text: &str) -> adw::builders::ToastBuilder {
 /// out by itself, so only the log says it.
 pub fn log_if_failed<T>(change: rusqlite::Result<T>) {
     if let Err(e) = change {
-        glib::g_warning!("snaps", "the library wasn't brought up to date: {e}");
+        glib::g_warning!("apertiph", "the library wasn't brought up to date: {e}");
     }
 }
 

@@ -1,4 +1,4 @@
-//! The command line, and the requests it and D-Bus make of the running Snaps.
+//! The command line, and the requests it and D-Bus make of the running Apertiph.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use crate::library::add_to_album::Plan;
 // Every help text is a key in the language files (cli.…).
 #[derive(Parser, Debug)]
 #[command(
-    name = "snaps",
+    name = "apertiph",
     version,
     about = t!("cli.about"),
     args_conflicts_with_subcommands = true,
@@ -36,7 +36,7 @@ pub enum Command {
         files: Vec<PathBuf>,
         #[arg(long, help = t!("cli.add_to_album_choose"))]
         choose: bool,
-        /// What a bar made for an earlier Snaps gives. Nothing is moved: it means nothing.
+        /// What a bar made for an earlier Apertiph gives. Nothing is moved: it means nothing.
         #[arg(long = "move", hide = true)]
         _move: bool,
     },
@@ -77,7 +77,7 @@ pub enum Show {
     Album(String),
 }
 
-/// One thing asked of the running Snaps, from the command line or D-Bus.
+/// One thing asked of the running Apertiph, from the command line or D-Bus.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Just bring the window up.
@@ -93,6 +93,14 @@ pub enum Request {
     ListBackups,
     /// Go back to the backup of the library with this name.
     Restore(String),
+}
+
+impl Request {
+    /// Whether it is about what a window shows, and not a command that only answers in the terminal.
+    pub fn opens_window(&self) -> bool {
+        use Request::*;
+        matches!(self, Present | Open(_) | ShowAlbum(_) | ShowFolder(_) | Slideshow(..))
+    }
 }
 
 fn absolute(cwd: &Path, p: &Path) -> PathBuf {
@@ -159,13 +167,13 @@ mod tests {
 
     fn req(line: &str) -> Request {
         let args: Vec<String> =
-            std::iter::once("snaps").chain(line.split_whitespace()).map(String::from).collect();
+            std::iter::once("apertiph").chain(line.split_whitespace()).map(String::from).collect();
         parse(&args, Path::new("/home/u")).unwrap()
     }
 
     fn fails(line: &str) -> bool {
         let args: Vec<String> =
-            std::iter::once("snaps").chain(line.split_whitespace()).map(String::from).collect();
+            std::iter::once("apertiph").chain(line.split_whitespace()).map(String::from).collect();
         parse(&args, Path::new("/home/u")).is_err()
     }
 

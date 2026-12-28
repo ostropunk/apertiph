@@ -1,6 +1,6 @@
 # Languages
 
-Every text Snaps shows is looked up by a **key** that says what it is, in the file of the language
+Every text Apertiph shows is looked up by a **key** that says what it is, in the file of the language
 that's on. The code holds only keys (`t!("viewer.next")`); the words are here, one file a language:
 `en.toml` (English, which has every key) and the translations beside it.
 
@@ -17,8 +17,8 @@ pictures = { one = "{count} bild", other = "{count} bilder" }   # a number's for
 English; missing there too, the key itself shows and the log says so. An empty text (`""`) counts as
 missing, so a half-done file still works.
 
-**Which language:** `language = "sv"` in `~/.config/snaps/settings.toml`, else the system's
-(`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`: `sv_SE.UTF-8` is `sv`), else English. Snaps reads it
+**Which language:** `language = "sv"` in `~/.config/apertiph/settings.toml`, else the system's
+(`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`: `sv_SE.UTF-8` is `sv`), else English. Apertiph reads it
 when it starts.
 
 ## Adding a language
@@ -27,7 +27,7 @@ Copy `en.toml` to `<code>.toml` (the two-letter code: `de`, `fr`…) and transla
 sides. Keep every `{name}` as it is (they can move around in the sentence), and the quotes and
 punctuation your language uses. Then either:
 
-- **for yourself:** put it in `~/.local/share/snaps/languages/<code>.toml`. Snaps reads it at
+- **for yourself:** put it in `~/.local/share/apertiph/languages/<code>.toml`. Apertiph reads it at
   start, over a built-in one if there is one (a file of a few keys there changes just those);
 - **for everyone:** put it here and add it to `BUILT_IN` in `src/lang.rs`. `cargo test` then checks
   it: it reads, has only keys English has, fills the same `{name}`s, and has the number forms its

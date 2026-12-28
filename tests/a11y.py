@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Snaps as a screen reader sees it: prints the named parts of its AT-SPI tree.
+"""Apertiph as a screen reader sees it: prints the named parts of its AT-SPI tree.
 
-Start Snaps first. Needs python-gobject and at-spi2-core."""
+Start Apertiph first. Needs python-gobject and at-spi2-core."""
 import sys, time, gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
@@ -10,7 +10,7 @@ def find_app():
     d = Atspi.get_desktop(0)
     for i in range(d.get_child_count()):
         a = d.get_child_at_index(i)
-        if a and a.get_name() in ("snaps", "Snaps"):
+        if a and a.get_name() in ("apertiph", "Apertiph"):
             return a
 
 def walk(o, depth, out):
@@ -27,7 +27,7 @@ for _ in range(20):
     if app: break
     time.sleep(0.5)
 if not app:
-    print("FAIL: snaps not on the accessibility bus"); sys.exit(1)
+    print("FAIL: apertiph not on the accessibility bus"); sys.exit(1)
 if "--selected" in sys.argv:
     # How many grid cells are selected.
     n = [0]
@@ -88,7 +88,7 @@ if "--where" in sys.argv:
     look(app)
     if not found: sys.exit(1)
     wins = [c for c in json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
-            if c.get("class") == "io.github.ostropunk.Snaps"]
+            if c.get("class") == "io.github.ostropunk.Apertiph"]
     wx, wy = (wins[0]["at"] if wins else (0, 0))
     print(f"{found[0][0] + wx} {found[0][1] + wy}")
     sys.exit(0)

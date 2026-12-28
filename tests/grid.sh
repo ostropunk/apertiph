@@ -34,7 +34,7 @@ END
     fi
     # (cage doesn't tell how its program ended.)
     timeout 180 dbus-run-session --config-file="$H/bus.conf" -- \
-        "$@" "$SNAPS_TESTS" --exact "$t" --nocapture >"$H/log" 2>&1 || true
+        "$@" "$APERTIPH_TESTS" --exact "$t" --nocapture >"$H/log" 2>&1 || true
     if grep -q '^test result: ok. 1 passed' "$H/log"; then
         echo "ok   $t"
     else
@@ -44,16 +44,16 @@ END
     fi
 }
 
-export GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals SNAPS_TEST_WINDOW=1
+export GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals APERTIPH_TEST_WINDOW=1
 if [ "$1" = --one ]; then
     in_own_session "$2"
     exit
 fi
 
-SNAPS_TESTS=$PWD/$(cargo test --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p' | head -1)
-[ -x "$SNAPS_TESTS" ]
-export SNAPS_TESTS
-tests=$("$SNAPS_TESTS" --list | sed -n 's/: test$//p' | grep -E "${1:-.}" || true)
+APERTIPH_TESTS=$PWD/$(cargo test --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p' | head -1)
+[ -x "$APERTIPH_TESTS" ]
+export APERTIPH_TESTS
+tests=$("$APERTIPH_TESTS" --list | sed -n 's/: test$//p' | grep -E "${1:-.}" || true)
 # Most of the time they only wait, so half of the processors are enough and leave room.
 JOBS=${JOBS:-$(($(nproc) / 2 + 1))}
 echo "$tests" | grep '::window_' | xargs -r -P "$JOBS" -n 1 sh tests/grid.sh --one
@@ -62,7 +62,7 @@ if ! command -v cage >/dev/null; then
     exit
 fi
 export GDK_BACKEND=wayland WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-    SNAPS_TEST_KEYS="$PWD/tests/keyboard.py"
+    APERTIPH_TEST_KEYS="$PWD/tests/keyboard.py"
 for t in $(echo "$tests" | grep '::keys_'); do
     (in_own_session "$t" cage --)
 done

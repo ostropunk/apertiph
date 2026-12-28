@@ -2,14 +2,14 @@
 # Names by a pattern in a running Wayland session, with its own empty home: renaming many
 # (and Undo), export (smaller, as JPEG) and import from a card (a picture the library has
 # already left out; Undo):
-#   names-shots.sh SNAPS-BINARY PICTURE-FOLDER OUT-FOLDER
+#   names-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. Needs grim, wtype, ydotool and python-gobject; it
 # types into the session, so run it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/snaps-6*.png; : >"$O/snaps.log"
+mkdir -p "$O"; rm -f "$O"/apertiph-6*.png; : >"$O/apertiph.log"
 # On disk, not in /tmp: GIO can only trash on the same file system as the home.
-H=$(mktemp -d ~/.cache/snaps-home.XXXXXX)
-mkdir -p "$H/data" "$H/cache" "$H/config/snaps" "$H/Pictures/2024" "$H/Pictures/2023" "$H/Out" "$H/card/DCIM/100TEST"
+H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
+mkdir -p "$H/data" "$H/cache" "$H/config/apertiph" "$H/Pictures/2024" "$H/Pictures/2023" "$H/Out" "$H/card/DCIM/100TEST"
 [ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
 echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/01-* "$P"/02-* "$H/Pictures/2024/"
@@ -20,14 +20,14 @@ touch -d "2021-03-04 12:00" "$H"/card/DCIM/100TEST/*
 # Dates in a known order: 01 newest, 02 oldest (End).
 n=1; for f in "$H"/Pictures/2024/01-* "$H"/Pictures/2023/* "$H"/Pictures/2024/02-*; do
     touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
-printf 'export-size = 1280\n' >"$H/config/snaps/settings.toml"
-DB="$H/data/snaps/library.db"
-pkill -x snaps; sleep 0.5
+printf 'export-size = 1280\n' >"$H/config/apertiph/settings.toml"
+DB="$H/data/apertiph/library.db"
+pkill -x apertiph; sleep 0.5
 start() {
-    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
-        setsid -f "$B" "$@" >>"$O/snaps.log" 2>&1
+    LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph \
+        setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1
 }
-shot() { sleep "${2:-1}"; grim "$O/snaps-$1.png"; echo "shot $1"; }
+shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
 sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
 k() { wtype "$@"; sleep 0.4; }
@@ -36,7 +36,7 @@ export YDOTOOL_SOCKET=/tmp/ydotool.sock
 # Return in the folder dialog (it's the portal's window; wtype's Return doesn't reach it).
 ret() { ydotool key 28:1 28:0; sleep 1; }
 # A folder through the portal's dialog: Ctrl+L, the path, Return.
-# (One Return: a second would reach Snaps' dialog and run it.)
+# (One Return: a second would reach Apertiph's dialog and run it.)
 folder() {
     python3 "$T/a11y.py" --press "Choose…" || fail "no Choose…"; sleep 1.5
     k -M ctrl l -m ctrl; sleep 0.8; k "$1/"; sleep 0.6; ret
@@ -120,6 +120,6 @@ sleep 1; python3 "$T/a11y.py" | grep -q "Rename 3 Pictures" || fail "folder: the
 k -M ctrl a -m ctrl; k "y{n}"; k -k Return; sleep 1
 [ "$(named "$H/Pictures/2023")" = "y1.jpg y2.webp y3.png " ] || fail "folder: '$(named "$H/Pictures/2023")'"
 
-pkill -x snaps
+pkill -x apertiph
 rm -rf "$H"
 echo "done"

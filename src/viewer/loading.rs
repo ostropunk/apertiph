@@ -329,7 +329,7 @@ impl Viewer {
                 drop(cache);
                 self.displayed.set(self.shown.get());
                 if let Some(since) = self.shown_at.take() {
-                    glib::g_debug!("snaps", "on screen after {} ms", since.elapsed().as_millis());
+                    glib::g_debug!("apertiph", "on screen after {} ms", since.elapsed().as_millis());
                 }
                 match (&l.fitted, l.frames.first()) {
                     (Some(small), _) => self.canvas.set_fitted(small, l.size),
@@ -410,7 +410,7 @@ fn read(
         turn_back(&mut frame.image, turns.quarters + 4 - like);
     }
     let (size, format, long) = (decoded.size(), decoded.format, decoded.long);
-    glib::g_debug!("snaps", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
+    glib::g_debug!("apertiph", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
     let frames: Vec<_> = decoded.frames.into_iter().map(|f| (Pixels::from(f.image), f.delay_ms)).collect();
     let still = if like.is_none() && frames.len() == 1 && !long { Some(frames[0].0.clone()) } else { None };
     let frames = frames.iter().map(|(p, delay)| (p.texture(), *delay)).collect();
@@ -433,7 +433,7 @@ fn read(
     }
     if let Some(small) = still.and_then(|p| p.fitted(screen)) {
         let _ = tell.send_blocking(Read::Fitted(Some(small.texture())));
-        glib::g_debug!("snaps", "fitted {} after {} ms", path.display(), started.elapsed().as_millis());
+        glib::g_debug!("apertiph", "fitted {} after {} ms", path.display(), started.elapsed().as_millis());
     }
 }
 

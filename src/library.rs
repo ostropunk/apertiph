@@ -1,4 +1,4 @@
-//! The library: which folders Snaps keeps track of, and what it knows about the pictures in them.
+//! The library: which folders Apertiph keeps track of, and what it knows about the pictures in them.
 //!
 //! One SQLite file. Everything in it except what only the library knows (tags, ratings,
 //! favourites, albums) can be rebuilt from the folders, so a scan is always safe to run.
@@ -82,8 +82,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     }
     let conn = Connection::open(path)?;
     conn.busy_timeout(WAIT_FOR_LOCK)?;
-    // What this Snaps doesn't know it would leave out, or spoil.
-    if matches!(schema::age(&conn)?, schema::Age::FromNewerSnaps) {
+    // What this Apertiph doesn't know it would leave out, or spoil.
+    if matches!(schema::age(&conn)?, schema::Age::FromNewerApertiph) {
         let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA);
         return Err(rusqlite::Error::SqliteFailure(code, Some(t!("library.newer"))));
     }
@@ -126,9 +126,9 @@ pub fn open_in_memory() -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Where the library lives: `~/.local/share/snaps/library.db`.
+/// Where the library lives: `~/.local/share/apertiph/library.db`.
 pub fn default_path() -> PathBuf {
-    gtk::glib::user_data_dir().join("snaps").join("library.db")
+    gtk::glib::user_data_dir().join("apertiph").join("library.db")
 }
 
 pub(crate) fn text(p: &Path) -> Option<&str> {

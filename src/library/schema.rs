@@ -48,16 +48,16 @@ const SCHEMA_V2: &str = "
 /// Version 3: the folder an album copies pictures from outside the library into.
 const SCHEMA_V3: &str = "ALTER TABLE albums ADD COLUMN folder TEXT;";
 
-/// The version of the tables that this Snaps works with.
+/// The version of the tables that this Apertiph works with.
 pub(super) const VERSION: i64 = 8;
 
-/// Which Snaps a library file is from.
+/// Which Apertiph a library file is from.
 pub(super) enum Age {
     /// It has no tables yet.
     New,
     Old,
     Current,
-    FromNewerSnaps,
+    FromNewerApertiph,
 }
 
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -69,12 +69,12 @@ pub(super) fn age(conn: &Connection) -> rusqlite::Result<Age> {
         ..1 => Age::New,
         1..VERSION => Age::Old,
         VERSION => Age::Current,
-        _ => Age::FromNewerSnaps,
+        _ => Age::FromNewerApertiph,
     })
 }
 
 /// Makes the tables a new file needs, and brings an older one up to date: all of it, or nothing. First
-/// `keep` is called for an older one, while nobody else can change it. (Another Snaps may do the same at
+/// `keep` is called for an older one, while nobody else can change it. (Another Apertiph may do the same at
 /// the same time: the version counts that is there once it's this one's turn.)
 pub(super) fn bring_up_to_date(
     conn: &Connection,
@@ -130,7 +130,7 @@ pub(super) fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<(
 }
 
 /// Version 8: an album only points to pictures. `outside`: one that lies where no scan looks (outside
-/// the library's folders), which has an entry of its own. `trashed`: Snaps itself put it in the trash.
+/// the library's folders), which has an entry of its own. `trashed`: Apertiph itself put it in the trash.
 /// `stands_in_for`: the picture that is gone and whose place in the album this copy of it has.
 /// `albums.folder`, where an album's pictures were copied to, is gone. (The new indexes on
 /// `album_pictures`: whether a picture is in an album is asked of each one outside, and the last place
@@ -163,7 +163,7 @@ fn albums_only_point(tx: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Version 4: `added` is when the file came to the computer (`arrived_of`), not when Snaps first
+/// Version 4: `added` is when the file came to the computer (`arrived_of`), not when Apertiph first
 /// saw it: pictures from a folder added to the library aren't all "Recently Added".
 fn added_by_arrival(conn: &Connection) -> rusqlite::Result<()> {
     let rows: Vec<(i64, String)> = {
