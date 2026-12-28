@@ -6,7 +6,7 @@ impl LibraryView {
     pub(super) fn connect(
         self: &Rc<Self>,
         events: async_channel::Receiver<Event>,
-        thumbs: async_channel::Receiver<ThumbResult>,
+        thumbs: async_channel::Receiver<Thumb>,
     ) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -24,16 +24,16 @@ impl LibraryView {
         });
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            while let Ok((path, res, turns)) = thumbs.recv().await {
+            while let Ok(Thumb { path, image, turns, edits }) = thumbs.recv().await {
                 let Some(v) = weak.upgrade() else { return };
                 v.loader.done(&path);
-                // Turned since it was read.
-                if v.organiser.turn_log.now(&path) != Some(turns) {
-                    v.ask_for_thumb_again(&path);
+                // Turned, or edited, since it was read.
+                if v.organiser.turn_log.now(&path) != Some(turns) || v.edits_of(&path) != edits {
+                    v.ask_for_thumbs_again(&HashSet::from([path]));
                     continue;
                 }
-                v.set_readable(&path, res.is_ok());
-                let tex: gdk::Paintable = match res {
+                v.set_readable(&path, image.is_ok());
+                let tex: gdk::Paintable = match image {
                     Ok(img) => {
                         let (w, h) = img.dimensions();
                         let bytes = glib::Bytes::from_owned(img.into_raw());
@@ -204,7 +204,7 @@ impl LibraryView {
                     target.files_renamed(moved);
                     target.undo_brought_back(paths, *from_trash);
                 }
-                Change::Turned { done, .. } => v.thumbs_changed(done),
+                Change::Turned { done, .. } => v.read_edits(done),
                 _ => {}
             }
             v.library_changed();

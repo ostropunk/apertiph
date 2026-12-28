@@ -22,6 +22,8 @@ pub struct Picture {
     pub outside: bool,
     /// Its file isn't where it was (only an album shows it then).
     pub missing: bool,
+    /// It has quick edits.
+    pub edited: bool,
 }
 
 /// What the grid shows.
@@ -159,7 +161,8 @@ pub fn first_pictures_in(
         _ => is_shown("p"),
     };
     let sql = format!(
-        "SELECT p.path, {DATE} AS d, p.rating, p.favourite, p.outside, p.missing_since IS NOT NULL
+        "SELECT p.path, {DATE} AS d, p.rating, p.favourite, p.outside, p.missing_since IS NOT NULL,
+                EXISTS (SELECT 1 FROM edits WHERE picture = p.id)
          FROM pictures p {join} WHERE {shown} AND {filter} ORDER BY {order} {limit_sql}"
     );
     let mut st = conn.prepare(&sql)?;
@@ -171,6 +174,7 @@ pub fn first_pictures_in(
             favourite: r.get(3)?,
             outside: r.get(4)?,
             missing: r.get(5)?,
+            edited: r.get(6)?,
         })
     };
     let rows = if uses_arg { st.query_map([arg], map)? } else { st.query_map([], map)? };

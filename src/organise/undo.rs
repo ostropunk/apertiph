@@ -309,6 +309,7 @@ impl Organiser {
                     _ => {}
                 }
                 drop(taking_back);
+                None
             }),
         }
     }

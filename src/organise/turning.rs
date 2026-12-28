@@ -53,6 +53,7 @@ impl Organiser {
             });
             let edits = o.turn_edits(&results, by).await;
             o.turned(results, edits, by, viewer, undone);
+            o.write_edits_sidecars(&all, None);
             o.turn_ended(&all);
         });
     }

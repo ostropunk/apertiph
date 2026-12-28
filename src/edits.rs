@@ -6,6 +6,7 @@
 //! - [`svg`]: reading and writing the drawing
 //! - [`draw`]: the picture with its edits, as pixels
 //! - [`finished`] and [`save`]: a copy with the edits, and nothing of what they take away
+//! - [`sidecar`]: the drawing in a file next to the picture
 //! - [`touch`]: where the items are, for choosing, moving and sizing them
 //!
 //! Positions are pixels of the picture the way Snaps shows it (its camera's turn applied), from
@@ -15,6 +16,7 @@ mod crop;
 mod draw;
 mod finished;
 mod save;
+mod sidecar;
 mod svg;
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,7 @@ mod touch;
 pub use crop::CropShape;
 pub use finished::{copy_ending, finished_picture};
 pub use save::{can_save, save, save_new, save_new_smaller};
+pub use sidecar::{is_from_snaps, relink_sidecar, sidecar, write_sidecar};
 pub use touch::{even, inside};
 
 use gtk::cairo;

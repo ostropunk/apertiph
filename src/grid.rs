@@ -20,7 +20,7 @@ mod window_tests;
 pub use places::date_text;
 use places::{FolderTile, Place, Shown, Tab, folder_of, picture_of, pictures_text, place_of, places};
 use target::Target;
-use thumb_loader::{KEEP_THUMBS, ThumbLoader, ThumbResult};
+use thumb_loader::{EditsOf, KEEP_THUMBS, Thumb, ThumbLoader};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -142,6 +142,8 @@ pub struct LibraryView {
     is_outdated: Cell<bool>,
     /// The grid's cells, showing something or waiting for it.
     cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
+    /// The library's quick edits when it was last read: thumbnails show them.
+    edits: RefCell<HashMap<PathBuf, Arc<library::SavedEdits>>>,
     /// Pictures no thumbnail could be made of.
     unreadable: RefCell<HashSet<PathBuf>>,
     /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
@@ -247,6 +249,7 @@ impl LibraryView {
             many,
             is_outdated: Cell::new(false),
             cells: RefCell::default(),
+            edits: RefCell::default(),
             unreadable: RefCell::default(),
             tile_cells: RefCell::new(vec![]),
             menu_state: RefCell::default(),
@@ -318,22 +321,51 @@ impl LibraryView {
         self.tab_bar.connect_reveal_notify(move |bar| f(bar.reveals()));
     }
 
-    /// These pictures' files changed (turned): their thumbnails are made again.
-    fn thumbs_changed(&self, paths: &[PathBuf]) {
-        for p in paths {
-            self.textures.borrow_mut().remove(p);
-            self.ask_for_thumb_again(p);
+    /// These pictures were turned, or edited: their thumbnails are made again.
+    fn thumbs_changed(&self, paths: &HashSet<PathBuf>) {
+        for path in paths {
+            self.textures.borrow_mut().remove(path);
+        }
+        self.ask_for_thumbs_again(paths);
+    }
+
+    /// Of those that have a cell now.
+    fn ask_for_thumbs_again(&self, paths: &HashSet<PathBuf>) {
+        let has_cell = |p: &&PathBuf| self.bound.borrow().get(*p).is_some_and(|l| !l.is_empty());
+        let mut wanted: HashSet<&PathBuf> = paths.iter().filter(has_cell).collect();
+        if wanted.is_empty() {
+            return;
+        }
+        for i in 0..self.pictures.n_items() {
+            let picture = self.pictures.item(i).and_then(|o| picture_of(&o));
+            if let Some(path) = picture.and_then(|p| wanted.take(&p.path)) {
+                self.loader.request(path, i, self.edits_of(path));
+            }
+        }
+        // (In a sub-folder's tile.)
+        for path in wanted {
+            self.loader.request(path, 0, self.edits_of(path));
         }
     }
 
-    /// If the picture has a cell now.
-    fn ask_for_thumb_again(&self, path: &Path) {
-        if self.bound.borrow().get(path).is_some_and(|l| !l.is_empty()) {
-            let pos = (0..self.pictures.n_items()).find(|&i| {
-                self.pictures.item(i).and_then(|o| picture_of(&o)).is_some_and(|q| q.path == path)
-            });
-            self.loader.request(path, pos.unwrap_or(0));
+    #[cfg(test)]
+    pub fn thumbnail_size(&self, path: &Path) -> Option<(i32, i32)> {
+        self.textures.borrow().by_path.get(path).map(|t| (t.intrinsic_width(), t.intrinsic_height()))
+    }
+
+    fn edits_of(&self, path: &Path) -> EditsOf {
+        self.edits.borrow().get(path).cloned()
+    }
+
+    /// Reads the quick edits again: the pictures that have others than before get new thumbnails, and
+    /// so do those that were `turned`.
+    fn read_edits(&self, turned: &[PathBuf]) {
+        let mut changed: HashSet<PathBuf> = turned.iter().cloned().collect();
+        if let Ok(new) = library::all_edits(&self.conn) {
+            let old = self.edits.replace(new.clone());
+            changed.extend(old.keys().chain(new.keys()).filter(|p| old.get(*p) != new.get(*p)).cloned());
         }
+        self.thumbs_changed(&changed);
     }
 
     /// The library changed: reads it again, or, while the viewer covers the page, before it shows
@@ -358,6 +390,7 @@ impl LibraryView {
     /// Reads the library again: the sidebar and the grid.
     pub fn refresh(&self) {
         self.is_outdated.set(false);
+        self.read_edits(&[]);
         let tab = self.tab.get();
         let (places, empty) = places(&self.conn, tab);
         let model = self.sidebar_sel.model().and_downcast::<gtk::TreeListModel>();

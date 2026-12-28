@@ -95,8 +95,9 @@ sometimes be undone by others, so take Solid for passwords and the like. Your fi
 the library keeps the edits, and you can come back and change them. **Save a Copy…** writes a new
 picture (JPEG, PNG or WebP, without metadata). Send To… and Export… give such a copy too, with
 nothing of what is hidden or cropped away; if the file has changed since it was edited, they give
-nothing and say so. **Copy To, Move To, Open With and the grid's thumbnails use the picture without its
-edits.**
+nothing and say so. **Copy To, Move To and Open With use the picture without its
+edits.** The grid shows the picture with its edits, and a small pencil; file managers, which share the
+other thumbnails, show the file as it is.
 
 | Key (edit page) | Does |
 |---|---|
@@ -187,20 +188,26 @@ a folder's menu in the sidebar (right click, or the Menu key) has **Rename Pictu
 language (`data/languages/`), so another language, or your own wording of a few texts, is one file
 in `~/.local/share/snaps/languages/<code>.toml`: see [data/languages/README.md](data/languages/README.md).
 
-**Keeping your marks.** Ratings, favourites, tags and albums live only in the library. ☰ →
+**Keeping your marks.** Ratings, favourites, tags, albums and edits live only in the library. ☰ →
 **Export Library…** (or `snaps export FILE`) writes them to one TOML file; **Import Library…** (or
 `snaps import FILE`) adds them to a library again, on this computer or another. Pictures are found
-by their path, else by their fingerprint, so files moved or renamed since are still found. **Write
-XMP Sidecars** (☰, off by default) also writes each picture's rating and tags to `NAME.EXT.xmp` next
-to it when you change them, where darktable, digiKam and others read them; a sidecar that is
-already there (darktable's, say) keeps everything else in it.
+by their path, else by their fingerprint, so files moved or renamed since are still found. A picture
+that has edits in the library already keeps those.
+
+**Write Sidecar Files** (☰, off by default) also writes each picture's rating and tags to `NAME.EXT.xmp`
+next to it when you change them, where darktable, digiKam and others read them; a sidecar that is
+already there (darktable's, say) keeps everything else in it. A picture's edits go to `NAME.EXT.svg`
+when you change them: a drawing over the picture, which a browser or Inkscape opens. It links to your
+file, so what you hid is still in the picture beside it. To give a picture away, use Send To… or Export….
+Snaps doesn't read the drawing back, and leaves an SVG alone that it didn't write or that was changed since.
+Whoever wrote it, an XMP sidecar goes with its picture when Snaps renames, moves, copies, imports or
+trashes that, and back with Undo. So does an SVG that Snaps wrote.
+
 Snaps also keeps **backups** of the library file, in `~/.local/share/snaps/backups` (for you only):
 one a day when something has changed (the last 7, and one a month for 6 months before them), and one
 before a newer Snaps changes it. `snaps backups` lists them, `snaps restore latest` (or a name from the
 list) goes back to one; the library there was is kept too. If the file is damaged or gone, Snaps says so
 when it starts and offers the newest good backup.
-Whoever wrote it, a sidecar goes with its picture when Snaps renames, moves, copies, imports or
-trashes that, and back with Undo.
 
 ## Build
 

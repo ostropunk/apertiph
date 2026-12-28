@@ -123,21 +123,24 @@ impl Organiser {
         let text = if edits.is_some() { t!("edit.kept") } else { t!("edit.removed") };
         let picture = path.to_path_buf();
         self.set_edits(path, edits, move |o, kept| {
-            let is_kept = matches!(kept, Ok(Some(_)));
-            if let Ok(Some(before)) = kept {
-                o.tell_done(&text, undo::Step::Edited { path: picture, before });
-            }
-            then(is_kept);
+            let change = kept
+                .ok()
+                .flatten()
+                .map(|before| o.tell_done(&text, undo::Step::Edited { path: picture, before }));
+            then(change.is_some());
+            change
         });
     }
 
     /// The same without a word when it works (Undo has its own). `then` is given the edits it had
-    /// before; Ok(None): the library doesn't have the picture.
+    /// before; Ok(None): the library doesn't have the picture. It gives the id of the change, whose
+    /// Undo is told with a sidecar that failed.
     pub(crate) fn set_edits(
         self: &Rc<Self>,
         path: &Path,
         edits: Option<SavedEdits>,
-        then: impl FnOnce(&Rc<Self>, rusqlite::Result<Option<Option<SavedEdits>>>) + 'static,
+        then: impl FnOnce(&Rc<Self>, rusqlite::Result<Option<Option<SavedEdits>>>) -> Option<undo::ChangeId>
+        + 'static,
     ) {
         let (picture, path) = (path.to_path_buf(), path.to_path_buf());
         self.turn_begins(std::slice::from_ref(&path));
@@ -146,12 +149,16 @@ impl Organiser {
             Ok(library::set_edits(c, &picture, edits.as_ref())?.then_some(before))
         };
         self.write(change, move |o, kept| {
+            let is_kept = matches!(kept, Ok(Some(_)));
             match &kept {
                 Ok(Some(_)) => o.changed(Change::Edited(path.clone())),
                 Ok(None) => o.tell(&t!("marks.not_in_library")),
                 Err(e) => o.tell(&t!("marks.couldnt_save", error = e)),
             }
-            then(o, kept);
+            let change = then(o, kept);
+            if is_kept {
+                o.write_edits_sidecars(std::slice::from_ref(&path), change);
+            }
             o.turn_ended(&[path]);
         });
     }

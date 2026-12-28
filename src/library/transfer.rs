@@ -1,10 +1,11 @@
-//! Export and import of what only the library knows (ratings, favourites, tags, albums), as one
-//! TOML file: to keep it, or to bring it into another library. Pictures are found by their path,
-//! else by their fingerprint (moved since).
+//! Export and import of what only the library knows (ratings, favourites, tags, albums, quick
+//! edits), as one TOML file: to keep it, or to bring it into another library. Pictures are found by
+//! their path, else by their fingerprint (moved since).
 //!
 //! Importing adds: tags and album places are added, a rating or favourite in the file is set;
-//! nothing in the library is taken away. A picture in an album, or outside the library's folders, that
-//! this library doesn't have gets an entry of its own: missing, if its file isn't there.
+//! nothing in the library is taken away, and a picture that has quick edits there keeps those. A
+//! picture in an album, or outside the library's folders, that this library doesn't have gets an
+//! entry of its own: missing, if its file isn't there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{clean_name, now};
+use super::{SavedEdits, clean_name, now};
 
 /// The file's version; an import reads this one and older.
 const VERSION: u32 = 1;
@@ -56,6 +57,8 @@ struct Picture {
     /// It lies outside the library's folders.
     #[serde(default, skip_serializing_if = "is_false")]
     outside: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edits: Option<SavedEdits>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -91,15 +94,17 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
             .unwrap_or_default(),
         ..File::default()
     };
-    // Every picture with a mark or in an album.
+    // Every picture with a mark or quick edits, or in an album.
     let mut st = conn.prepare(
-        "SELECT id, path, COALESCE(fingerprint, ''), rating, favourite, outside FROM pictures p
-         WHERE rating > 0 OR favourite
+        "SELECT id, path, COALESCE(p.fingerprint, ''), rating, favourite, outside, e.svg, e.fingerprint
+         FROM pictures p LEFT JOIN edits e ON e.picture = p.id
+         WHERE e.picture IS NOT NULL OR rating > 0 OR favourite
             OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = p.id)
             OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = p.id)
          ORDER BY path",
     )?;
     let rows = st.query_map([], |r| {
+        let edits = r.get::<_, Option<_>>(6)?.zip(r.get(7)?);
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
@@ -107,6 +112,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
             r.get::<_, i64>(3)?,
             r.get(4)?,
             r.get(5)?,
+            edits.map(|(svg, fingerprint)| SavedEdits { svg, fingerprint }),
         ))
     })?;
     let mut tags_of = conn.prepare(
@@ -114,9 +120,17 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
          ORDER BY t.name COLLATE NOCASE",
     )?;
     for row in rows {
-        let (id, path, fingerprint, rating, favourite, outside) = row?;
+        let (id, path, fingerprint, rating, favourite, outside, edits) = row?;
         let tags = tags_of.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        file.pictures.push(Picture { path, fingerprint, rating: rating as u8, favourite, tags, outside });
+        file.pictures.push(Picture {
+            path,
+            fingerprint,
+            rating: rating as u8,
+            favourite,
+            tags,
+            outside,
+            edits,
+        });
     }
     let mut st = conn.prepare("SELECT id, name FROM albums ORDER BY name COLLATE NOCASE")?;
     let albums: Vec<(i64, String)> =
@@ -131,7 +145,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
     }
     let done = Exported { pictures: file.pictures.len(), albums: file.albums.len() };
     let text = format!(
-        "# What Snaps' library knows about these pictures: ratings, favourites, tags, albums.\n\
+        "# What Snaps' library knows about these pictures: ratings, favourites, tags, albums, edits.\n\
          # Import it again in Snaps (Import Library… in the menu, or `snaps import FILE`).\n\n{}",
         toml::to_string(&file)?
     );
@@ -160,6 +174,8 @@ pub struct Imported {
     /// Pictures in the file that aren't here (those that got an entry all the same, too).
     pub missing: usize,
     pub albums_made: usize,
+    /// Pictures that have other quick edits here than in the file, and keep them.
+    pub kept_edits: usize,
 }
 
 impl Imported {
@@ -173,6 +189,9 @@ impl Imported {
         }
         if self.missing > 0 {
             t = t!("transfer.and_missing", text = t, more = tn!("transfer.missing", self.missing));
+        }
+        if self.kept_edits > 0 {
+            t = t!("transfer.and_kept_edits", text = t, more = tn!("transfer.kept_edits", self.kept_edits));
         }
         t
     }
@@ -216,6 +235,17 @@ fn add_missing(conn: &Connection, p: &Picture) -> rusqlite::Result<i64> {
         params![p.path, folder, now(), p.fingerprint, is_outside],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Gives the picture these quick edits. False: it has others, which stay.
+fn add_edits(conn: &Connection, picture: i64, edits: &SavedEdits) -> rusqlite::Result<bool> {
+    let row = params![picture, edits.svg, edits.fingerprint];
+    let added =
+        conn.execute("INSERT OR IGNORE INTO edits (picture, svg, fingerprint) VALUES (?1, ?2, ?3)", row)?;
+    Ok(added > 0
+        || conn
+            .prepare("SELECT 1 FROM edits WHERE picture = ?1 AND svg = ?2 AND fingerprint = ?3")?
+            .exists(row)?)
 }
 
 /// Adds the marks in `from` to the library.
@@ -263,6 +293,9 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
             }
             if p.favourite {
                 tx.execute("UPDATE pictures SET favourite = 1 WHERE id = ?1", [id])?;
+            }
+            if let Some(edits) = p.edits.as_ref().filter(|e| !e.svg.is_empty()) {
+                done.kept_edits += usize::from(!add_edits(&tx, id, edits)?);
             }
             for t in p.tags.iter().filter_map(|t| clean_name(t)) {
                 tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&t])?;

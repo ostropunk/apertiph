@@ -3,8 +3,11 @@
 //!
 //! All of these take paths; pictures the library doesn't hold (outside its folders) are skipped.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
@@ -463,7 +466,7 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
 }
 
 /// A picture's quick edits, as the library keeps them.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedEdits {
     /// The drawing `edits::Edits` reads.
     pub svg: String,
@@ -497,6 +500,17 @@ pub fn edited_pictures(conn: &Connection) -> rusqlite::Result<HashSet<PathBuf>> 
     let mut query = conn.prepare("SELECT p.path FROM edits e JOIN pictures p ON p.id = e.picture")?;
     let paths = query.query_map([], |r| r.get::<_, String>(0).map(PathBuf::from))?;
     paths.collect()
+}
+
+/// All quick edits, by the pictures' places.
+pub fn all_edits(conn: &Connection) -> rusqlite::Result<HashMap<PathBuf, Arc<SavedEdits>>> {
+    let mut query =
+        conn.prepare("SELECT p.path, e.svg, e.fingerprint FROM edits e JOIN pictures p ON p.id = e.picture")?;
+    let edits = query.query_map([], |r| {
+        let saved = SavedEdits { svg: r.get(1)?, fingerprint: r.get(2)? };
+        Ok((PathBuf::from(r.get::<_, String>(0)?), Arc::new(saved)))
+    })?;
+    edits.collect()
 }
 
 /// Keeps the picture's quick edits, or with None takes them away. False if the library doesn't

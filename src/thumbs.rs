@@ -11,6 +11,8 @@ use image::RgbaImage;
 use md5::{Digest, Md5};
 
 use crate::decode;
+use crate::edits::Edits;
+use crate::library::SavedEdits;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Size {
@@ -135,15 +137,30 @@ fn is_valid(thumb: &Path, uri: &str, mtime: u64) -> bool {
 
 /// Decodes the picture and shrinks it to fit `size` (never enlarged).
 pub fn make(path: &Path, size: Size) -> Result<RgbaImage, String> {
-    let img = decode::decode_first(path)?.0;
+    Ok(shrink(decode::decode_first(path)?.0, size))
+}
+
+/// The thumbnail of a picture with its quick edits. Made anew each time, and not put in the cache:
+/// other programs show the picture's file by that. Edits that can't be used are left out, as in the
+/// viewer.
+pub fn with_edits(path: &Path, edits: &SavedEdits, size: Size) -> Result<RgbaImage, String> {
+    let picture = decode::decode_first(path)?.0;
+    let finished = match Edits::read(edits, picture.dimensions()) {
+        Ok(edits) => edits.draw(picture).map_err(|e| e.to_string())?,
+        Err(_) => picture,
+    };
+    Ok(shrink(finished, size))
+}
+
+fn shrink(img: RgbaImage, size: Size) -> RgbaImage {
     let (w, h) = img.dimensions();
     let max = size.pixels();
     if w <= max && h <= max {
-        return Ok(img);
+        return img;
     }
     let s = max as f64 / w.max(h) as f64;
     let (tw, th) = (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1));
-    Ok(image::imageops::thumbnail(&img, tw, th))
+    image::imageops::thumbnail(&img, tw, th)
 }
 
 /// Writes a thumbnail the way the spec asks: PNG with the picture's URI and date, readable only

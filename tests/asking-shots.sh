@@ -32,7 +32,7 @@ while read -r key label; do
         k -k Escape
     done
 done <<END
-xmp-sidecars Write XMP Sidecars
+xmp-sidecars Write Sidecar Files
 import-move Move When Importing
 places-online Look Up Places Online
 END

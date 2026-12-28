@@ -142,7 +142,7 @@ fn window_organise_send_waits_for_edits_being_written() {
         // Something else writes to the library just now.
         let other = library::open(&library::default_path()).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
-        o.set_edits(&path, hidden, |_, _| {});
+        o.set_edits(&path, hidden, |_, _| None);
         o.send_to(vec![path.clone()]);
         glib::timeout_future(Duration::from_millis(500)).await;
         other.execute_batch("COMMIT").unwrap();

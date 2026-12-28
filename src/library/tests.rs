@@ -607,7 +607,7 @@ fn export_and_import_into_another_library() {
     add_root(&other, &root).unwrap();
     scan(&mut other, false).unwrap();
     let got = transfer::import(&mut other, &file).unwrap();
-    assert_eq!(got, transfer::Imported { found: 3, moved: 1, missing: 0, albums_made: 2 });
+    assert_eq!(got, transfer::Imported { found: 3, moved: 1, missing: 0, albums_made: 2, kept_edits: 0 });
     let m = |c: &Connection, n: &str| marks(c, &p(n)).unwrap().unwrap();
     assert_eq!(
         m(&other, "a.png"),

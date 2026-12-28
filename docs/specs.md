@@ -24,7 +24,7 @@ What Snaps is built from. What it does is in [design.md](design.md).
 | `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation, place |
 | `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library |
 | `notify` | 9 | CC0-1.0 | watching folders (inotify) |
-| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints |
+| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints, whether an SVG sidecar is as Snaps wrote it |
 | `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
 | `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
@@ -55,10 +55,11 @@ Three layers. The lower ones never use the higher ones.
 | `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
 | `colour_profile.rs` | what a file says of its colours, and making a copy's sRGB |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
-| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept; moving and copying a picture with its sidecar |
+| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
+| `sidecars.rs` | a picture's files beside it (XMP, the edits' SVG): moving and copying a picture with them |
 | `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
-| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
+| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `sidecar` (the drawing as a file next to the picture); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
 | `turn_log.rs` | how far each file was turned while Snaps runs, so that a picture read meanwhile is read again |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
 | `settings.rs` | `settings.toml` |

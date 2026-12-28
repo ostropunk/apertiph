@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
 use crate::fsx::Moved;
-use crate::xmp;
+use crate::sidecars;
 use undo::Step;
 
 /// As long as the window may stand still without anybody taking it for stuck.
@@ -217,7 +217,7 @@ pub(super) fn free_place(dir: &Path, from: &Path) -> (PathBuf, bool) {
     (to, false)
 }
 
-/// Puts a picture in the desktop's trash, its sidecar with it, off the main thread (it may be in
+/// Puts a picture in the desktop's trash, its sidecars with it, off the main thread (it may be in
 /// the middle of being turned). Gives the files that went there.
 pub(super) async fn trash(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
     gio::spawn_blocking(move || trash_now(picture)).await.unwrap_or_else(|_| Err(t!("error.stumbled")))
@@ -226,12 +226,10 @@ pub(super) async fn trash(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
 fn trash_now(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
     let _alone = fsx::change_files();
     let trash = |p: &Path| gio::File::for_path(p).trash(gio::Cancellable::NONE);
+    let sidecars = sidecars::of(&picture);
     trash(&picture).map_err(|e| e.to_string())?;
-    let sidecar = xmp::sidecar(&picture);
     let mut gone = vec![picture];
-    if sidecar.is_file() && trash(&sidecar).is_ok() {
-        gone.push(sidecar);
-    }
+    gone.extend(sidecars.into_iter().filter(|sidecar| trash(sidecar).is_ok()));
     Ok(gone)
 }
 
@@ -292,13 +290,13 @@ impl Batch {
     /// Copies or moves one file.
     pub fn place(&mut self, from: PathBuf, to: PathBuf, moving: bool) {
         if !moving {
-            match xmp::copy_picture(&from, &to) {
+            match sidecars::copy_picture(&from, &to) {
                 Ok(()) => self.copies.push(to),
                 Err(e) => self.errors.push(e.to_string()),
             }
             return;
         }
-        match xmp::move_picture(&from, &to) {
+        match sidecars::move_picture(&from, &to) {
             Ok(Moved::Whole) => self.moved.push((from, to)),
             Ok(Moved::OriginalStays(e)) => {
                 self.originals_stay.push(e.to_string());

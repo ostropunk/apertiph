@@ -1,35 +1,65 @@
-//! With the setting on: ratings and tags go into the pictures' XMP sidecars too, after each change.
+//! With the setting on: ratings and tags go into the pictures' XMP sidecars too, after each change,
+//! and quick edits into an SVG file next to the picture.
 
 use super::*;
+
+/// Which of a picture's sidecars is to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Sidecar {
+    Marks,
+    Edits,
+}
+
+/// Pictures (their ids), and which sidecar of each.
+pub(super) type Due = Vec<(i64, Sidecar)>;
+
+fn due(pictures: Vec<i64>, which: Sidecar) -> Due {
+    pictures.into_iter().map(|id| (id, which)).collect()
+}
 
 /// What came of writing sidecars.
 #[derive(Default)]
 struct Written {
+    /// What to tell of each that failed.
     errors: Vec<String>,
-    /// Pictures (their ids) whose files weren't where the library has them.
-    not_there: Vec<i64>,
+    /// Those whose pictures weren't where the library has them.
+    not_there: Due,
 }
 
-/// Writes the sidecars of these pictures, one after the other: the marks that the library has by
+/// Writes these sidecars, one after the other: the marks or edits that the library has by
 /// then, next to the file where it is by then. (Of two changes soon after each other, the one that
 /// is written last must not be the older; and a picture renamed meanwhile has no sidecar left at
 /// its old name.)
-fn write_all(conn: &Connection, pictures: Vec<i64>) -> Written {
+fn write_all(conn: &Connection, due: Due) -> Written {
     let mut written = Written::default();
-    for id in pictures {
+    for (id, which) in due {
         let _alone = fsx::change_files();
-        match library::place_and_marks(conn, id) {
-            Ok(Some((path, marks))) if path.is_file() => {
-                if let Err(e) = crate::xmp::write(&path, marks.rating, &marks.tags) {
-                    written.errors.push(e.to_string());
-                }
+        let done = match library::place_and_marks(conn, id) {
+            Ok(Some((path, marks))) if path.is_file() => write_one(conn, &path, &marks, which),
+            Ok(Some(_)) => {
+                written.not_there.push((id, which));
+                Ok(())
             }
-            Ok(Some(_)) => written.not_there.push(id),
-            Ok(None) => {}
-            Err(e) => written.errors.push(e.to_string()),
-        }
+            Ok(None) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+        written.errors.extend(done.err().map(|error| match which {
+            Sidecar::Marks => t!("marks.couldnt_write_sidecar", error = error),
+            Sidecar::Edits => t!("edit.couldnt_write_sidecar", error = error),
+        }));
     }
     written
+}
+
+fn write_one(conn: &Connection, path: &Path, marks: &library::Marks, which: Sidecar) -> Result<(), String> {
+    match which {
+        Sidecar::Marks => crate::xmp::write(path, marks.rating, &marks.tags),
+        Sidecar::Edits => {
+            let edits = library::edits(conn, path).map_err(|e| e.to_string())?;
+            crate::edits::write_sidecar(path, edits.as_ref())
+        }
+    }
+    .map_err(|e| e.to_string())
 }
 
 impl Organiser {
@@ -46,7 +76,7 @@ impl Organiser {
         self.write(change, move |o, done| match done {
             Ok((done, pictures)) => {
                 let change = after(o, Ok(done));
-                o.write_sidecars(pictures, change);
+                o.write_sidecars(due(pictures, Sidecar::Marks), change);
             }
             Err(e) => {
                 after(o, Err(e));
@@ -54,32 +84,41 @@ impl Organiser {
         });
     }
 
-    /// Writes the sidecars of these pictures, off the main thread; only a failure is told, with the
-    /// Undo of the change they are written for.
-    fn write_sidecars(self: &Rc<Self>, mut pictures: Vec<i64>, change: Option<undo::ChangeId>) {
-        if pictures.is_empty() || !crate::settings::sidecars() {
+    /// The quick edits of the pictures at `paths` changed: so do their sidecars.
+    pub(super) fn write_edits_sidecars(self: &Rc<Self>, paths: &[PathBuf], change: Option<undo::ChangeId>) {
+        if !crate::settings::sidecars() {
+            return;
+        }
+        let pictures = library::ids_of(&self.conn, paths).unwrap_or_default();
+        self.write_sidecars(due(pictures, Sidecar::Edits), change);
+    }
+
+    /// Writes these sidecars, off the main thread; only a failure is told, with the Undo of the change
+    /// they are written for.
+    fn write_sidecars(self: &Rc<Self>, mut left: Due, change: Option<undo::ChangeId>) {
+        if left.is_empty() || !crate::settings::sidecars() {
             return;
         }
         self.run_to_end(|o| async move {
-            while !pictures.is_empty() {
+            while !left.is_empty() {
                 let write = move || match library::open_to_read(&library::default_path()) {
-                    Ok(conn) => write_all(&conn, pictures),
+                    Ok(conn) => write_all(&conn, left),
                     Err(e) => Written { errors: vec![e.to_string()], ..Written::default() },
                 };
                 let stumbled = |_| Written { errors: vec![t!("error.stumbled")], ..Written::default() };
                 let written = gio::spawn_blocking(write).await.unwrap_or_else(stumbled);
                 if let Some(e) = written.errors.first() {
-                    o.tell_trouble(&t!("marks.couldnt_write_sidecar", error = e), change);
+                    o.tell_trouble(e, change);
                 }
                 // Renamed meanwhile: again, if the library knows the new name by now, else when it
                 // does.
-                let is_there = |id: &i64| {
+                let is_there = |(id, _): &(i64, Sidecar)| {
                     let place = library::place_and_marks(&o.conn, *id).ok().flatten();
                     place.is_some_and(|(path, _)| path.is_file())
                 };
-                let (now, later): (Vec<i64>, Vec<i64>) = written.not_there.into_iter().partition(is_there);
+                let (now, later): (Due, Due) = written.not_there.into_iter().partition(is_there);
                 o.sidecars_due.borrow_mut().extend(later);
-                pictures = now;
+                left = now;
             }
         });
     }
@@ -111,7 +150,7 @@ mod tests {
         library::scan_with(&conn, true, &Default::default()).unwrap();
         let rate = |path: &Path, rating| library::set_rating(&conn, &[path.to_path_buf()], rating).unwrap();
         rate(&a, 1);
-        let picture = library::ids_of(&conn, std::slice::from_ref(&a)).unwrap();
+        let picture = due(library::ids_of(&conn, std::slice::from_ref(&a)).unwrap(), Sidecar::Marks);
 
         let turn = fsx::change_files();
         let (at, given) = (db.clone(), picture.clone());

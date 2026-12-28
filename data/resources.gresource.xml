@@ -14,6 +14,7 @@
     <file preprocess="xml-stripblanks" alias="snaps-animation-play-symbolic.svg">icons/snaps-animation-play-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-animation-pause-symbolic.svg">icons/snaps-animation-pause-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-heart-symbolic.svg">icons/snaps-heart-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="snaps-pencil-symbolic.svg">icons/snaps-pencil-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-library-symbolic.svg">icons/snaps-library-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-album-symbolic.svg">icons/snaps-album-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="snaps-folder-symbolic.svg">icons/snaps-folder-symbolic.svg</file>

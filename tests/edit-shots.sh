@@ -14,6 +14,7 @@ echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
 cp "$P"/04-* "$P"/07-* "$P"/08-* "$H/Pictures/"; cp "$P"/05-* "$H/Elsewhere/"
 n=1; for f in "$H"/Pictures/*; do touch -d "2024-06-$((20 - n)) 12:00" "$f"; n=$((n + 1)); done
 J=$(ls "$H"/Pictures/04-*); DB="$H/data/snaps/library.db"; before=$(md5sum <"$J")
+mkdir -p "$H/config/snaps"; echo "xmp-sidecars = true" >"$H/config/snaps/settings.toml"
 pkill -x snaps; sleep 0.5
 run() {
     LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=snaps \
@@ -47,7 +48,8 @@ k -M ctrl y -m ctrl; k -M ctrl -k Return -m ctrl; sleep 1
 has 04 'x="474"' "Done keeps the cover"
 want "$(md5sum <"$J")" "$before" "the file is untouched"
 python3 "$T/a11y.py" --focus | grep -q . || fail "no focus after Done"
-shot 81-grid-after 0.5
+hears "edited" "the grid"; shot 81-grid-after 0.5
+tr -d '\n' <"$J.svg" >"$O/drawing.txt"; grep -q 'href="04-.*x="474"' "$O/drawing.txt" || fail "no drawing next to the picture"
 
 # The viewer shows it; an unfinished change asks.
 k -k Return; sleep 2; hears "Edited" "viewer"; shot 82-viewer-edited 0.3
@@ -58,6 +60,7 @@ hears "Edited" "back in the viewer"
 
 # Rotating the file turns the cover: 300x200 at 474,300 in 1200x800 is 200x300 at 300,474.
 k r; sleep 2.5; has 04 'x="300" y="474" width="200" height="300"' "rotated"
+grep -q 'x="300" y="474"' "$J.svg" || fail "the drawing next to the picture didn't turn"
 k e; sleep 1.5; hears_not "has changed" "edits follow the rotated file"; shot 84-rotated 0.3
 k -k Escape; sleep 0.8
 k -M ctrl z -m ctrl; sleep 2.5; has 04 'x="474" y="300"' "rotated back"
@@ -68,8 +71,8 @@ k -M ctrl z -m ctrl; sleep 2.5
 
 # Remove Edits, and Undo.
 k e; sleep 1.5; k -k F10; sleep 0.6; shot 85-menu 0.2; k -k Down; k -k Return; sleep 0.5
-k -M ctrl -k Return -m ctrl; sleep 1; want "$(svg 04)" "" "Remove Edits"
-k -M ctrl z -m ctrl; sleep 1; has 04 'x="474"' "Undo brings the edits back"
+k -M ctrl -k Return -m ctrl; sleep 1; want "$(svg 04)" "" "Remove Edits"; [ -e "$J.svg" ] && fail "the drawing is still next to the picture"
+k -M ctrl z -m ctrl; sleep 1; has 04 'x="474"' "Undo brings the edits back"; [ -e "$J.svg" ] || fail "Undo brought no drawing back"
 k -k Escape; sleep 0.8
 
 # Dragging, on 07 (800x600), solid; the copy has nothing under it.
@@ -92,6 +95,10 @@ k q; sleep 0.8; pgrep -x snaps >/dev/null || fail "q closed Snaps with unfinishe
 hears "Keep your edits?" "closing"; press "Go On Editing"
 run "$H/Elsewhere"/05-*; sleep 1.5; press "Keep"; sleep 1.5
 has 07 'fill="#000000"' "Keep"; hears "05-plasma" "then the other picture"
+# Another program shows the picture with its cover by that file: librsvg's own.
+S=$(ls "$H"/Pictures/07-*.svg); rsvg-convert "$S" -o "$O/drawn.png" || fail "rsvg-convert can't draw $S"
+want "$(magick "$O/drawn.png" -depth 8 -alpha off -format '%[hex:p{400,300}]' info:)" 000000 "the drawing's cover"
+want "$(magick "$O/drawn.png" -depth 8 -alpha off -format '%[hex:p{400,120}]' info:)" "$(magick "${S%.svg}" -depth 8 -alpha off -format '%[hex:p{400,120}]' info:)" "the drawing's picture"
 
 # Outside the library: only a copy.
 k e; sleep 1.5; hears_not "button: 'Done" "outside the library"; k h; k -k Return; sleep 0.5

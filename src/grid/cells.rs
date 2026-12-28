@@ -233,7 +233,7 @@ impl LibraryView {
         crate::organise::picture_menu(self.menu_for())
     }
 
-    /// A picture's heart and stars, on screen and spoken.
+    /// A picture's pencil, heart and stars, on screen and spoken.
     fn show_marks(&self, item: &gtk::ListItem, marks: &gtk::Box, pic: &Picture) {
         clear(marks);
         if pic.missing {
@@ -242,6 +242,11 @@ impl LibraryView {
         if pic.outside {
             let icon = small_icon("snaps-outside-symbolic");
             icon.set_tooltip_text(Some(&t!("cell.outside_note")));
+            marks.append(&icon);
+        }
+        if pic.edited {
+            let icon = small_icon("snaps-pencil-symbolic");
+            icon.set_tooltip_text(Some(&t!("cell.edited_note")));
             marks.append(&icon);
         }
         if pic.favourite {
@@ -264,7 +269,7 @@ impl LibraryView {
     }
 
     /// What a screen reader says of a picture in the grid.
-    fn spoken(&self, pic: &Picture) -> String {
+    pub(super) fn spoken(&self, pic: &Picture) -> String {
         let mut spoken = t!("cell.spoken", name = name_of(&pic.path), date = date_text(pic.date));
         let mut and = |more: String| spoken = t!("cell.and", text = spoken, more = more);
         if pic.missing {
@@ -274,6 +279,9 @@ impl LibraryView {
         }
         if pic.outside {
             and(t!("cell.outside"));
+        }
+        if pic.edited {
+            and(t!("cell.edited"));
         }
         if pic.favourite {
             and(t!("cell.favourite"));
@@ -372,7 +380,7 @@ impl LibraryView {
             Some(t) => widget.set_paintable(Some(&t)),
             None => {
                 widget.set_paintable(None::<&gdk::Paintable>);
-                self.loader.request(path, pos);
+                self.loader.request(path, pos, self.edits_of(path));
             }
         }
     }

@@ -135,7 +135,7 @@ impl Window {
                         v.focus_page();
                     } else {
                         l.page.set_can_focus(true);
-                        l.focus_grid();
+                        l.come_back_to(None);
                     }
                 }
             }
@@ -494,6 +494,48 @@ mod tests {
         let sidecar = std::fs::read_to_string(crate::xmp::sidecar(&rated)).unwrap();
         assert_eq!((rating, sidecar.contains("Rating=\"3\"")), (3, true), "{sidecar}");
 
+        // Edited, turned and renamed, and closed at once: the drawing next to it has all of that.
+        let mut edits = crate::edits::Edits::new((1500, 1000));
+        edits.set_crop(crate::edits::Area { x: 0, y: 0, w: 300, h: 200 });
+        let fingerprint = crate::library::whole_fingerprint_now(&rated);
+        let saved = crate::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+        let drawing = |of: &Path| std::fs::read_to_string(crate::edits::sidecar(of));
+        let given = rated.clone();
+        session(move |w| {
+            w.organiser.keep_edits(&given, Some(saved), |_| {});
+            w.window.close();
+        });
+        let svg = drawing(&rated).unwrap();
+        assert!(svg.contains("href=\"0.bmp\"") && svg.contains("viewBox=\"0 0 300 200\""), "{svg}");
+        let given = rated.clone();
+        session(move |w| {
+            w.organiser.turn(vec![given], 1, None);
+            w.window.close();
+        });
+        let svg = drawing(&rated).unwrap();
+        assert!(svg.contains("viewBox=\"800 0 200 300\""), "{svg}");
+        let (given, album) = (rated.clone(), lib.join("moved"));
+        std::fs::create_dir(&album).unwrap();
+        let to = album.clone();
+        session(move |w| {
+            w.organiser.place_all(vec![given], to, true);
+            w.window.close();
+        });
+        assert!(drawing(&rated).is_err());
+        assert_eq!(drawing(&album.join("0.bmp")).unwrap(), svg);
+        let (given, to) = (album.join("0.bmp"), lib.clone());
+        session(move |w| {
+            w.organiser.place_all(vec![given.clone()], to, true);
+            w.window.close();
+        });
+        // Taken away: so is the drawing.
+        let given = rated.clone();
+        session(move |w| {
+            w.organiser.keep_edits(&given, None, |_| {});
+            w.window.close();
+        });
+        assert!(drawing(&rated).is_err());
+
         // Undo right after a rating takes that back, not what was done before it.
         let given = rated.clone();
         session(move |w| {
@@ -505,6 +547,48 @@ mod tests {
         });
         let marks = crate::library::marks(&conn, &rated).unwrap().unwrap();
         assert_eq!((marks.favourite, marks.rating), (true, 3));
+    }
+
+    /// Edited from the grid: back there, the picture shows with its edits.
+    #[test]
+    fn window_grid_shows_what_was_edited_from_it() {
+        if std::env::var_os("SNAPS_TEST_WINDOW").is_none() {
+            eprintln!("no display for tests (tests/grid.sh has one): skipped");
+            return;
+        }
+        gio::resources_register_include!("snaps.gresource").unwrap();
+        let d = TempDir::new("edited-from-grid");
+        let folder = d.path().canonicalize().unwrap();
+        let picture = folder.join("a.png");
+        image::RgbImage::new(200, 100).save(&picture).unwrap();
+        let mut conn = crate::library::open(&crate::library::default_path()).unwrap();
+        crate::library::add_root(&conn, &folder).unwrap();
+        crate::library::scan(&mut conn, true).unwrap();
+        session(move |w| {
+            glib::spawn_future_local(async move {
+                let until = async |what: &str, is_so: &dyn Fn() -> bool| {
+                    for _ in 0..100 {
+                        if is_so() {
+                            return;
+                        }
+                        glib::timeout_future(Duration::from_millis(100)).await;
+                    }
+                    panic!("not in ten seconds: {what}");
+                };
+                until("the thumbnail", &|| w.library.thumbnail_size(&picture) == Some((200, 100))).await;
+                w.editor.open(picture.clone());
+                until("the edit page", &|| w.editor.copy_to_save().is_some()).await;
+                let mut edits = crate::edits::Edits::new((200, 100));
+                edits.set_crop(crate::edits::Area { x: 0, y: 0, w: 50, h: 40 });
+                let fingerprint = crate::library::whole_fingerprint_now(&picture);
+                let saved = crate::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+                w.organiser.keep_edits(&picture, Some(saved), |_| {});
+                w.organiser.all_done().await;
+                w.nav.pop();
+                until("the edited one", &|| w.library.thumbnail_size(&picture) == Some((50, 40))).await;
+                w.window.close();
+            });
+        });
     }
 
     /// Closing the window at once after Send To…, Save a Copy and the library's Export: each is made

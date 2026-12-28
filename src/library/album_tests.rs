@@ -593,6 +593,31 @@ fn an_export_brings_outside_pictures_along() {
     assert_eq!(all, [("/dev/null".into(), true, true, 0), (shot, true, false, 5)]);
 }
 
+/// Quick edits go along, also of a picture that has nothing else; those that a picture has already stay.
+#[test]
+fn an_export_brings_quick_edits_along() {
+    let s = setup("edits-export");
+    let a = s.lib.join("a.png");
+    let some = |svg: &str| SavedEdits { svg: svg.into(), fingerprint: whole_fingerprint_now(&a) };
+    let first = some("<svg>\n<text>\"it's\" \\ ''' å &amp;</text>\n</svg>\n");
+    set_edits(&s.conn, &a, Some(&first)).unwrap();
+    let file = s.d.path().join("marks.toml");
+    assert_eq!(transfer::export(&s.conn, &file).unwrap().pictures, 1);
+
+    let mut new = open(&s.d.path().join("new/library.db")).unwrap();
+    add_root(&new, &s.lib).unwrap();
+    scan(&mut new, true).unwrap();
+    for _ in 0..2 {
+        assert_eq!(transfer::import(&mut new, &file).unwrap().kept_edits, 0);
+        assert_eq!(edits(&new, &a).unwrap().as_ref(), Some(&first));
+    }
+    let own = some("<svg/>");
+    set_edits(&new, &a, Some(&own)).unwrap();
+    let got = transfer::import(&mut new, &file).unwrap();
+    assert_eq!((got.found, got.kept_edits), (1, 1));
+    assert_eq!(edits(&new, &a).unwrap(), Some(own));
+}
+
 /// A disk with many pictures of a large album is unplugged. The window asks these at each change, on its
 /// own thread: they take milliseconds, and once took a quarter of a minute.
 #[test]

@@ -325,7 +325,7 @@ mod tests {
                 glib::timeout_future(Duration::from_millis(5000)).await;
                 assert_eq!(w.window.width(), width);
                 let focus = gtk::prelude::GtkWindowExt::focus(&w.window);
-                assert!(focus.as_ref().is_some_and(&is_cancel), "{width}: {focus:?}");
+                assert!(focus.as_ref().is_some_and(is_cancel), "{width}: {focus:?}");
             }
             a.window.take().unwrap().window.destroy();
         });

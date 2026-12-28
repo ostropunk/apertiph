@@ -528,7 +528,7 @@ fn window_edit_page_follows_the_library() {
         // Another set of edits comes from elsewhere while the page is open.
         e.open_to_the_end(&renamed).await;
         assert_eq!(e.now().as_ref(), Some(&on_screen));
-        e.organiser.set_edits(&renamed, None, |_, _| {});
+        e.organiser.set_edits(&renamed, None, |_, _| None);
         e.organiser.all_done().await;
         assert!(saved().is_none());
         e.done();

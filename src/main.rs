@@ -24,6 +24,7 @@ mod places;
 mod raw;
 mod scanner;
 mod settings;
+mod sidecars;
 #[cfg(test)]
 mod testutil;
 mod thumbs;

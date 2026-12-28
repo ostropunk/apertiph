@@ -244,6 +244,12 @@ screenshot or a picture about to be sent. The picture's file is never changed.
 - **Colours** are told apart by brightness, not only by hue: amber, blue, white, black. Text has an
   outline, so it reads on any background.
 - **Rotating the file** turns its edits with it.
+- **The grid** shows the picture with its edits and a pencil. Those thumbnails are made anew each time Snaps
+  starts and are kept in memory only: the thumbnail cache is shared, and is about the file.
+- **As a file** next to the picture (`photo.jpg.svg`), with sidecar files switched on: the same drawing,
+  linked to the picture. It is only for other programs; Snaps doesn't read it back. Its last line says that
+  Snaps wrote it, with a hash of the rest, so one that somebody else made or changed isn't written over or
+  removed. It follows its picture when Snaps moves, copies, renames or trashes that.
 
 ### Albums point to pictures
 
@@ -313,10 +319,11 @@ imported by file management, then put in the album if one was named.
 - **What it remembers about each picture:** path, size, file date, date taken, dimensions, and a
   fingerprint (size + a hash of the first and last bytes) so a moved or renamed file is found again
   and keeps its tags.
-- **What only the library knows:** tags, ratings, favourites, albums. These are worth
+- **What only the library knows:** tags, ratings, favourites, albums, quick edits. These are worth
   keeping, so Snaps can export them (one TOML file) and import them again; and, when asked, write
-  tags and rating into XMP sidecars next to the pictures so other programs see them (off by default,
-  because it writes into your folders).
+  tags and rating into XMP sidecars next to the pictures, and quick edits into SVG files, so other
+  programs see them (off by default, because it writes into your folders). An import never takes the place
+  of quick edits that a picture has.
 - **Keeping up with the folders:** a scan when Snaps starts (only what changed since last time, by
   folder date), and a watch on the folders while it runs. A file that is gone isn't
   shown, and stays in the library for 30 days in case it comes back from a move. One with a rating,

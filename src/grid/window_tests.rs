@@ -829,11 +829,9 @@ fn window_grid_thumbnail_made_before_a_turn_is_made_again() {
     in_a_window(async move |app| {
         let o = Opened::new(app, &path, 1200).await;
         let (view, picture) = (&o.view, &o.paths[5]);
-        let size = || {
-            view.textures.borrow().by_path.get(picture).map(|t| (t.intrinsic_width(), t.intrinsic_height()))
-        };
+        let size = || view.thumbnail_size(picture);
         assert_eq!(size(), Some((30, 20)));
-        view.loader.request(picture, 5);
+        view.loader.request(picture, 5, None);
         // It is made, and waits to be put in the grid.
         std::thread::sleep(Duration::from_secs(1));
         let turn = || {
@@ -842,9 +840,53 @@ fn window_grid_thumbnail_made_before_a_turn_is_made_again() {
             how.map(drop)
         };
         assert!(view.organiser.turn_log.turn(picture, 1, turn).0.is_ok());
-        view.thumbs_changed(std::slice::from_ref(picture));
+        view.read_edits(std::slice::from_ref(picture));
         o.a_moment().await;
         assert_eq!(size(), Some((20, 30)));
+    });
+}
+
+/// The grid shows a picture as its quick edits make it, and as it is again without them, also when
+/// the thumbnail being made just then was of the older ones.
+#[test]
+fn window_grid_shows_quick_edits() {
+    let folder = TempDir::new("grid-edited");
+    let path = folder.path().canonicalize().unwrap();
+    in_a_window(async move |app| {
+        let o = Opened::new(app, &path, 1200).await;
+        let (view, picture) = (&o.view, &o.paths[5]);
+        let size = || view.thumbnail_size(picture);
+        let cropped = |w, h| {
+            let mut edits = crate::edits::Edits::new((30, 20));
+            edits.set_crop(crate::edits::Area { x: 0, y: 0, w, h });
+            let fingerprint = library::whole_fingerprint_now(picture);
+            Some(library::SavedEdits { svg: edits.to_svg(None), fingerprint })
+        };
+        let spoken = || {
+            let pictures = library::pictures_in(&view.conn, &View::All, Default::default()).unwrap();
+            view.spoken(pictures.iter().find(|p| p.path == *picture).unwrap())
+        };
+        assert_eq!(size(), Some((30, 20)));
+        assert!(!spoken().contains(&t!("cell.edited")));
+        view.organiser.keep_edits(picture, cropped(10, 8), |_| {});
+        o.a_moment().await;
+        assert_eq!(size(), Some((10, 8)));
+        assert!(spoken().contains(&t!("cell.edited")));
+
+        // One is made with the older edits, and waits to be put in the grid.
+        view.loader.request(picture, 5, view.edits_of(picture));
+        std::thread::sleep(Duration::from_secs(1));
+        library::set_edits(&view.conn, picture, cropped(12, 9).as_ref()).unwrap();
+        view.refresh();
+        o.a_moment().await;
+        assert_eq!(size(), Some((12, 9)));
+
+        // What other programs show is the file.
+        let shared = thumbs::Cache::default().get(picture, thumbs::Size::Large).unwrap();
+        assert_eq!(shared.dimensions(), (30, 20));
+        view.organiser.keep_edits(picture, None, |_| {});
+        o.a_moment().await;
+        assert_eq!(size(), Some((30, 20)));
     });
 }
 

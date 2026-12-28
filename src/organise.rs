@@ -223,8 +223,8 @@ pub struct Organiser {
     damaged: damaged::Damaged,
     /// The change that the latest toast is about, if it is about one.
     told_of: Cell<Option<undo::ChangeId>>,
-    /// Pictures whose sidecars wait until the library knows their files' new names.
-    sidecars_due: RefCell<std::collections::HashSet<i64>>,
+    /// Sidecars that wait until the library knows their files' new names.
+    sidecars_due: RefCell<std::collections::HashSet<(i64, sidecars::Sidecar)>>,
     /// Pieces of work going on, and whether the window was closed during one (see `work`).
     working: Cell<usize>,
     closed: Cell<bool>,
