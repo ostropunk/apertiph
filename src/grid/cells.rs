@@ -220,7 +220,7 @@ impl LibraryPage {
                     });
                     if widgets.is_empty() {
                         thumbnail_widgets.remove(&path);
-                        library_page.thumbnail_loader.cancel(&path);
+                        library_page.thumbnail_loader.remove_request(&path);
                     }
                 }
             }

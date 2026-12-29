@@ -29,7 +29,7 @@ impl LibraryPage {
         glib::spawn_future_local(async move {
             while let Ok(MadeThumbnail { path, image, turns, edits }) = thumbnail_receiver.recv().await {
                 let Some(library_page) = weak.upgrade() else { return };
-                library_page.thumbnail_loader.mark_done(&path);
+                library_page.thumbnail_loader.remove_request(&path);
                 // Turned, or edited, since it was read.
                 if library_page.organiser.turn_log.turns_now(&path) != Some(turns)
                     || library_page.edits_of(&path) != edits

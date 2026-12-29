@@ -51,10 +51,6 @@ pub fn update_sidecar(picture: &Path, rating: u8, tags: &[String]) -> std::io::R
     crate::fsx::write_atomic(&path, new_xml.as_bytes())
 }
 
-fn is_name(name: &[u8], expected: &[u8]) -> bool {
-    name == expected
-}
-
 /// The sidecar with this rating and these tags, and everything else as it was.
 fn with_marks(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xml::Error> {
     let mut reader = Reader::from_str(xml);
@@ -74,18 +70,14 @@ fn with_marks(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xm
             continue;
         }
         match event {
-            Event::Start(tag)
-                if description_depth == 0 && is_name(tag.name().as_ref(), b"rdf:Description") =>
-            {
+            Event::Start(tag) if description_depth == 0 && tag.name().as_ref() == b"rdf:Description" => {
                 writer.write_event(Event::Start(description_start_tag(
                     &tag,
                     is_first_description.then_some(rating),
                 )?))?;
                 description_depth = 1;
             }
-            Event::Empty(tag)
-                if description_depth == 0 && is_name(tag.name().as_ref(), b"rdf:Description") =>
-            {
+            Event::Empty(tag) if description_depth == 0 && tag.name().as_ref() == b"rdf:Description" => {
                 let start_tag = description_start_tag(&tag, is_first_description.then_some(rating))?;
                 let end_tag = BytesEnd::new("rdf:Description");
                 writer.write_event(Event::Start(start_tag))?;
@@ -111,7 +103,7 @@ fn with_marks(xml: &str, rating: u8, tags: &[String]) -> Result<String, quick_xm
                 writer.write_event(Event::Start(tag))?;
             }
             Event::End(tag) => {
-                if description_depth == 1 && is_name(tag.name().as_ref(), b"rdf:Description") {
+                if description_depth == 1 && tag.name().as_ref() == b"rdf:Description" {
                     if is_first_description {
                         write_tags(&mut writer, tags)?;
                         is_first_description = false;

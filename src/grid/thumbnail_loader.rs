@@ -145,11 +145,8 @@ impl ThumbnailLoader {
         self.first_visible_position.store(position, Ordering::Relaxed);
     }
 
-    pub(super) fn cancel(&self, path: &Path) {
-        apertiph_core::fsx::lock(&self.wanted_paths).remove(path);
-    }
-
-    pub(super) fn mark_done(&self, path: &Path) {
+    /// The thumbnail is made, or its picture isn't in sight any more.
+    pub(super) fn remove_request(&self, path: &Path) {
         apertiph_core::fsx::lock(&self.wanted_paths).remove(path);
     }
 }

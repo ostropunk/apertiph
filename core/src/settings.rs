@@ -41,13 +41,11 @@ pub fn set_slideshow_interval(secs: u32) {
 /// Whether ratings and tags are also written to XMP sidecars next to the pictures (off unless
 /// chosen: it writes into the user's folders).
 pub fn writes_sidecars() -> bool {
-    read().get("xmp-sidecars").and_then(|value| value.as_bool()).unwrap_or(false)
+    bool_setting("xmp-sidecars")
 }
 
 pub fn set_writes_sidecars(on: bool) {
-    change(|table| {
-        table.insert("xmp-sidecars".into(), toml::Value::Boolean(on));
-    });
+    set_bool_setting("xmp-sidecars", on);
 }
 
 fn bool_setting(key: &str) -> bool {
