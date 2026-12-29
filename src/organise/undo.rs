@@ -411,11 +411,11 @@ impl Organiser {
             let results = gio::spawn_blocking(move || {
                 files_to_restore
                     .iter()
-                    .map(|file| restore_file_from_trash(&trash_folders(file), file))
+                    .map(|file| catch_panic(|| restore_file_from_trash(&trash_folders(file), file)))
                     .collect::<Vec<_>>()
             })
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|_| vec![Err(t!("error.stumbled"))]);
             let restored_files: Vec<PathBuf> = files
                 .iter()
                 .zip(&results)

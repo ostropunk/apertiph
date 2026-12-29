@@ -35,6 +35,13 @@ use apertiph_core::turn_log::{TurnLog, Turns};
 
 pub use editing::can_edit;
 
+/// What `action` returns, or an error if it panics, as a decoder may on a damaged file. So the work with the other
+/// files goes on, and what is done counts.
+fn catch_panic<T>(action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(action))
+        .unwrap_or_else(|_| Err(t!("error.stumbled")))
+}
+
 /// Called once with the result of adding pictures to an album: the text for the user, or why it failed.
 pub type AddToAlbumResultFn = Box<dyn FnOnce(CommandResult)>;
 
@@ -616,5 +623,16 @@ impl Organiser {
             (Some(on_result), answer) => on_result(answer),
             (None, Ok((text, _)) | Err(text)) => self.tell_user(&text),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_on_one_file_leaves_the_others_done() {
+        let work = |i: u32| catch_panic(|| if i == 2 { panic!("a damaged file") } else { Ok(i) });
+        assert_eq!([1, 2, 3].map(work), [Ok(1), Err(t!("error.stumbled")), Ok(3)]);
     }
 }

@@ -178,7 +178,8 @@ fn read_facts_and_places(paths: Vec<PathBuf>) -> Vec<(PathBuf, PictureFacts)> {
     paths
         .into_iter()
         .map(|path| {
-            let mut facts = names::read_facts(&path);
+            // (A file that can't be read has no facts, and is listed all the same.)
+            let mut facts = catch_panic(|| Ok(names::read_facts(&path))).unwrap_or_default();
             if let Some((lat, lon)) = facts.coordinates {
                 facts.place = match &conn {
                     Some(conn) => apertiph_core::places::place_at(conn, lat, lon, is_online),
@@ -604,17 +605,19 @@ impl Organiser {
         self.tell_user(&t!("names.exporting", pictures = picture_count_text(destinations.len())));
         let pictures = destinations.iter().map(|(from, _)| from.clone()).collect();
         self.run_when_none_busy(pictures, move |organiser| async move {
+            let total_count = destinations.len();
             let exports: Vec<_> =
                 destinations.into_iter().map(|(from, to)| (organiser.picture_with_edits(from), to)).collect();
             let results = gio::spawn_blocking(move || {
                 exports
                     .into_iter()
-                    .map(|(picture, to)| export_picture(&picture, &to, longest_side).map(|()| to))
+                    .map(|(picture, to)| {
+                        catch_panic(|| export_picture(&picture, &to, longest_side)).map(|()| to)
+                    })
                     .collect::<Vec<_>>()
             })
             .await
-            .unwrap_or_default();
-            let total_count = results.len();
+            .unwrap_or_else(|_| vec![Err(t!("error.stumbled"))]);
             let (successes, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
             let exported_files: Vec<PathBuf> = successes.into_iter().flatten().collect();
             let error = errors.into_iter().find_map(Result::err);
