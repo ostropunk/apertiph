@@ -22,7 +22,7 @@ pub mod settings;
 pub mod sidecars;
 #[cfg(any(test, feature = "testing"))]
 pub mod testutil;
-pub mod thumbs;
+pub mod thumbnails;
 pub mod turn;
 pub mod turn_log;
 pub mod xmp;
@@ -30,7 +30,7 @@ pub mod zoom;
 
 pub use tiph::fsx;
 
-/// What Apertiph has in common with other programs needs to know of it.
+/// What the package `tiph`, which other programs use too, needs to know about Apertiph.
 pub static APP: tiph::App = tiph::App {
     command: "apertiph",
     name: "Apertiph",
@@ -39,10 +39,11 @@ pub static APP: tiph::App = tiph::App {
     language: settings::language,
 };
 
-/// To be called first of all, before there are other threads: see `tiph::start`.
+/// Call this first of all, before any other thread is started: see `tiph::start`.
 pub fn start() {
     tiph::start(&APP);
 }
 
-/// Whether tests run this, the core's own or the window's. The tests' own folders count as lasting then.
+/// Whether this is built for tests, the core's own or the window's. The tests' own folders then don't count
+/// as temporary.
 const IS_TEST: bool = cfg!(any(test, feature = "testing"));

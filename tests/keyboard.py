@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A keyboard for the tests, in the Wayland session it is started in: it speaks the protocol
-itself (virtual-keyboard-unstable-v1), and gives its events the time they are sent at, as a real one
-does. (wtype gives them all the time 0.)
+"""A keyboard for the tests, in the Wayland session it is started in. It uses the protocol
+virtual-keyboard-unstable-v1 directly, so that each event has the time it is sent at, as on a real
+keyboard. (wtype gives all events the time 0.)
 
     keyboard.py [-P KEY] [-p KEY] [-k KEY] [-s MS]…
 
@@ -26,66 +26,66 @@ wayland = socket.socket(socket.AF_UNIX)
 wayland.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
 
 
-def ask(of, what, *args, fds=()):
+def send_request(object_id, opcode, *args, fds=()):
     body = b""
-    for a in args:
-        if isinstance(a, str):
-            a = a.encode() + b"\0"
-            body += struct.pack("=I", len(a)) + a + b"\0" * (-len(a) % 4)
+    for value in args:
+        if isinstance(value, str):
+            value = value.encode() + b"\0"
+            body += struct.pack("=I", len(value)) + value + b"\0" * (-len(value) % 4)
         else:
-            body += struct.pack("=I", a)
-    head = struct.pack("=II", of, (len(body) + 8) << 16 | what)
-    rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))] if fds else []
-    wayland.sendmsg([head + body], rights)
+            body += struct.pack("=I", value)
+    header = struct.pack("=II", object_id, (len(body) + 8) << 16 | opcode)
+    ancillary_data = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))] if fds else []
+    wayland.sendmsg([header + body], ancillary_data)
 
 
-def hear_until_done(done):
-    """What is said until `done` is: its object, number and words."""
+def receive_events_until(done_id):
+    """Gives the events that come before the one of the object `done_id`: each event's object, opcode and content."""
     while True:
-        of, size = struct.unpack("=II", wayland.recv(8, socket.MSG_WAITALL))
+        object_id, size = struct.unpack("=II", wayland.recv(8, socket.MSG_WAITALL))
         body = wayland.recv((size >> 16) - 8, socket.MSG_WAITALL) if size >> 16 > 8 else b""
-        if of == 1 and size & 0xFFFF == 0:
+        if object_id == 1 and size & 0xFFFF == 0:
             sys.exit(f"the compositor refuses: {body}")
-        if of == done:
+        if object_id == done_id:
             return
-        yield of, size & 0xFFFF, body
+        yield object_id, size & 0xFFFF, body
 
 
-DISPLAY, REGISTRY, DONE, SEAT, MANAGER, KEYBOARD, READY = range(1, 8)
-ask(DISPLAY, 1, REGISTRY)
-ask(DISPLAY, 0, DONE)
-found = {}
-for of, what, body in hear_until_done(DONE):
-    if of == REGISTRY and what == 0:
-        name, length = struct.unpack_from("=II", body)
-        found[body[8 : 7 + length].decode()] = name
-for interface, new in (("wl_seat", SEAT), ("zwp_virtual_keyboard_manager_v1", MANAGER)):
-    ask(REGISTRY, 0, found[interface], interface, 1, new)
-ask(MANAGER, 0, SEAT, KEYBOARD)
+DISPLAY, REGISTRY, REGISTRY_LISTED, SEAT, MANAGER, KEYBOARD, KEYMAP_READ = range(1, 8)
+send_request(DISPLAY, 1, REGISTRY)
+send_request(DISPLAY, 0, REGISTRY_LISTED)
+interface_names = {}
+for object_id, opcode, body in receive_events_until(REGISTRY_LISTED):
+    if object_id == REGISTRY and opcode == 0:
+        global_name, length = struct.unpack_from("=II", body)
+        interface_names[body[8 : 7 + length].decode()] = global_name
+for interface, new_id in (("wl_seat", SEAT), ("zwp_virtual_keyboard_manager_v1", MANAGER)):
+    send_request(REGISTRY, 0, interface_names[interface], interface, 1, new_id)
+send_request(MANAGER, 0, SEAT, KEYBOARD)
 keymap = os.memfd_create("keymap")
 os.write(keymap, KEYMAP)
-ask(KEYBOARD, 0, 1, len(KEYMAP), fds=[keymap])
-ask(DISPLAY, 0, READY)
-list(hear_until_done(READY))
+send_request(KEYBOARD, 0, 1, len(KEYMAP), fds=[keymap])
+send_request(DISPLAY, 0, KEYMAP_READ)
+list(receive_events_until(KEYMAP_READ))
 
-held = 0
-
-
-def key(name, is_down):
-    global held
-    ask(KEYBOARD, 1, time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1_000_000 & 0xFFFFFFFF, KEYS[name], is_down)
-    if name in MODIFIERS:
-        held ^= MODIFIERS[name]
-        ask(KEYBOARD, 2, held, 0, 0, 0)
+held_modifiers = 0
 
 
-for what, value in zip(sys.argv[1::2], sys.argv[2::2]):
-    if what == "-s":
+def send_key(key_name, is_down):
+    global held_modifiers
+    send_request(KEYBOARD, 1, time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1_000_000 & 0xFFFFFFFF, KEYS[key_name], is_down)
+    if key_name in MODIFIERS:
+        held_modifiers ^= MODIFIERS[key_name]
+        send_request(KEYBOARD, 2, held_modifiers, 0, 0, 0)
+
+
+for option, value in zip(sys.argv[1::2], sys.argv[2::2]):
+    if option == "-s":
         time.sleep(int(value) / 1000)
-    if what in ("-P", "-k"):
-        key(value, 1)
-    if what in ("-p", "-k"):
-        key(value, 0)
-# All of it has been heard before the keyboard goes.
-ask(DISPLAY, 0, READY + 1)
-list(hear_until_done(READY + 1))
+    if option in ("-P", "-k"):
+        send_key(value, 1)
+    if option in ("-p", "-k"):
+        send_key(value, 0)
+# Waits until the compositor has read all of it, before this program ends and the keyboard goes.
+send_request(DISPLAY, 0, KEYMAP_READ + 1)
+list(receive_events_until(KEYMAP_READ + 1))

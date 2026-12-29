@@ -8,96 +8,96 @@
 # Checks what a screen reader hears, the library, and that no file is touched. Needs grim, wtype,
 # ydotool, python-gobject, gsettings, Hyprland; types into the session and changes its text size for a
 # while, so run it in a test machine. Lines starting with FAIL are failed checks.
-B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
-mkdir -p "$O"; rm -f "$O"/apertiph-6*.png; : >"$O/apertiph.log"
-H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
-mkdir -p "$H/data/apertiph" "$H/cache/viewer" "$H/config" "$H/Pictures" "$H/Elsewhere"
-[ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
-echo "XDG_PICTURES_DIR=\"$H/Pictures\"" >"$H/config/user-dirs.dirs"
-cp "$P"/01-* "$P"/03-* "$H/Pictures/"; cp "$P"/04-* "$H/Elsewhere/boat.jpg"; cp "$P"/07-* "$H/Elsewhere/circle.png"
-cp "$P"/05-* "$H/Elsewhere/other.jpg"; cp "$P"/02-* "$H/cache/viewer/temporary.jpg"
-DB="$H/data/apertiph/library.db"
-export LANGUAGE=${LANGUAGE:-en} XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph
+PROGRAM=$(realpath "${1:?binary}"); PICTURE_FOLDER=$(realpath "${2:?pictures}"); OUT_FOLDER=${3:?out}; TESTS_FOLDER=$(dirname "$0")
+mkdir -p "$OUT_FOLDER"; rm -f "$OUT_FOLDER"/apertiph-6*.png; : >"$OUT_FOLDER/apertiph.log"
+TEST_HOME=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
+mkdir -p "$TEST_HOME/data/apertiph" "$TEST_HOME/cache/viewer" "$TEST_HOME/config" "$TEST_HOME/Pictures" "$TEST_HOME/Elsewhere"
+[ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$TEST_HOME/config/gtk-4.0"
+echo "XDG_PICTURES_DIR=\"$TEST_HOME/Pictures\"" >"$TEST_HOME/config/user-dirs.dirs"
+cp "$PICTURE_FOLDER"/01-* "$PICTURE_FOLDER"/03-* "$TEST_HOME/Pictures/"; cp "$PICTURE_FOLDER"/04-* "$TEST_HOME/Elsewhere/boat.jpg"; cp "$PICTURE_FOLDER"/07-* "$TEST_HOME/Elsewhere/circle.png"
+cp "$PICTURE_FOLDER"/05-* "$TEST_HOME/Elsewhere/other.jpg"; cp "$PICTURE_FOLDER"/02-* "$TEST_HOME/cache/viewer/temporary.jpg"
+LIBRARY_FILE="$TEST_HOME/data/apertiph/library.db"
+export LANGUAGE=${LANGUAGE:-en} XDG_DATA_HOME="$TEST_HOME/data" XDG_CACHE_HOME="$TEST_HOME/cache" XDG_CONFIG_HOME="$TEST_HOME/config" G_MESSAGES_DEBUG=apertiph
 export YDOTOOL_SOCKET=/tmp/ydotool.sock
 trap 'gsettings set org.gnome.desktop.interface text-scaling-factor 1.0' EXIT
 pkill -x apertiph; sleep 0.5
-start() { setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1; }
-shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
+start_apertiph() { setsid -f "$PROGRAM" "$@" >>"$OUT_FOLDER/apertiph.log" 2>&1; }
+take_screenshot() { sleep "${2:-1}"; grim "$OUT_FOLDER/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
-sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
-want() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
-k() { wtype "$@"; sleep 0.4; }
-tree() { python3 "$T/a11y.py" 2>/dev/null; }
-hears() { tree >"$O/a11y-$3.txt"; grep -qF -- "$1" "$O/a11y-$3.txt" || fail "$2: a screen reader doesn't hear '$1'"; }
-press() { python3 "$T/a11y.py" --press "$1" || fail "no '$1' to press"; sleep 0.6; }
-focus() { python3 "$T/a11y.py" --focus | tail -1; }
-go_to() {
-    for _ in $(seq 40); do focus | grep -q "$2" && return; k -k "$1"; done
-    fail "$1 doesn't reach '$2' (the focus: $(focus))"
+query_library() { python3 -c "import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in conn.execute(sys.argv[2])))" "$LIBRARY_FILE" "$1"; }
+expect_equal() { [ "$1" = "$2" ] || fail "$3: got '$1', want '$2'"; }
+press_keys() { wtype "$@"; sleep 0.4; }
+accessibility_tree() { python3 "$TESTS_FOLDER/a11y.py" 2>/dev/null; }
+expect_heard() { accessibility_tree >"$OUT_FOLDER/a11y-$3.txt"; grep -qF -- "$1" "$OUT_FOLDER/a11y-$3.txt" || fail "$2: a screen reader doesn't hear '$1'"; }
+press_button() { python3 "$TESTS_FOLDER/a11y.py" --press "$1" || fail "no '$1' to press"; sleep 0.6; }
+focused_part() { python3 "$TESTS_FOLDER/a11y.py" --focus | tail -1; }
+press_until_focus_on() {
+    for _ in $(seq 40); do focused_part | grep -q "$2" && return; press_keys -k "$1"; done
+    fail "$1 doesn't reach '$2' (the focus: $(focused_part))"
 }
-files() { find "$H/Pictures" "$H/Elsewhere" "$H/cache/viewer" -type f -exec md5sum {} + | sort -k2; }
-float() { hyprctl dispatch 'hl.dsp.window.float({ action = "toggle" })' >/dev/null; sleep 0.6; }
-large_and_narrow() {
+file_checksums() { find "$TEST_HOME/Pictures" "$TEST_HOME/Elsewhere" "$TEST_HOME/cache/viewer" -type f -exec md5sum {} + | sort -k2; }
+toggle_floating() { hyprctl dispatch 'hl.dsp.window.float({ action = "toggle" })' >/dev/null; sleep 0.6; }
+make_narrow_with_large_text() {
     gsettings set org.gnome.desktop.interface text-scaling-factor 2.0
-    float; hyprctl dispatch 'hl.dsp.window.resize({ x = 440, y = 740 })' >/dev/null; sleep 1.5
+    toggle_floating; hyprctl dispatch 'hl.dsp.window.resize({ x = 440, y = 740 })' >/dev/null; sleep 1.5
 }
-as_before() { gsettings set org.gnome.desktop.interface text-scaling-factor 1.0; float; sleep 1; }
+restore_window() { gsettings set org.gnome.desktop.interface text-scaling-factor 1.0; toggle_floating; sleep 1; }
 
-python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE roots (path TEXT PRIMARY KEY)'); c.execute('INSERT INTO roots VALUES (?)', (sys.argv[2],)); c.commit()" "$DB" "$H/Pictures"
-before=$(files)
-"$B" add-to-album Trip "$H"/Pictures/* "$H/Elsewhere/boat.jpg" "$H/Elsewhere/circle.png" >/dev/null || fail "add-to-album"
-"$B" add-to-album Second "$H/Elsewhere/boat.jpg" >/dev/null || fail "add-to-album, the second"
-start --album Trip; sleep 4
-shot 60-album-with-pictures-outside 0.3
-hears "boat.jpg, 2" "an album" album
-hears "outside the library" "a picture outside" album
+python3 -c "import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]); conn.execute('CREATE TABLE roots (path TEXT PRIMARY KEY)'); conn.execute('INSERT INTO roots VALUES (?)', (sys.argv[2],)); conn.commit()" "$LIBRARY_FILE" "$TEST_HOME/Pictures"
+checksums_before=$(file_checksums)
+"$PROGRAM" add-to-album Trip "$TEST_HOME"/Pictures/* "$TEST_HOME/Elsewhere/boat.jpg" "$TEST_HOME/Elsewhere/circle.png" >/dev/null || fail "add-to-album"
+"$PROGRAM" add-to-album Second "$TEST_HOME/Elsewhere/boat.jpg" >/dev/null || fail "add-to-album, the second"
+start_apertiph --album Trip; sleep 4
+take_screenshot 60-album-with-pictures-outside 0.3
+expect_heard "boat.jpg, 2" "an album" album
+expect_heard "outside the library" "a picture outside" album
 
 # Gone by another program: it stays, as missing.
-mv "$H/Elsewhere/circle.png" "$H/cache/viewer/away.png"; sleep 3
-hears "missing" "a missing picture" missing
-go_to Tab "'0[0-9]-\|jpg\|png"; k -k Home; go_to Right "circle.png"
-shot 61-missing-picture 0.3
-echo "the missing picture: $(focus)"
-k -k Return; sleep 1; hears "Find File…" "opening a missing picture" missing-toast; shot 62-missing-told 0.2
-k -k Menu; sleep 0.6; shot 63-missing-menu 0.2
-tree | grep -q "Rotate Right" && fail "a missing picture is offered to be rotated"
-k -k Escape
+mv "$TEST_HOME/Elsewhere/circle.png" "$TEST_HOME/cache/viewer/away.png"; sleep 3
+expect_heard "missing" "a missing picture" missing
+press_until_focus_on Tab "'0[0-9]-\|jpg\|png"; press_keys -k Home; press_until_focus_on Right "circle.png"
+take_screenshot 61-missing-picture 0.3
+echo "the missing picture: $(focused_part)"
+press_keys -k Return; sleep 1; expect_heard "Find File…" "opening a missing picture" missing-toast; take_screenshot 62-missing-told 0.2
+press_keys -k Menu; sleep 0.6; take_screenshot 63-missing-menu 0.2
+accessibility_tree | grep -q "Rotate Right" && fail "a missing picture is offered to be rotated"
+press_keys -k Escape
 # Pointed out, in GTK's own file dialog.
-focus | grep -q "circle.png" || fail "after its menu, the focus is on $(focus)"
-k -k Menu; sleep 0.6; k -k Return; sleep 2; shot 64-find-file 0.2
-k -M ctrl l -m ctrl; k "$H/Elsewhere/other.jpg"; sleep 0.4; ydotool key 28:1 28:0; sleep 2.5
-focus | grep -q "table cell" || fail "after Find File, the focus is on $(focus)"
-want "$(sql "SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path LIKE '%/other.jpg'")" 1 "Find File"
-k -M ctrl z -m ctrl; sleep 1
-want "$(sql "SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path LIKE '%/other.jpg'")" 0 "Find File, undone"
-mv "$H/cache/viewer/away.png" "$H/Elsewhere/circle.png"; sleep 3
-want "$(sql "SELECT COUNT(*) FROM pictures WHERE missing_since IS NOT NULL")" 0 "the file is back"
+focused_part | grep -q "circle.png" || fail "after its menu, the focus is on $(focused_part)"
+press_keys -k Menu; sleep 0.6; press_keys -k Return; sleep 2; take_screenshot 64-find-file 0.2
+press_keys -M ctrl l -m ctrl; press_keys "$TEST_HOME/Elsewhere/other.jpg"; sleep 0.4; ydotool key 28:1 28:0; sleep 2.5
+focused_part | grep -q "table cell" || fail "after Find File, the focus is on $(focused_part)"
+expect_equal "$(query_library "SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path LIKE '%/other.jpg'")" 1 "Find File"
+press_keys -M ctrl z -m ctrl; sleep 1
+expect_equal "$(query_library "SELECT COUNT(*) FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path LIKE '%/other.jpg'")" 0 "Find File, undone"
+mv "$TEST_HOME/cache/viewer/away.png" "$TEST_HOME/Elsewhere/circle.png"; sleep 3
+expect_equal "$(query_library "SELECT COUNT(*) FROM pictures WHERE missing_since IS NOT NULL")" 0 "the file is back"
 
 # One in a folder for temporary files.
-( "$B" add-to-album Trip "$H/cache/viewer/temporary.jpg" >/dev/null 2>&1 ) & sleep 2
-hears "won't last" "a temporary picture" temporary; shot 65-temporary 0.2
-large_and_narrow; shot 66-temporary-narrow-large 0.3; k -k Escape; sleep 1; as_before
+( "$PROGRAM" add-to-album Trip "$TEST_HOME/cache/viewer/temporary.jpg" >/dev/null 2>&1 ) & sleep 2
+expect_heard "won't last" "a temporary picture" temporary; take_screenshot 65-temporary 0.2
+make_narrow_with_large_text; take_screenshot 66-temporary-narrow-large 0.3; press_keys -k Escape; sleep 1; restore_window
 
 # The question before the trash: in how many albums.
-go_to Tab "jpg\|png"; k -k Home; go_to Right "boat.jpg"; k -k Delete; sleep 1
-hears "in 2 albums" "the trash" trash; shot 67-trash-in-albums 0.2
-large_and_narrow; shot 68-trash-narrow-large 0.3; k -k Escape; sleep 1
+press_until_focus_on Tab "jpg\|png"; press_keys -k Home; press_until_focus_on Right "boat.jpg"; press_keys -k Delete; sleep 1
+expect_heard "in 2 albums" "the trash" trash; take_screenshot 67-trash-in-albums 0.2
+make_narrow_with_large_text; take_screenshot 68-trash-narrow-large 0.3; press_keys -k Escape; sleep 1
 # The album dialog.
-k -M ctrl l -m ctrl; sleep 1; shot 69-album-dialog-narrow-large 0.3; k -k Escape; sleep 0.5; as_before
-want "$(files)" "$before" "every file is where it was"
+press_keys -M ctrl l -m ctrl; sleep 1; take_screenshot 69-album-dialog-narrow-large 0.3; press_keys -k Escape; sleep 0.5; restore_window
+expect_equal "$(file_checksums)" "$checksums_before" "every file is where it was"
 
 # The library damaged: said at the start, and the backup taken.
 pkill -x apertiph; sleep 1
-want "$(find "$H/data/apertiph/backups" -name 'library-*.db' | wc -l)" 1 "the day's backup"
-sql "PRAGMA wal_checkpoint(TRUNCATE)" >/dev/null
-head -c 6000 /dev/zero | tr '\0' x | dd of="$DB" conv=notrunc 2>/dev/null
-start; sleep 3; hears "The Library Is Damaged" "a damaged library" damaged; shot 6a-damaged-library 0.2
-large_and_narrow; shot 6b-damaged-narrow-large 0.3
-press "Go Back to the Backup"; sleep 3; as_before; shot 6c-gone-back 0.3
-want "$(sql "SELECT COUNT(*) FROM albums")" 2 "gone back: the albums"
-want "$(find "$H/data/apertiph/backups" -name 'damaged-*.db' | wc -l)" 1 "the damaged library is kept"
-want "$(files)" "$before" "every file is where it was, at the end"
+expect_equal "$(find "$TEST_HOME/data/apertiph/backups" -name 'library-*.db' | wc -l)" 1 "the day's backup"
+query_library "PRAGMA wal_checkpoint(TRUNCATE)" >/dev/null
+head -c 6000 /dev/zero | tr '\0' x | dd of="$LIBRARY_FILE" conv=notrunc 2>/dev/null
+start_apertiph; sleep 3; expect_heard "The Library Is Damaged" "a damaged library" damaged; take_screenshot 6a-damaged-library 0.2
+make_narrow_with_large_text; take_screenshot 6b-damaged-narrow-large 0.3
+press_button "Go Back to the Backup"; sleep 3; restore_window; take_screenshot 6c-gone-back 0.3
+expect_equal "$(query_library "SELECT COUNT(*) FROM albums")" 2 "gone back: the albums"
+expect_equal "$(find "$TEST_HOME/data/apertiph/backups" -name 'damaged-*.db' | wc -l)" 1 "the damaged library is kept"
+expect_equal "$(file_checksums)" "$checksums_before" "every file is where it was, at the end"
 pkill -x apertiph
-grep -i 'critical\|panicked' "$O/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
-rm -rf "$H"
+grep -i 'critical\|panicked' "$OUT_FOLDER/apertiph.log" | grep -v gtk_at_context_set_accessible_role && fail "warnings in the log"
+rm -rf "$TEST_HOME"
 echo done

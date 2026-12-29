@@ -1,57 +1,60 @@
-//! Work on files (and what comes of it in the library) goes on to its end, whatever becomes of
-//! the window: closing it hides it, and it is gone when the work is done. A move stopped in the
-//! middle would leave the rest of the pictures behind, and nobody told.
+//! Work on files, and the changes to the library that follow, always runs to its end. If the user closes the
+//! window meanwhile, it is only hidden, and destroyed when the work is done. Otherwise a move could stop
+//! halfway, without the user knowing which pictures were left behind.
 
 use super::*;
 
-/// Held while work is going on: Apertiph stays, and so does the window (hidden, if it was closed).
-pub(super) struct Working {
+/// Exists while work is going on. It keeps Apertiph running and the window alive (hidden, if it was closed).
+pub(super) struct WorkGuard {
     organiser: Rc<Organiser>,
-    _stay: Option<gio::ApplicationHoldGuard>,
+    _app_hold: Option<gio::ApplicationHoldGuard>,
 }
 
-impl Drop for Working {
+impl Drop for WorkGuard {
     fn drop(&mut self) {
-        let o = &self.organiser;
-        o.working.set(o.working.get() - 1);
+        let organiser = &self.organiser;
+        organiser.work_count.set(organiser.work_count.get() - 1);
         // Closed meanwhile, and not shown again since.
-        if o.working.get() == 0 && o.closed.get() && !o.window.is_visible() {
-            o.window.destroy();
+        if organiser.work_count.get() == 0
+            && organiser.is_closed_during_work.get()
+            && !organiser.window.is_visible()
+        {
+            organiser.window.destroy();
         }
     }
 }
 
 impl Organiser {
-    /// Until what it gives is dropped, work is going on.
-    pub(super) fn start_work(self: &Rc<Self>) -> Working {
-        self.working.set(self.working.get() + 1);
-        Working { organiser: self.clone(), _stay: self.window.application().map(|a| a.hold()) }
+    /// Counts as work going on until the returned guard is dropped.
+    pub(super) fn start_work(self: &Rc<Self>) -> WorkGuard {
+        self.work_count.set(self.work_count.get() + 1);
+        WorkGuard { organiser: self.clone(), _app_hold: self.window.application().map(|app| app.hold()) }
     }
 
     /// Runs `work` to its end, even if the window is closed meanwhile.
     pub fn run_to_end<F: Future<Output = ()> + 'static>(self: &Rc<Self>, work: impl FnOnce(Rc<Self>) -> F) {
-        let working = self.start_work();
+        let work_guard = self.start_work();
         let work = work(self.clone());
         glib::spawn_future_local(async move {
             work.await;
-            drop(working);
+            drop(work_guard);
         });
     }
 
-    /// The same, once none of `files` is being turned: when they all are, their edits turn too, by the
-    /// names the files had.
-    pub(super) fn run_once_turned<F: Future<Output = ()> + 'static>(
+    /// Like `run_to_end`, but first waits until none of `files` is busy (see `EditState`). While files are
+    /// being turned, their edits are found by the files' names, so the files mustn't be renamed yet.
+    pub(super) fn run_when_none_busy<F: Future<Output = ()> + 'static>(
         self: &Rc<Self>,
         files: Vec<PathBuf>,
         work: impl FnOnce(Rc<Self>) -> F + 'static,
     ) {
-        let working = self.start_work();
-        self.when_none_turned(files, move || working.organiser.run_to_end(work));
+        let work_guard = self.start_work();
+        self.when_none_busy(files, move || work_guard.organiser.run_to_end(work));
     }
 
-    /// For the tests: once no work is going on.
+    /// For the tests: waits until no work is going on.
     #[cfg(test)]
-    pub async fn all_done(&self) {
+    pub async fn wait_until_idle(&self) {
         let start = std::time::Instant::now();
         while self.is_working() {
             assert!(start.elapsed().as_secs() < 60, "work that never ends");
@@ -61,25 +64,26 @@ impl Organiser {
 
     #[cfg(test)]
     pub fn is_working(&self) -> bool {
-        self.working.get() > 0
+        self.work_count.get() > 0
     }
 
-    /// The window is being closed: true if work is going on, and it was only hidden.
-    pub fn hide_until_done(&self) -> bool {
-        self.closed.set(self.working.get() > 0);
-        if self.closed.get() {
+    /// Call when the window is being closed. If work is going on, hides the window and returns true: it
+    /// mustn't be destroyed yet.
+    pub fn hide_if_working(&self) -> bool {
+        self.is_closed_during_work.set(self.work_count.get() > 0);
+        if self.is_closed_during_work.get() {
             self.window.set_visible(false);
         }
-        self.closed.get()
+        self.is_closed_during_work.get()
     }
 
-    /// With the window closed there is no toast to see: the desktop's notification says it.
+    /// If the window is closed, no toast can be seen, so the message is shown as a desktop notification.
     pub(super) fn notify_if_hidden(&self, text: &str) {
-        if self.closed.get() && !self.window.is_visible() {
+        if self.is_closed_during_work.get() && !self.window.is_visible() {
             if let Some(app) = self.window.application() {
-                let n = gio::Notification::new("Apertiph");
-                n.set_body(Some(text));
-                app.send_notification(None, &n);
+                let notification = gio::Notification::new("Apertiph");
+                notification.set_body(Some(text));
+                app.send_notification(None, &notification);
             }
         }
     }

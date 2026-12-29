@@ -1,7 +1,7 @@
-//! Loading pictures off the main thread and putting them on screen. The picture shown is read
-//! first, then its neighbours, one at a time: they are kept only as large as the screen shows them
-//! (`fitted`), which takes a fraction of the memory, and shows at once. The shown one's every pixel
-//! is read again when it is zoomed, or has been looked at for a moment.
+//! Loads pictures off the main thread and puts them on screen. The picture shown is read first, then
+//! its neighbours, one at a time. They are kept only as large as the screen shows them
+//! (`fitted_texture`), which takes a fraction of the memory and shows at once. All the pixels of the
+//! shown one are read again when it is zoomed, or when it has been on screen for a moment.
 
 use image::RgbaImage;
 
@@ -10,165 +10,177 @@ use crate::fitted::{Pixels, screen_size};
 use apertiph_core::edits::Edits;
 use apertiph_core::library::SavedEdits;
 
-/// The picture with its quick edits, if it has any; whether it does, and what to say about them.
-/// Edits that can't be read or don't fit are left out, and that is said; ones that can't be drawn
-/// are an error.
-fn with_edits(
-    mut d: decode::Decoded,
-    saved: Result<Option<SavedEdits>, String>,
+/// Draws the picture's quick edits on it. Gives the picture, whether it has edits, and what to tell the
+/// user about them. Edits that can't be read or don't fit are left out, and the user is told. Edits
+/// that can't be drawn are an error.
+fn apply_edits(
+    mut decoded: decode::DecodedPicture,
+    saved_edits: Result<Option<SavedEdits>, String>,
     path: &Path,
-) -> Result<(decode::Decoded, bool, Option<String>), String> {
-    let not_shown = |e: String| t!("edit.not_shown", error = e);
-    let saved = match saved {
-        Ok(Some(s)) => s,
-        Ok(None) => return Ok((d, false, None)),
-        Err(e) => return Ok((d, false, Some(not_shown(e)))),
+) -> Result<(decode::DecodedPicture, bool, Option<String>), String> {
+    let not_shown_note = |e: String| t!("edit.not_shown", error = e);
+    let saved_edits = match saved_edits {
+        Ok(Some(saved_edits)) => saved_edits,
+        Ok(None) => return Ok((decoded, false, None)),
+        Err(e) => return Ok((decoded, false, Some(not_shown_note(e)))),
     };
-    if d.long {
-        return Ok((d, false, None));
+    if decoded.is_long_animation {
+        return Ok((decoded, false, None));
     }
-    let [frame] = &mut d.frames[..] else { return Ok((d, false, None)) };
-    let edits = match Edits::read(&saved, frame.image.dimensions()) {
-        Ok(e) => e,
-        Err(e) => return Ok((d, false, Some(not_shown(e.to_string())))),
+    let [frame] = &mut decoded.frames[..] else { return Ok((decoded, false, None)) };
+    let edits = match Edits::from_saved(&saved_edits, frame.image.dimensions()) {
+        Ok(edits) => edits,
+        Err(e) => return Ok((decoded, false, Some(not_shown_note(e.to_string())))),
     };
-    frame.image = edits.draw(std::mem::take(&mut frame.image)).map_err(|e| e.to_string())?;
-    let changed = !saved.are_made_on(&library::whole_fingerprint_now(path));
-    Ok((d, true, changed.then(|| t!("edit.file_changed"))))
+    frame.image = edits.draw_on(std::mem::take(&mut frame.image)).map_err(|e| e.to_string())?;
+    let has_file_changed = !saved_edits.were_made_on(&library::whole_file_fingerprint(path));
+    Ok((decoded, true, has_file_changed.then(|| t!("edit.file_changed"))))
 }
 
-/// How long a picture is looked at before its every pixel is read, for zooming at once.
-const LOOKED_AT_FOR: Duration = Duration::from_millis(600);
-/// Pictures read at the same time while stepping quickly: more would only take memory.
-const READ_AT_ONCE: usize = 3;
-/// What a worker thread has read of a picture's file.
-enum Read {
-    /// Its frames; for a still picture also what its smaller one is to be made of.
-    Whole {
+/// How long a picture is on screen before all its pixels are read, so that it can be zoomed at once.
+const READ_EVERY_PIXEL_DELAY: Duration = Duration::from_millis(600);
+/// How many pictures are read at the same time while stepping quickly: more would only take memory.
+const MAX_READS_AT_ONCE: usize = 3;
+/// A part of a picture that a worker thread has read.
+enum ReadPart {
+    /// Its frames, with all their pixels, and what goes with them.
+    Frames {
         frames: Vec<(gdk::Texture, u32)>,
         /// A long animation: the rest of its frames is read while it plays.
-        long: bool,
+        is_long_animation: bool,
         size: (u32, u32),
         format: Option<&'static str>,
-        info: Info,
+        info: PictureInfo,
         turns: Turns,
-        stamp: Stamp,
-        /// Shown with its quick edits, and what to say about them.
-        edited: bool,
-        note: Option<String>,
-        /// Its file has been turned since its edits were read: they may lie wrong on it.
+        stamp: FileStamp,
+        /// Whether it is shown with its quick edits, and what to tell the user about them.
+        has_edits: bool,
+        edits_note: Option<String>,
+        /// Its file has been turned since its edits were read: they may be in the wrong place on it.
         is_turned_since_edits: bool,
     },
-    /// The smaller one for the fitted view.
+    /// The smaller picture for the fitted view.
     Fitted(Option<gdk::Texture>),
-    Failed(String, Info),
+    Failed(String, PictureInfo),
 }
 
 impl Viewer {
-    /// Pictures worth keeping decoded: the one shown, then its neighbours, the way one steps first.
-    pub(super) fn wanted(&self) -> Vec<PathBuf> {
+    /// Pictures worth keeping decoded: the one shown, then its neighbours, first the one in the direction
+    /// of the last step.
+    pub(super) fn wanted_paths(&self) -> Vec<PathBuf> {
         let files = self.files.borrow();
-        let i = self.index.get();
-        let (before, after) = (i.checked_sub(1), Some(i + 1));
-        let (first, then) = if self.last_step.get() < 0 { (before, after) } else { (after, before) };
-        [Some(i), first, then].into_iter().flatten().filter_map(|j| files.get(j).cloned()).collect()
+        let current_index = self.current_index.get();
+        let (previous, next) = (current_index.checked_sub(1), Some(current_index + 1));
+        let (first_neighbour, second_neighbour) =
+            if self.last_step_direction.get() < 0 { (previous, next) } else { (next, previous) };
+        [Some(current_index), first_neighbour, second_neighbour]
+            .into_iter()
+            .flatten()
+            .filter_map(|index| files.get(index).cloned())
+            .collect()
     }
 
-    /// Lets go of what isn't wanted any more: other pictures, and the neighbours' every pixel.
+    /// Frees what isn't wanted any more: other pictures, and the full-size pixels of the neighbours.
     pub(super) fn tidy_cache(&self) {
-        let wanted = self.wanted();
+        let wanted_paths = self.wanted_paths();
         let mut cache = self.cache.borrow_mut();
-        cache.retain(|k, _| wanted.contains(k));
-        for (_, entry) in cache.iter_mut().filter(|(k, _)| Some(*k) != wanted.first()) {
-            if let Entry::Ready(l) = entry {
-                if l.fitted.is_some() && !l.frames.is_empty() {
-                    *l = Rc::new(Loaded { frames: vec![], ..Loaded::clone(l) });
+        cache.retain(|path, _| wanted_paths.contains(path));
+        for (_, entry) in cache.iter_mut().filter(|(path, _)| Some(*path) != wanted_paths.first()) {
+            if let CacheEntry::Ready(picture) = entry {
+                if picture.fitted_texture.is_some() && !picture.frames.is_empty() {
+                    *picture = Rc::new(LoadedPicture { frames: vec![], ..LoadedPicture::clone(picture) });
                 }
             }
         }
     }
 
-    /// Reads what is wanted and not there: the shown picture at once; when it is there, one
-    /// neighbour at a time. While one steps, the next is read alongside, to keep up.
+    /// Reads the wanted pictures that are missing: the shown one at once, then one neighbour at a time.
+    /// While the user steps, the next picture is read at the same time as the shown one, to keep up.
     pub(super) fn load_next(self: &Rc<Self>) {
-        let wanted = self.wanted();
-        let running = self.loading.borrow().len();
-        let is_missing = |p: &PathBuf| !self.cache.borrow().contains_key(p);
-        let is_loading = |p: &PathBuf| self.loading.borrow().contains_key(p);
-        let Some(current) = wanted.first() else { return };
-        if is_missing(current) {
-            if !is_loading(current) && running < READ_AT_ONCE {
-                self.load(current.clone(), None);
+        let wanted_paths = self.wanted_paths();
+        let loading_count = self.load_numbers.borrow().len();
+        let is_missing = |path: &PathBuf| !self.cache.borrow().contains_key(path);
+        let is_loading = |path: &PathBuf| self.load_numbers.borrow().contains_key(path);
+        let Some(current_path) = wanted_paths.first() else { return };
+        if is_missing(current_path) {
+            if !is_loading(current_path) && loading_count < MAX_READS_AT_ONCE {
+                self.load(current_path.clone(), None);
             }
-            if self.last_step.get() == 0 {
-                return; // Just opened: that one alone comes sooner.
-            }
-        }
-        if let Some(next) = wanted.get(1).filter(|p| is_missing(p) && !is_loading(p)) {
-            if self.loading.borrow().len() < 2 {
-                self.load(next.clone(), None);
+            if self.last_step_direction.get() == 0 {
+                return; // Just opened: the picture comes sooner if only it is read.
             }
         }
-        if is_missing(current) || !self.loading.borrow().is_empty() {
+        if let Some(next_path) = wanted_paths.get(1).filter(|path| is_missing(path) && !is_loading(path)) {
+            if self.load_numbers.borrow().len() < 2 {
+                self.load(next_path.clone(), None);
+            }
+        }
+        if is_missing(current_path) || !self.load_numbers.borrow().is_empty() {
             return;
         }
-        if let Some(next) = wanted.iter().find(|p| is_missing(p)) {
-            self.load(next.clone(), None);
-        } else if self.wants_every_pixel() {
-            let quarters = self.ready(current).map(|l| l.turns.quarters);
-            self.load(current.clone(), quarters);
+        if let Some(next_path) = wanted_paths.iter().find(|path| is_missing(path)) {
+            self.load(next_path.clone(), None);
+        } else if self.needs_every_pixel() {
+            let quarter_turns = self.loaded_picture(current_path).map(|picture| picture.turns.quarter_turns);
+            self.load(current_path.clone(), quarter_turns);
         }
     }
 
-    /// The shown picture is there only as large as the fitted view needs it, and is zoomed or
-    /// looked at.
-    fn wants_every_pixel(&self) -> bool {
-        let Some(path) = self.current() else { return false };
-        let is_only_fitted =
-            matches!(self.cache.borrow().get(&path), Some(Entry::Ready(l)) if l.frames.is_empty());
+    /// Whether only the smaller picture is kept of the shown one, while all its pixels are needed: it is
+    /// zoomed, or has been on screen for a moment.
+    fn needs_every_pixel(&self) -> bool {
+        let Some(path) = self.current_path() else { return false };
+        let is_only_fitted = matches!(self.cache.borrow().get(&path), Some(CacheEntry::Ready(picture)) if picture.frames.is_empty());
         is_only_fitted
-            && (self.zoomed() || !self.canvas.has_enough_pixels() || self.looked_at.get() == self.shown.get())
+            && (self.is_zoomed()
+                || !self.canvas.has_enough_pixels()
+                || self.looked_at_showing_id.get() == self.showing_id.get())
     }
 
-    /// A picture that has been read.
-    pub(super) fn ready(&self, path: &Path) -> Option<Rc<Loaded>> {
+    /// The picture, if it has been read.
+    pub(super) fn loaded_picture(&self, path: &Path) -> Option<Rc<LoadedPicture>> {
         match self.cache.borrow().get(path) {
-            Some(Entry::Ready(l)) => Some(l.clone()),
+            Some(CacheEntry::Ready(picture)) => Some(picture.clone()),
             _ => None,
         }
     }
 
-    /// Lets go of a picture whose file has been turned since it was read, or is being turned.
+    /// Forgets a picture whose file has been turned since it was read, or is being turned.
     pub(super) fn forget_if_turned(&self, path: &Path) {
-        if self.ready(path).is_some_and(|l| self.organiser.turn_log.now(path) != Some(l.turns)) {
+        if self
+            .loaded_picture(path)
+            .is_some_and(|picture| self.organiser.turn_log.turns_now(path) != Some(picture.turns))
+        {
             self.cache.borrow_mut().remove(path);
         }
     }
 
-    /// The shown picture isn't as its file is any more: it is read anew, and what is on screen
-    /// stays until then.
-    fn read_again(self: &Rc<Self>, path: &Path) {
+    /// Reads the shown picture again: its file has changed. What is on screen stays until then.
+    fn reload_current_picture(self: &Rc<Self>, path: &Path) {
         self.cache.borrow_mut().remove(path);
-        self.loading.borrow_mut().remove(path);
-        self.displayed.set(0);
+        self.load_numbers.borrow_mut().remove(path);
+        self.on_screen_showing_id.set(0);
         self.load_next();
     }
 
-    /// Reads a picture. `like`: the shown one again, every pixel; it comes as its smaller one is,
-    /// which was read when the file had been turned that far.
-    fn load(self: &Rc<Self>, path: PathBuf, like: Option<u32>) {
-        let number = self.reads.get() + 1;
-        self.reads.set(number);
-        self.loading.borrow_mut().insert(path.clone(), number);
-        if let Ok(None) = library::edits(&self.conn, &path) {
-            return self.start_reading(path, like, number, Ok(None));
+    /// Reads a picture. `match_quarter_turns` is given to read all the pixels of the shown one: it says how
+    /// far the file had been turned when its smaller picture was read. The new one is turned to match.
+    fn load(self: &Rc<Self>, path: PathBuf, quarter_turns_to_match: Option<u32>) {
+        let load_number = self.last_load_number.get() + 1;
+        self.last_load_number.set(load_number);
+        self.load_numbers.borrow_mut().insert(path.clone(), load_number);
+        if let Ok(None) = library::edits_of(&self.conn, &path) {
+            return self.start_reading(path, quarter_turns_to_match, load_number, Ok(None));
         }
-        // Edits turn a moment after the file does.
-        let (weak, p) = (Rc::downgrade(self), path.clone());
-        self.organiser.when_turned(&path, move || {
-            if let Some(v) = weak.upgrade().filter(|v| v.loading.borrow().get(&p) == Some(&number)) {
-                let saved = library::edits(&v.conn, &p).map_err(|e| e.to_string());
-                v.start_reading(p, like, number, saved);
+        // Edits are turned a moment after their file.
+        let (weak, edited_path) = (Rc::downgrade(self), path.clone());
+        self.organiser.when_not_busy(&path, move || {
+            if let Some(viewer) = weak
+                .upgrade()
+                .filter(|viewer| viewer.load_numbers.borrow().get(&edited_path) == Some(&load_number))
+            {
+                let saved_edits = library::edits_of(&viewer.conn, &edited_path).map_err(|e| e.to_string());
+                viewer.start_reading(edited_path, quarter_turns_to_match, load_number, saved_edits);
             }
         });
     }
@@ -176,115 +188,143 @@ impl Viewer {
     fn start_reading(
         self: &Rc<Self>,
         path: PathBuf,
-        like: Option<u32>,
-        number: u64,
-        saved: Result<Option<SavedEdits>, String>,
+        quarter_turns_to_match: Option<u32>,
+        load_number: u64,
+        saved_edits: Result<Option<SavedEdits>, String>,
     ) {
-        let edits_turns = matches!(saved, Ok(Some(_))).then(|| self.organiser.turn_log.now(&path)).flatten();
-        let (tell, told) = async_channel::bounded(2);
-        let (p, screen) = (path.clone(), screen_size());
-        let log = self.organiser.turn_log.clone();
-        gio::spawn_blocking(move || read(&p, like, saved, edits_turns, screen, &log, &tell));
+        let turns_at_edits =
+            matches!(saved_edits, Ok(Some(_))).then(|| self.organiser.turn_log.turns_now(&path)).flatten();
+        let (part_sender, part_receiver) = async_channel::bounded(2);
+        let (read_path, screen_size) = (path.clone(), screen_size());
+        let turn_log = self.organiser.turn_log.clone();
+        gio::spawn_blocking(move || {
+            send_picture_parts(
+                &read_path,
+                quarter_turns_to_match,
+                saved_edits,
+                turns_at_edits,
+                screen_size,
+                &turn_log,
+                &part_sender,
+            )
+        });
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            // The frames until the smaller one is there too: whether they are kept depends on
-            // whether it is the shown picture then.
-            while let Ok(part) = told.recv().await {
-                let Some(v) = weak.upgrade() else { return };
-                if v.loading.borrow().get(&path) != Some(&number) {
+            // The frames come first, then the smaller picture. Whether the frames are kept then depends
+            // on whether this is still the shown picture.
+            while let Ok(part) = part_receiver.recv().await {
+                let Some(viewer) = weak.upgrade() else { return };
+                if viewer.load_numbers.borrow().get(&path) != Some(&load_number) {
                     return; // The viewer was left meanwhile, or the picture is read again.
                 }
-                v.loaded(&path, part, like);
+                viewer.add_read_part(&path, part, quarter_turns_to_match);
             }
-            let Some(v) = weak.upgrade() else { return };
-            if v.loading.borrow().get(&path) != Some(&number) {
+            let Some(viewer) = weak.upgrade() else { return };
+            if viewer.load_numbers.borrow().get(&path) != Some(&load_number) {
                 return;
             }
-            v.loading.borrow_mut().remove(&path);
-            // Nothing told: the reading stopped by a fault of its own.
-            if v.wanted().contains(&path) && !v.cache.borrow().contains_key(&path) {
-                v.loaded(&path, Read::Failed(t!("viewer.decoder_stopped"), Info::default()), None);
+            viewer.load_numbers.borrow_mut().remove(&path);
+            // Nothing was sent: the reading thread panicked.
+            if viewer.wanted_paths().contains(&path) && !viewer.cache.borrow().contains_key(&path) {
+                viewer.add_read_part(
+                    &path,
+                    ReadPart::Failed(t!("viewer.decoder_stopped"), PictureInfo::default()),
+                    None,
+                );
             }
-            v.load_next();
+            viewer.load_next();
         });
     }
 
-    /// A part of a picture has been read.
-    fn loaded(self: &Rc<Self>, path: &Path, part: Read, like: Option<u32>) {
-        let is_current = self.current().as_deref() == Some(path);
-        if !is_current && !self.wanted().iter().any(|p| p == path) {
+    /// Puts a part that has been read into the cache, and on screen if it is the shown picture's.
+    fn add_read_part(self: &Rc<Self>, path: &Path, part: ReadPart, quarter_turns_to_match: Option<u32>) {
+        let is_current = self.current_path().as_deref() == Some(path);
+        if !is_current && !self.wanted_paths().iter().any(|wanted_path| wanted_path == path) {
             return;
         }
         let entry = match part {
-            Read::Whole { is_turned_since_edits: true, .. } => {
-                self.loading.borrow_mut().remove(path);
+            ReadPart::Frames { is_turned_since_edits: true, .. } => {
+                self.load_numbers.borrow_mut().remove(path);
                 return self.load_next();
             }
-            Read::Whole { frames, size, turns, stamp, .. } if like.is_some() => {
-                let (true, Some(before)) = (is_current, self.ready(path)) else { return };
-                // Another program changed the file since: it is another picture now.
-                if size != before.size || turns == before.turns && stamp != before.stamp {
-                    return self.read_again(path);
+            ReadPart::Frames { frames, size, turns, stamp, .. } if quarter_turns_to_match.is_some() => {
+                let (true, Some(fitted_picture)) = (is_current, self.loaded_picture(path)) else { return };
+                // Another program has changed the file since: read all of it again.
+                if size != fitted_picture.size
+                    || turns == fitted_picture.turns && stamp != fitted_picture.stamp
+                {
+                    return self.reload_current_picture(path);
                 }
-                Entry::Ready(Rc::new(Loaded { frames, ..Loaded::clone(&before) }))
+                CacheEntry::Ready(Rc::new(LoadedPicture { frames, ..LoadedPicture::clone(&fitted_picture) }))
             }
-            Read::Whole { frames, long, size, format, mut info, turns, stamp, edited, note, .. } => {
-                // Its file has been turned since it was read, or is being turned: once more.
-                let is_turning = is_current && self.is_turning_file();
-                if is_turning || self.organiser.turn_log.now(path) != Some(turns) {
-                    self.loading.borrow_mut().remove(path);
-                    if !is_turning {
+            ReadPart::Frames {
+                frames,
+                is_long_animation,
+                size,
+                format,
+                mut info,
+                turns,
+                stamp,
+                has_edits,
+                edits_note,
+                ..
+            } => {
+                // Its file has been turned since it was read, or is being turned: read it once more.
+                let is_turning_file = is_current && self.is_turning_file();
+                if is_turning_file || self.organiser.turn_log.turns_now(path) != Some(turns) {
+                    self.load_numbers.borrow_mut().remove(path);
+                    if !is_turning_file {
                         self.load_next();
                     }
                     return;
                 }
                 info.insert_after("size", "dimensions", format!("{} × {}", size.0, size.1));
-                if let Some(f) = format {
-                    info.insert_after("dimensions", "format", f);
+                if let Some(format) = format {
+                    info.insert_after("dimensions", "format", format);
                 }
                 if frames.len() > 1 {
                     info.insert_after("format", "frames", frames.len().to_string());
                 }
-                Entry::Ready(Rc::new(Loaded {
+                CacheEntry::Ready(Rc::new(LoadedPicture {
                     frames,
-                    long,
-                    fitted: None,
+                    is_long_animation,
+                    fitted_texture: None,
                     size,
                     info,
                     turns,
                     stamp,
-                    edited,
-                    note: RefCell::new(note),
+                    has_edits,
+                    edits_note: RefCell::new(edits_note),
                 }))
             }
-            Read::Fitted(fitted) => {
-                let Some(l) = self.ready(path) else { return };
-                Entry::Ready(Rc::new(Loaded { fitted, ..Loaded::clone(&l) }))
+            ReadPart::Fitted(fitted_texture) => {
+                let Some(picture) = self.loaded_picture(path) else { return };
+                CacheEntry::Ready(Rc::new(LoadedPicture { fitted_texture, ..LoadedPicture::clone(&picture) }))
             }
-            Read::Failed(e, info) => Entry::Failed(e, info),
+            ReadPart::Failed(e, info) => CacheEntry::Failed(e, info),
         };
         self.cache.borrow_mut().insert(path.to_path_buf(), entry);
         self.tidy_cache();
         if !is_current {
             return;
         }
-        if self.displayed.get() != self.shown.get() {
-            self.starts_unturned();
-            self.display(path);
+        if self.on_screen_showing_id.get() != self.showing_id.get() {
+            self.reset_file_turns();
+            self.display_picture(path);
         } else {
             self.show_every_pixel();
         }
     }
 
-    /// The canvas gets the picture with every pixel, if the zoom (or a larger screen than when it was
-    /// read) shows them and they are there; else they are read.
+    /// Gives the canvas the picture with all its pixels, if the view needs them (it is zoomed, or on a
+    /// larger screen than when it was read). If they aren't there, they are read.
     pub(super) fn show_every_pixel(self: &Rc<Self>) {
-        if self.canvas.has_every_pixel() || !self.zoomed() && self.canvas.has_enough_pixels() {
+        if self.canvas.has_every_pixel() || !self.is_zoomed() && self.canvas.has_enough_pixels() {
             return;
         }
-        let Some(path) = self.current() else { return };
+        let Some(path) = self.current_path() else { return };
         let frame = match self.cache.borrow().get(&path) {
-            Some(Entry::Ready(l)) => l.frames.first().map(|f| f.0.clone()),
+            Some(CacheEntry::Ready(picture)) => picture.frames.first().map(|frame| frame.0.clone()),
             _ => return,
         };
         match frame {
@@ -293,154 +333,165 @@ impl Viewer {
         }
     }
 
-    /// The view grew, perhaps onto a larger screen: the picture stays sharp. (Once the layout is
-    /// done, which this may be in the middle of.)
-    pub(super) fn show_enough_pixels(self: &Rc<Self>) {
+    /// The view has grown, perhaps onto a larger screen: keeps the picture sharp. (This may be called in
+    /// the middle of the layout, so it is done afterwards.)
+    pub(super) fn show_enough_pixels_soon(self: &Rc<Self>) {
         if self.canvas.has_enough_pixels() {
             return;
         }
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
-            if let Some(v) = weak.upgrade() {
-                v.show_every_pixel();
+            if let Some(viewer) = weak.upgrade() {
+                viewer.show_every_pixel();
             }
         });
     }
 
-    /// The shown picture has been looked at for a moment: its every pixel is read, ready for
+    /// Reads all the pixels of the shown picture once it has been on screen for a moment, ready for
     /// zooming (not in a slideshow, which steps on by itself).
     fn read_every_pixel_soon(self: &Rc<Self>) {
-        let (weak, shown) = (Rc::downgrade(self), self.shown.get());
-        glib::timeout_add_local_once(LOOKED_AT_FOR, move || {
-            let Some(v) = weak.upgrade().filter(|v| v.shown.get() == shown) else { return };
-            if !v.slideshow_running() {
-                v.looked_at.set(shown);
-                v.load_next();
+        let (weak, showing_id) = (Rc::downgrade(self), self.showing_id.get());
+        glib::timeout_add_local_once(READ_EVERY_PIXEL_DELAY, move || {
+            let Some(viewer) = weak.upgrade().filter(|viewer| viewer.showing_id.get() == showing_id) else {
+                return;
+            };
+            if !viewer.is_slideshow_on() {
+                viewer.looked_at_showing_id.set(showing_id);
+                viewer.load_next();
             }
         });
     }
 
-    pub(super) fn display(self: &Rc<Self>, path: &Path) {
+    pub(super) fn display_picture(self: &Rc<Self>, path: &Path) {
         let cache = self.cache.borrow();
         let Some(entry) = cache.get(path) else { return };
         match entry {
-            Entry::Ready(l) => {
-                let l = l.clone();
+            CacheEntry::Ready(picture) => {
+                let picture = picture.clone();
                 drop(cache);
-                self.displayed.set(self.shown.get());
-                if let Some(since) = self.shown_at.take() {
-                    glib::g_debug!("apertiph", "on screen after {} ms", since.elapsed().as_millis());
+                self.on_screen_showing_id.set(self.showing_id.get());
+                if let Some(requested_at) = self.show_requested_at.take() {
+                    glib::g_debug!("apertiph", "on screen after {} ms", requested_at.elapsed().as_millis());
                 }
-                match (&l.fitted, l.frames.first()) {
-                    (Some(small), _) => self.canvas.set_fitted(small, l.size),
-                    (None, frame) => self.canvas.set_texture(frame.map(|f| &f.0)),
+                match (&picture.fitted_texture, picture.frames.first()) {
+                    (Some(fitted_texture), _) => self.canvas.set_fitted_texture(fitted_texture, picture.size),
+                    (None, frame) => self.canvas.set_texture(frame.map(|frame| &frame.0)),
                 }
-                self.begin_animation(&l, path);
+                self.begin_animation(&picture, path);
                 self.read_every_pixel_soon();
-                if let Some(dims) = l.info.get("dimensions") {
-                    let animated = l.is_animated();
-                    let described =
-                        if animated { t!("animation.described", size = dims) } else { dims.to_string() };
-                    self.canvas.update_property(&[gtk::accessible::Property::Description(&described)]);
+                if let Some(dimensions) = picture.info.get("dimensions") {
+                    let is_animated = picture.is_animated();
+                    let description = if is_animated {
+                        t!("animation.described", size = dimensions)
+                    } else {
+                        dimensions.to_string()
+                    };
+                    self.canvas.update_property(&[gtk::accessible::Property::Description(&description)]);
                 }
-                // The focus stays where it is (a button of the bar, a menu, the info panel): the
-                // picture takes it when just opened, and from what the picture replaces.
+                // The focus stays where it is (a button of the bar, a menu, the info panel). The picture
+                // takes it only when just opened, or from what it replaces (the spinner, the error page).
                 let had_focus = self.is_focus_in_stack();
                 self.stack.set_visible_child_name("picture");
-                self.set_picture_actions(true);
+                self.set_picture_actions_enabled(true);
                 let takes_focus = had_focus || self.wants_focus.get() || !self.is_focus_on_screen();
                 if takes_focus && !self.canvas.has_focus() && !self.canvas.grab_focus() {
-                    // Once the picture is on screen (a widget that isn't shown can't take it).
+                    // Try again when the picture is on screen (a widget that isn't shown can't take it).
                     let canvas = self.canvas.clone();
-                    let wants = self.wants_focus.clone();
+                    let wants_focus = self.wants_focus.clone();
                     glib::idle_add_local_once(move || {
                         if canvas.grab_focus() {
-                            wants.set(false);
+                            wants_focus.set(false);
                         }
                     });
                 }
                 if self.canvas.has_focus() {
                     self.wants_focus.set(false);
                 }
-                self.set_info(Some(&l.info));
-                self.show_count(l.edited);
-                if let Some(note) = l.note.take() {
-                    self.organiser.tell(&note);
+                self.update_info_panel(Some(&picture.info));
+                self.show_list_position(picture.has_edits);
+                if let Some(edits_note) = picture.edits_note.take() {
+                    self.organiser.tell_user(&edits_note);
                 }
                 self.update_zoom_label();
             }
-            Entry::Failed(e, info) => {
+            CacheEntry::Failed(e, info) => {
                 let (e, info) = (e.clone(), info.clone());
                 drop(cache);
-                self.displayed.set(self.shown.get());
+                self.on_screen_showing_id.set(self.showing_id.get());
                 self.canvas.set_texture(None);
                 self.explain_error(&t!("viewer.cant_show"), &e);
-                self.set_info(Some(&info));
+                self.update_info_panel(Some(&info));
             }
         }
     }
 }
 
-/// The file as it is now (see `Stamp`).
-fn stamp_of(path: &Path) -> Stamp {
-    let about = std::fs::metadata(path).ok()?;
-    Some((about.modified().ok()?, about.len()))
+/// The file's date and size now (see `FileStamp`).
+fn stamp_of(path: &Path) -> FileStamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
-/// Reads a picture and tells its parts (see `Read`), on a worker thread. `like`: see `load`.
-/// `edits_turns`: the turns its file had had when `saved` was read.
-fn read(
+/// Reads a picture and sends its parts (see `ReadPart`), on a worker thread. `match_quarter_turns`: see
+/// `load`. `turns_at_edits`: the turns its file had had when `saved_edits` was read.
+fn send_picture_parts(
     path: &Path,
-    like: Option<u32>,
-    saved: Result<Option<SavedEdits>, String>,
-    edits_turns: Option<Turns>,
-    screen: (u32, u32),
-    log: &TurnLog,
-    tell: &async_channel::Sender<Read>,
+    quarter_turns_to_match: Option<u32>,
+    saved_edits: Result<Option<SavedEdits>, String>,
+    turns_at_edits: Option<Turns>,
+    screen_size: (u32, u32),
+    turn_log: &TurnLog,
+    part_sender: &async_channel::Sender<ReadPart>,
 ) {
-    let started = Instant::now();
+    let started_at = Instant::now();
     let ((stamp, decoded, mut info), turns) =
-        log.read(path, || (stamp_of(path), decode::decode(path), info::read(path)));
-    let is_turned_since_edits = edits_turns.is_some_and(|before| before != turns);
-    let (mut decoded, edited, note) = match decoded.and_then(|d| with_edits(d, saved, path)) {
-        Ok(read) => read,
-        Err(e) => return drop(tell.send_blocking(Read::Failed(e, std::mem::take(&mut info)))),
-    };
-    if let (Some(like), [frame]) = (like, &mut decoded.frames[..]) {
-        turn_back(&mut frame.image, turns.quarters + 4 - like);
+        turn_log.read_between_turns(path, || (stamp_of(path), decode::decode(path), info::read(path)));
+    let is_turned_since_edits = turns_at_edits.is_some_and(|turns_before| turns_before != turns);
+    let (mut decoded, has_edits, edits_note) =
+        match decoded.and_then(|decoded| apply_edits(decoded, saved_edits, path)) {
+            Ok(with_edits) => with_edits,
+            Err(e) => return drop(part_sender.send_blocking(ReadPart::Failed(e, std::mem::take(&mut info)))),
+        };
+    if let (Some(quarter_turns_to_match), [frame]) = (quarter_turns_to_match, &mut decoded.frames[..]) {
+        turn_back(&mut frame.image, turns.quarter_turns + 4 - quarter_turns_to_match);
     }
-    let (size, format, long) = (decoded.size(), decoded.format, decoded.long);
-    glib::g_debug!("apertiph", "decoded {} in {} ms", path.display(), started.elapsed().as_millis());
-    let frames: Vec<_> = decoded.frames.into_iter().map(|f| (Pixels::from(f.image), f.delay_ms)).collect();
-    let still = if like.is_none() && frames.len() == 1 && !long { Some(frames[0].0.clone()) } else { None };
-    let frames = frames.iter().map(|(p, delay)| (p.texture(), *delay)).collect();
-    if tell
-        .send_blocking(Read::Whole {
+    let (size, format, is_long_animation) = (decoded.size(), decoded.format, decoded.is_long_animation);
+    glib::g_debug!("apertiph", "decoded {} in {} ms", path.display(), started_at.elapsed().as_millis());
+    let frames: Vec<_> =
+        decoded.frames.into_iter().map(|frame| (Pixels::from(frame.image), frame.delay_ms)).collect();
+    let pixels_to_fit = if quarter_turns_to_match.is_none() && frames.len() == 1 && !is_long_animation {
+        Some(frames[0].0.clone())
+    } else {
+        None
+    };
+    let frames = frames.iter().map(|(pixels, delay_ms)| (pixels.texture(), *delay_ms)).collect();
+    if part_sender
+        .send_blocking(ReadPart::Frames {
             frames,
-            long,
+            is_long_animation,
             size,
             format,
             info,
             turns,
             stamp,
-            edited,
-            note,
+            has_edits,
+            edits_note,
             is_turned_since_edits,
         })
         .is_err()
     {
         return;
     }
-    if let Some(small) = still.and_then(|p| p.fitted(screen)) {
-        let _ = tell.send_blocking(Read::Fitted(Some(small.texture())));
-        glib::g_debug!("apertiph", "fitted {} after {} ms", path.display(), started.elapsed().as_millis());
+    if let Some(fitted_pixels) = pixels_to_fit.and_then(|pixels| pixels.make_fitted(screen_size)) {
+        let _ = part_sender.send_blocking(ReadPart::Fitted(Some(fitted_pixels.texture())));
+        glib::g_debug!("apertiph", "fitted {} after {} ms", path.display(), started_at.elapsed().as_millis());
     }
 }
 
-/// Takes back `turns` quarter turns clockwise.
-fn turn_back(image: &mut RgbaImage, turns: u32) {
+/// Turns the image counterclockwise by `quarter_turns`.
+fn turn_back(image: &mut RgbaImage, quarter_turns: u32) {
     use image::imageops::{rotate90, rotate180_in_place, rotate270};
-    match turns % 4 {
+    match quarter_turns % 4 {
         1 => *image = rotate270(image),
         2 => rotate180_in_place(image),
         3 => *image = rotate90(image),
@@ -454,50 +505,50 @@ mod tests {
 
     use super::*;
 
-    /// Read, and its file turned before that was told: it is read once more, and is never shown as
-    /// it was.
+    /// A picture is read, and its file is turned before the main thread gets it: it is read once more, and
+    /// is never shown as it was.
     #[test]
     fn window_viewer_a_picture_turned_since_it_was_read_is_read_again() {
         use crate::testutil::{TempDir, in_a_window};
         let folder = TempDir::new("loading");
         in_a_window(async move |app| {
-            let (v, files) = crate::viewer::window_tests::open(app, folder.path(), 1).await;
+            let (viewer, files) = crate::viewer::window_tests::open_viewer(app, folder.path(), 1).await;
             let path = &files[0];
-            let turns = v.organiser.turn_log.turn(path, 1, || Ok::<_, ()>(())).1;
-            v.cache.borrow_mut().clear();
-            let read = |turns, is_turned_since_edits| Read::Whole {
+            let turns = viewer.organiser.turn_log.turn_and_log(path, 1, || Ok::<_, ()>(())).1;
+            viewer.cache.borrow_mut().clear();
+            let frames_part = |turns, is_turned_since_edits| ReadPart::Frames {
                 frames: vec![(Pixels::from(RgbaImage::new(30, 20)).texture(), 0)],
-                long: false,
+                is_long_animation: false,
                 size: (30, 20),
                 format: None,
-                info: Info::default(),
+                info: PictureInfo::default(),
                 turns,
                 stamp: stamp_of(path),
-                edited: false,
-                note: None,
+                has_edits: false,
+                edits_note: None,
                 is_turned_since_edits,
             };
-            v.loaded(path, read(Turns::default(), false), None);
-            assert!(v.ready(path).is_none(), "as it was before the turn");
-            assert!(v.loading.borrow().contains_key(path), "it is read again");
-            v.loaded(path, read(turns, true), None);
-            assert!(v.ready(path).is_none(), "its edits are from before the turn");
-            assert!(v.loading.borrow().contains_key(path), "it is read again");
-            v.loaded(path, read(turns, false), None);
-            assert_eq!(v.ready(path).map(|l| l.turns), Some(turns));
+            viewer.add_read_part(path, frames_part(Turns::default(), false), None);
+            assert!(viewer.loaded_picture(path).is_none(), "as it was before the turn");
+            assert!(viewer.load_numbers.borrow().contains_key(path), "it is read again");
+            viewer.add_read_part(path, frames_part(turns, true), None);
+            assert!(viewer.loaded_picture(path).is_none(), "its edits are from before the turn");
+            assert!(viewer.load_numbers.borrow().contains_key(path), "it is read again");
+            viewer.add_read_part(path, frames_part(turns, false), None);
+            assert_eq!(viewer.loaded_picture(path).map(|picture| picture.turns), Some(turns));
         });
     }
 
     #[test]
     fn turned_back_is_as_before() {
         let image = RgbaImage::from_fn(3, 2, |x, y| Rgba([x as u8, y as u8, 0, 255]));
-        for turns in 0..4 {
+        for quarter_turns in 0..4 {
             let mut turned = image.clone();
-            for _ in 0..turns {
+            for _ in 0..quarter_turns {
                 turned = image::imageops::rotate90(&turned);
             }
-            turn_back(&mut turned, turns);
-            assert_eq!(turned, image, "{turns} turns");
+            turn_back(&mut turned, quarter_turns);
+            assert_eq!(turned, image, "{quarter_turns} turns");
         }
     }
 }

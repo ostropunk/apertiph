@@ -1,5 +1,5 @@
-//! HEIC and AVIF (phones' photos), through libheif. It applies the picture's own turn and mirror
-//! (irot, imir), so what comes out is the right way up. No GTK here.
+//! HEIC and AVIF (phones' photos), through libheif. It turns and mirrors the picture as the file says
+//! (irot, imir), so the pixels it gives are the right way up. No GTK here.
 
 use std::path::Path;
 
@@ -15,65 +15,66 @@ use crate::decode::Priority;
 const BRANDS: &[&[u8; 4]] =
     &[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"];
 
-/// "HEIC" or "AVIF" if the file is one (by its contents, whatever its name).
-pub fn kind(path: &Path) -> Option<&'static str> {
-    let head = crate::fsx::first_bytes::<64>(path)?;
-    if head.get(4..8)? != b"ftyp" {
+/// "HEIC" or "AVIF" if the file is one of these. Its contents decide, not its name.
+pub fn format_name(path: &Path) -> Option<&'static str> {
+    let first_bytes = crate::fsx::first_bytes::<64>(path)?;
+    if first_bytes.get(4..8)? != b"ftyp" {
         return None;
     }
-    let size = u32::from_be_bytes(head[0..4].try_into().ok()?) as usize;
+    let box_len = u32::from_be_bytes(first_bytes[0..4].try_into().ok()?) as usize;
     // The major brand, then the compatible ones (skipping the minor version).
-    let brands: Vec<&[u8]> =
-        std::iter::once(&head[8..12]).chain(head.get(16..size.min(head.len()))?.chunks_exact(4)).collect();
-    if !brands.iter().any(|b| BRANDS.iter().any(|k| k.as_slice() == *b)) {
+    let brands: Vec<&[u8]> = std::iter::once(&first_bytes[8..12])
+        .chain(first_bytes.get(16..box_len.min(first_bytes.len()))?.chunks_exact(4))
+        .collect();
+    if !brands.iter().any(|brand| BRANDS.iter().any(|known| known.as_slice() == *brand)) {
         return None;
     }
-    let avif = brands.iter().any(|b| *b == b"avif" || *b == b"avis");
-    Some(if avif { "AVIF" } else { "HEIC" })
+    let is_avif = brands.iter().any(|brand| *brand == b"avif" || *brand == b"avis");
+    Some(if is_avif { "AVIF" } else { "HEIC" })
 }
 
-/// What the file says of its colours. Of those without an ICC profile only what is common: sRGB needs
-/// nothing, and pictures brighter than white (HDR) would need more than other colours.
-fn profile_of(picture: &ImageHandle) -> Option<ColourProfile> {
-    if let Some(icc) = picture.color_profile_raw() {
+/// What the file says of its colours. Without an ICC profile, only the common ones are read: sRGB needs
+/// no profile, and for pictures brighter than white (HDR) a colour profile wouldn't be enough.
+fn profile_of(handle: &ImageHandle) -> Option<ColourProfile> {
+    if let Some(icc) = handle.color_profile_raw() {
         return Some(ColourProfile::Icc(icc.data));
     }
-    let said = picture.color_profile_nclx()?;
-    use TransferCharacteristics as Steps;
-    if let Steps::ITU_R_BT_2100_0_PQ | Steps::ITU_R_BT_2100_0_HLG | Steps::Linear =
-        said.transfer_characteristics()
+    let nclx_profile = handle.color_profile_nclx()?;
+    use TransferCharacteristics as ToneCurve;
+    if let ToneCurve::ITU_R_BT_2100_0_PQ | ToneCurve::ITU_R_BT_2100_0_HLG | ToneCurve::Linear =
+        nclx_profile.transfer_characteristics()
     {
         return None;
     }
-    match said.color_primaries() {
+    match nclx_profile.color_primaries() {
         ColorPrimaries::SMPTE_EG_432_1 => Some(ColourProfile::DisplayP3),
         ColorPrimaries::ITU_R_BT_2020_2_and_2100_0 => Some(ColourProfile::Bt2020),
         _ => None,
     }
 }
 
-/// The file's main picture, the right way up, and its colours.
+/// Decodes the file's main picture, the right way up, and reads its colours.
 pub fn decode(path: &Path, priority: Priority) -> Result<(RgbaImage, Option<ColourProfile>), String> {
-    let err = |e: libheif_rs::HeifError| e.to_string();
-    let name = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
-    let ctx = HeifContext::read_from_file(name).map_err(err)?;
-    let handle = ctx.primary_image_handle().map_err(err)?;
-    let _room = crate::decode::room_for(
+    let error_text = |e: libheif_rs::HeifError| e.to_string();
+    let path_text = path.to_str().ok_or_else(|| t!("decode.name_not_utf8"))?;
+    let context = HeifContext::read_from_file(path_text).map_err(error_text)?;
+    let handle = context.primary_image_handle().map_err(error_text)?;
+    let _reserved_memory = crate::decode::reserve_memory(
         handle.width(),
         handle.height(),
         handle.width() as u64 * handle.height() as u64 * 4,
         priority,
     )?;
-    let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(err)?;
-    let planes = img.planes();
-    let p = planes.interleaved.ok_or_else(|| t!("turn.no_data"))?;
-    let (w, h) = (p.width as usize, p.height as usize);
-    let mut out = Vec::with_capacity(w * h * 4);
-    for row in p.data.chunks(p.stride).take(h) {
-        out.extend_from_slice(&row[..w * 4]);
+    let image = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None).map_err(error_text)?;
+    let planes = image.planes();
+    let plane = planes.interleaved.ok_or_else(|| t!("turn.no_data"))?;
+    let (w, h) = (plane.width as usize, plane.height as usize);
+    let mut pixels = Vec::with_capacity(w * h * 4);
+    for row in plane.data.chunks(plane.stride).take(h) {
+        pixels.extend_from_slice(&row[..w * 4]);
     }
-    let picture = RgbaImage::from_raw(w as u32, h as u32, out).ok_or_else(|| t!("decode.broken"))?;
-    Ok((picture, profile_of(&handle)))
+    let decoded_image = RgbaImage::from_raw(w as u32, h as u32, pixels).ok_or_else(|| t!("decode.broken"))?;
+    Ok((decoded_image, profile_of(&handle)))
 }
 
 #[cfg(test)]
@@ -81,36 +82,39 @@ mod tests {
     use super::*;
     use crate::testutil::{TempDir, write_heif};
 
-    /// Writes `img` as HEIC (x265) or AVIF (aom); None where libheif has no such encoder.
-    fn write(img: &RgbaImage, path: &Path, avif: bool) -> Option<()> {
-        write_heif(img, path, avif, None)
+    /// Writes a picture as HEIC (x265) or AVIF (aom); None where libheif has no such encoder.
+    fn write_picture(image: &RgbaImage, path: &Path, is_avif: bool) -> Option<()> {
+        write_heif(image, path, is_avif, None)
     }
 
     #[test]
     fn heic_and_avif_decode() {
-        let d = TempDir::new("heif");
-        let img = crate::decode::tests::halves();
-        let img = image::imageops::resize(&img, 64, 32, image::imageops::FilterType::Nearest);
-        for (avif, name, kind_want) in [(false, "a.heic", "HEIC"), (true, "a.avif", "AVIF")] {
-            let p = d.path().join(name);
-            if write(&img, &p, avif).is_none() {
-                eprintln!("no {kind_want} encoder here: skipped");
+        let temp_dir = TempDir::new("heif");
+        let halves = crate::decode::tests::red_and_blue_halves();
+        let image = image::imageops::resize(&halves, 64, 32, image::imageops::FilterType::Nearest);
+        for (is_avif, name, expected_format) in [(false, "a.heic", "HEIC"), (true, "a.avif", "AVIF")] {
+            let path = temp_dir.path().join(name);
+            if write_picture(&image, &path, is_avif).is_none() {
+                eprintln!("no {expected_format} encoder here: skipped");
                 continue;
             }
-            assert_eq!(kind(&p), Some(kind_want));
-            let (out, _) = decode(&p, Priority::Background).unwrap();
-            assert_eq!(out.dimensions(), (64, 32));
-            let (l, r) = (out.get_pixel(4, 16), out.get_pixel(60, 16));
-            assert!(l[0] > 180 && l[2] < 80 && r[2] > 180 && r[0] < 80, "{kind_want}: {l:?} {r:?}");
+            assert_eq!(format_name(&path), Some(expected_format));
+            let (decoded, _) = decode(&path, Priority::Background).unwrap();
+            assert_eq!(decoded.dimensions(), (64, 32));
+            let (left, right) = (decoded.get_pixel(4, 16), decoded.get_pixel(60, 16));
+            assert!(
+                left[0] > 180 && left[2] < 80 && right[2] > 180 && right[0] < 80,
+                "{expected_format}: {left:?} {right:?}"
+            );
         }
-        let png = d.path().join("not.png");
-        img.save(&png).unwrap();
-        assert_eq!(kind(&png), None);
+        let png_path = temp_dir.path().join("not.png");
+        image.save(&png_path).unwrap();
+        assert_eq!(format_name(&png_path), None);
     }
 
-    /// 32 × 32 pixels of (234, 51, 35), said to be Display P3 without an ICC profile, as most AVIF files
-    /// do (made with avifenc; libheif's own encoder leaves that out).
-    const IN_DISPLAY_P3: &[u8] =
+    /// 32 × 32 pixels of (234, 51, 35), marked as Display P3 without an ICC profile, as in most AVIF
+    /// files (made with avifenc; libheif's own encoder leaves the mark out).
+    const AVIF_IN_DISPLAY_P3: &[u8] =
         b"\x00\x00\x00 ftypavif\x00\x00\x00\x00avifmif1miafMA1A\x00\x00\x00\xebmeta\x00\x00\
           \x00\x00\x00\x00\x00!hdlr\x00\x00\x00\x00\x00\x00\x00\x00pict\x00\x00\x00\x00\x00\
           \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x0epitm\x00\x00\x00\x00\x00\x01\x00\x00\
@@ -125,23 +129,28 @@ mod tests {
 
     #[test]
     fn wide_colours_without_an_icc_profile_are_known() {
-        let d = TempDir::new("heif-colours");
-        let p = d.path().join("a.avif");
-        let said = IN_DISPLAY_P3.windows(8).position(|w| w == b"colrnclx").unwrap() + 8;
-        // (By the numbers of ITU-T H.273: colours, then steps.)
-        for (colours, steps, want) in [
+        let temp_dir = TempDir::new("heif-colours");
+        let path = temp_dir.path().join("a.avif");
+        let nclx_start = AVIF_IN_DISPLAY_P3.windows(8).position(|window| window == b"colrnclx").unwrap() + 8;
+        // (The numbers are those of ITU-T H.273: colour primaries, then tone curve.)
+        for (colours, tone_curve, expected) in [
             (12, 13, Some(ColourProfile::DisplayP3)),
             (9, 1, Some(ColourProfile::Bt2020)),
             (9, 16, None), // brighter than white
             (1, 13, None),
         ] {
-            let mut file = IN_DISPLAY_P3.to_vec();
-            (file[said + 1], file[said + 3]) = (colours, steps);
-            std::fs::write(&p, file).unwrap();
-            let (picture, profile) = decode(&p, crate::decode::Priority::UserWaits).unwrap();
-            assert_eq!(profile, want, "{colours} {steps}");
-            let red = picture.get_pixel(9, 9).0;
-            assert!(red.iter().zip([234, 51, 35, 255]).all(|(a, b)| a.abs_diff(b) < 5), "{red:?}");
+            let mut file_bytes = AVIF_IN_DISPLAY_P3.to_vec();
+            (file_bytes[nclx_start + 1], file_bytes[nclx_start + 3]) = (colours, tone_curve);
+            std::fs::write(&path, file_bytes).unwrap();
+            let (image, profile) = decode(&path, crate::decode::Priority::UserWaits).unwrap();
+            assert_eq!(profile, expected, "{colours} {tone_curve}");
+            let red = image.get_pixel(9, 9).0;
+            assert!(
+                red.iter()
+                    .zip([234, 51, 35, 255])
+                    .all(|(channel, expected_channel)| channel.abs_diff(expected_channel) < 5),
+                "{red:?}"
+            );
         }
     }
 }

@@ -3,15 +3,15 @@
 use super::*;
 
 /// The text being written.
-pub(super) struct Writing {
+pub(super) struct TextBeingWritten {
     /// Its place among the items; None: a new one.
-    place: Option<usize>,
+    index: Option<usize>,
     item: Item,
     pub popover: gtk::Popover,
 }
 
 #[cfg(test)]
-impl Writing {
+impl TextBeingWritten {
     pub fn item(&self) -> &Item {
         &self.item
     }
@@ -19,16 +19,16 @@ impl Writing {
 
 impl Editor {
     /// Writes in the chosen text. False: none is chosen.
-    pub(super) fn write_chosen(self: &Rc<Self>) -> bool {
-        let Some((i, text @ Item::Text { .. })) = self.chosen_item() else { return false };
-        self.write(Some(i), text);
+    pub(super) fn write_in_chosen_text(self: &Rc<Self>) -> bool {
+        let Some((index, text_item @ Item::Text { .. })) = self.chosen_item() else { return false };
+        self.open_text_field(Some(index), text_item);
         true
     }
 
-    /// Opens the field for a text: the one at `place`, or a new one.
-    pub(super) fn write(self: &Rc<Self>, place: Option<usize>, item: Item) {
+    /// Opens the field for a text: the one at `index` among the items, or a new one.
+    pub(super) fn open_text_field(self: &Rc<Self>, index: Option<usize>, item: Item) {
         let Item::Text { text, .. } = &item else { return };
-        if self.writing.borrow().is_some() {
+        if self.text_being_written.borrow().is_some() {
             return;
         }
         let field = gtk::TextView::builder()
@@ -43,7 +43,7 @@ impl Editor {
         field.update_property(&[gtk::accessible::Property::Label(&t!("edit.text"))]);
         field.buffer().set_text(text);
         field.buffer().select_range(&field.buffer().start_iter(), &field.buffer().end_iter());
-        let scroll = gtk::ScrolledWindow::builder()
+        let scrolled_window = gtk::ScrolledWindow::builder()
             .child(&field)
             .propagate_natural_width(true)
             .propagate_natural_height(true)
@@ -53,98 +53,117 @@ impl Editor {
             .build();
         let hint =
             gtk::Label::builder().label(t!("edit.write_hint")).css_classes(["dim-label", "caption"]).build();
-        let inside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        inside.append(&scroll);
-        inside.append(&hint);
-        let popover = gtk::Popover::builder().child(&inside).position(gtk::PositionType::Bottom).build();
-        popover.set_parent(&self.widgets.over);
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        content.append(&scrolled_window);
+        content.append(&hint);
+        let popover = gtk::Popover::builder().child(&content).position(gtk::PositionType::Bottom).build();
+        popover.set_parent(&self.widgets.canvas_overlay);
 
-        // Return is done; Shift+Return a new line. After an input method, which may want it.
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (weak, f) = (Rc::downgrade(self), field.downgrade());
-        keys.connect_key_pressed(move |keys, key, _, state| {
-            let (Some(e), Some(f)) = (weak.upgrade(), f.upgrade()) else { return glib::Propagation::Proceed };
+        // Return ends the text, Shift+Return makes a new line. An input method gets the key first, as it
+        // may need it.
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (weak, weak_field) = (Rc::downgrade(self), field.downgrade());
+        key_controller.connect_key_pressed(move |controller, key, _, modifiers| {
+            let (Some(editor), Some(field)) = (weak.upgrade(), weak_field.upgrade()) else {
+                return glib::Propagation::Proceed;
+            };
             if !matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
-                || state.contains(gdk::ModifierType::SHIFT_MASK)
+                || modifiers.contains(gdk::ModifierType::SHIFT_MASK)
             {
                 return glib::Propagation::Proceed;
             }
-            let taken = keys.current_event().is_some_and(|event| f.im_context_filter_keypress(&event));
-            if !taken {
-                e.finish_writing();
+            let is_taken_by_input_method =
+                controller.current_event().is_some_and(|event| field.im_context_filter_keypress(&event));
+            if !is_taken_by_input_method {
+                editor.finish_text();
             }
             glib::Propagation::Stop
         });
-        field.add_controller(keys);
+        field.add_controller(key_controller);
 
         let weak = Rc::downgrade(self);
-        field.buffer().connect_changed(move |b| {
-            if let Some(e) = weak.upgrade() {
-                e.written(b.text(&b.start_iter(), &b.end_iter(), false).as_str());
+        field.buffer().connect_changed(move |buffer| {
+            if let Some(editor) = weak.upgrade() {
+                editor.update_written_text(
+                    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str(),
+                );
             }
         });
         let weak = Rc::downgrade(self);
-        popover.connect_closed(move |closed| {
-            let Some(e) = weak.upgrade() else { return };
-            let this = e.writing.borrow().as_ref().is_some_and(|w| w.popover == *closed);
-            if this {
-                e.finish_writing();
+        popover.connect_closed(move |closed_popover| {
+            let Some(editor) = weak.upgrade() else { return };
+            let is_own_popover = editor
+                .text_being_written
+                .borrow()
+                .as_ref()
+                .is_some_and(|text_being_written| text_being_written.popover == *closed_popover);
+            if is_own_popover {
+                editor.finish_text();
             }
         });
-        *self.writing.borrow_mut() = Some(Writing { place, item, popover: popover.clone() });
-        self.show_writing();
-        self.update();
+        *self.text_being_written.borrow_mut() =
+            Some(TextBeingWritten { index, item, popover: popover.clone() });
+        self.show_text_being_written();
+        self.update_controls();
         popover.popup();
         field.grab_focus();
     }
 
-    fn written(&self, new: &str) {
-        if let Some(Item::Text { text, .. }) = self.writing.borrow_mut().as_mut().map(|w| &mut w.item) {
-            *text = new.to_string();
+    fn update_written_text(&self, new_text: &str) {
+        if let Some(Item::Text { text, .. }) = self
+            .text_being_written
+            .borrow_mut()
+            .as_mut()
+            .map(|text_being_written| &mut text_being_written.item)
+        {
+            *text = new_text.to_string();
         }
-        self.show_writing();
+        self.show_text_being_written();
     }
 
-    /// The text so far on the picture, and the field beside it.
-    fn show_writing(&self) {
-        let writing = self.writing.borrow();
-        let Some(w) = writing.as_ref() else { return };
-        self.preview(w.place, &w.item);
-        let (Item::Text { at, size, .. }, Some((left, top, scale))) =
-            (&w.item, self.widgets.canvas.placement())
+    /// Shows the text so far on the picture, and places the text field beside it.
+    fn show_text_being_written(&self) {
+        let borrowed = self.text_being_written.borrow();
+        let Some(text_being_written) = borrowed.as_ref() else { return };
+        self.preview_item(text_being_written.index, &text_being_written.item);
+        let (Item::Text { baseline_start, font_size, .. }, Some((left, top, scale))) =
+            (&text_being_written.item, self.widgets.canvas.placement())
         else {
             return;
         };
-        let empty = Rect { x: at.x, y: at.y - size, w: 1.0, h: *size };
-        let r = w.item.bounds().filter(|b| b.w > 0.0).unwrap_or(empty);
-        let place = |v: f64, start: f64| (start + v * scale) as i32;
-        let (x, y) = (place(r.x, left), place(r.y, top));
-        w.popover.set_pointing_to(Some(&gdk::Rectangle::new(
+        let empty_text_rect =
+            Rect { x: baseline_start.x, y: baseline_start.y - font_size, w: 1.0, h: *font_size };
+        let text_rect =
+            text_being_written.item.bounds().filter(|bounds| bounds.w > 0.0).unwrap_or(empty_text_rect);
+        let to_widget = |position: f64, picture_start: f64| (picture_start + position * scale) as i32;
+        let (x, y) = (to_widget(text_rect.x, left), to_widget(text_rect.y, top));
+        text_being_written.popover.set_pointing_to(Some(&gdk::Rectangle::new(
             x,
             y,
-            (place(r.x + r.w, left) - x).max(1),
-            (place(r.y + r.h, top) - y + 6).max(1),
+            (to_widget(text_rect.x + text_rect.w, left) - x).max(1),
+            (to_widget(text_rect.y + text_rect.h, top) - y + 6).max(1),
         )));
     }
 
-    /// Puts what was written on the picture, one step for all of it. Nothing written: no text.
-    pub(super) fn finish_writing(self: &Rc<Self>) {
-        let Some(Writing { place, item, popover }) = self.writing.take() else { return };
+    /// Closes the text field and puts the text on the picture, as one step. A text that is left empty is
+    /// removed.
+    pub(super) fn finish_text(self: &Rc<Self>) {
+        let Some(TextBeingWritten { index, item, popover }) = self.text_being_written.take() else { return };
         // Not while it is closing.
         glib::idle_add_local_once(move || popover.unparent());
-        let nothing = matches!(&item, Item::Text { text, .. } if text.trim().is_empty());
-        if nothing {
-            self.choose(place);
-            self.delete();
-        } else if place.is_some() {
-            self.choose(place);
-            self.replace(item, false);
+        let is_blank = matches!(&item, Item::Text { text, .. } if text.trim().is_empty());
+        if is_blank {
+            self.choose_item(index);
+            self.delete_chosen();
+        } else if index.is_some() {
+            self.choose_item(index);
+            self.replace_chosen_item(item, false);
         } else {
-            self.add(item);
+            self.add_and_choose_item(item);
         }
         self.end_preview();
-        self.update();
+        self.update_controls();
         self.widgets.canvas.grab_focus();
     }
 }

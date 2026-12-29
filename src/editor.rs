@@ -1,6 +1,7 @@
-//! The edit page: quick edits on one picture (see `edits`), over the grid or the viewer, whichever
-//! opened it. Here: opening, the steps, drawing, and leaving; in editor/: `build` (widgets), `cropping`,
-//! `input` (pointer and keys), `tools` (what they make and how it looks) and `writing` (text).
+//! The edit page: quick edits on one picture (see `edits`). It lies over the grid or the viewer,
+//! whichever opened it. Here: opening, undo and redo, showing, and leaving. In editor/: `build`
+//! (widgets), `cropping`, `input` (pointer and keys), `tools` (what they make and how it looks) and
+//! `writing` (text).
 
 mod build;
 mod cropping;
@@ -23,161 +24,175 @@ use gtk::{gdk, gio, glib, graphene};
 use image::RgbaImage;
 use rusqlite::Connection;
 
-use crate::canvas::{Canvas, Frame};
-use crate::fitted::{fitted, screen_size};
+use crate::canvas::{Canvas, ResizeOutline};
+use crate::fitted::{make_fitted, screen_size};
 use crate::organise::{Change, Organiser};
 use crate::{keys, ui};
 use apertiph_core::colour_profile::ColourProfile;
 use apertiph_core::decode;
 use apertiph_core::edits::{
-    self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect,
+    self, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, PixelRect, Point, Rect,
 };
 use apertiph_core::fsx::name_of;
 use apertiph_core::library::{self, SavedEdits};
-use tools::{Style, Tool};
+use tools::{Tool, ToolOptions};
 
 /// The picture being edited.
-struct Open {
+struct OpenPicture {
     path: PathBuf,
-    /// As its file is, and the same for the screen (see `texture_for`).
-    original: Arc<RgbaImage>,
-    plain: gdk::Texture,
-    colours: Option<ColourProfile>,
+    /// The picture as it is in its file, and a texture of it for the screen (see `texture_for`).
+    original_image: Arc<RgbaImage>,
+    original_texture: gdk::Texture,
+    colour_profile: Option<ColourProfile>,
     history: History,
-    /// The edits the library has; Done has nothing to do while they are the same, unless
-    /// `outdated`: they were made on another file than is there now, or it may have others since.
-    kept: Edits,
-    outdated: bool,
-    /// The library has some that can't be used here; and they are to be removed.
-    unusable: bool,
-    removed: bool,
-    /// The file's, when it was read.
+    /// The edits that the library has, as far as this page knows. While the current ones are the same,
+    /// Done has nothing to keep.
+    library_edits: Edits,
+    /// Done keeps the edits even if they are the same: the library's were made on another file than
+    /// the one there now, or the library may have got others since.
+    are_library_edits_outdated: bool,
+    /// The library has edits that can't be used on this picture.
+    has_unusable_edits: bool,
+    /// The user chose to remove them; Done does it.
+    must_remove_unusable_edits: bool,
+    /// The file's fingerprint when it was read.
     fingerprint: String,
-    /// The library keeps its edits; else they can only be saved in a copy.
-    in_library: bool,
+    /// The library can keep edits of this picture. If not, they can only be saved in a copy.
+    is_in_library: bool,
     /// The edits last saved in a copy.
-    copied: Option<Edits>,
+    last_copied_edits: Option<Edits>,
     /// The edits are on their way into the library.
-    keeping: bool,
+    is_keeping_edits: bool,
 }
 
 /// What a copy is made of.
 pub struct CopyToSave {
     path: PathBuf,
-    original: Arc<RgbaImage>,
-    colours: Option<ColourProfile>,
+    original_image: Arc<RgbaImage>,
+    colour_profile: Option<ColourProfile>,
     edits: Edits,
 }
 
-impl Open {
+impl OpenPicture {
     /// Whether leaving would lose something.
-    fn unfinished(&self) -> bool {
-        let now = self.history.now();
-        self.removed || *now != self.kept && (self.in_library || self.copied.as_ref() != Some(now))
+    fn has_unfinished_edits(&self) -> bool {
+        let current_edits = self.history.current();
+        self.must_remove_unusable_edits
+            || *current_edits != self.library_edits
+                && (self.is_in_library || self.last_copied_edits.as_ref() != Some(current_edits))
     }
 }
 
 pub struct Editor {
     pub page: adw::NavigationPage,
     window: adw::ApplicationWindow,
-    nav: adw::NavigationView,
+    navigation_view: adw::NavigationView,
     conn: Rc<Connection>,
     pub organiser: Rc<Organiser>,
     widgets: build::Widgets,
     actions: gio::SimpleActionGroup,
-    open: RefCell<Option<Open>>,
-    /// Bumped for each picture opened and each time what is hidden changes: what comes late is
-    /// dropped.
-    shown: Cell<u64>,
-    /// The covers the canvas's picture has, or is about to; None: no picture yet.
-    covered: RefCell<Option<Vec<Item>>>,
-    /// They are being put on it, off the main thread.
-    covering: Cell<bool>,
-    /// A key moves something: all is shown when it rests.
-    show_timer: RefCell<Option<glib::SourceId>>,
+    open_picture: RefCell<Option<OpenPicture>>,
+    /// Counted up for each picture opened, and each time the hidden areas change. Work on another
+    /// thread that was started for an earlier version is dropped when it is done.
+    display_version: Cell<u64>,
+    /// The hidden areas in the picture on the canvas, or in the one that is being made for it. None:
+    /// there is no picture yet.
+    canvas_hidden_areas: RefCell<Option<Vec<Item>>>,
+    /// Another thread is covering them now.
+    is_covering_hidden_areas: Cell<bool>,
+    /// Runs while keys move something. When it ends, the page shows all the edits again.
+    show_edits_timer: RefCell<Option<glib::SourceId>>,
     /// The chosen item's place among the items.
-    chosen: Cell<Option<usize>>,
-    style: Cell<Style>,
-    writing: RefCell<Option<writing::Writing>>,
-    /// The crop as last made by hand, which the shapes are cut from; None: as it is now.
-    cut_from: Cell<Option<Area>>,
-    /// What the pointer drags; None once the picture it was begun on is left.
-    drag: RefCell<Option<input::Drag>>,
-    /// The pointer drags something: the keys wait.
-    dragging: Cell<bool>,
-    /// The canvas shows something as it would be (`preview`), not the edits as they are.
-    previewing: Cell<bool>,
-    /// The last step was a move by the keys, which the next one goes on with.
-    nudging: Cell<bool>,
-    /// Keys moved or sized something, which is said when they rest.
-    nudged: Cell<bool>,
+    chosen_index: Cell<Option<usize>>,
+    tool_options: Cell<ToolOptions>,
+    text_being_written: RefCell<Option<writing::TextBeingWritten>>,
+    /// The crop before a shape was chosen for it. Each shape is cut from this one, so that the crop
+    /// doesn't get smaller with every choice. None: the shape is cut from the crop as it is now.
+    crop_before_shape: Cell<Option<PixelRect>>,
+    /// What the drag under way does. None: there is no drag, or its picture was left.
+    drag_action: RefCell<Option<input::DragAction>>,
+    /// The pointer drags something. Keys do nothing meanwhile.
+    is_dragging: Cell<bool>,
+    /// The canvas shows an item or a crop that isn't in the edits yet (`preview_item`,
+    /// `preview_crop`).
+    is_previewing: Cell<bool>,
+    /// The last step was a move by the keys. The next move by the keys becomes a part of it.
+    is_last_step_nudge: Cell<bool>,
+    /// Keys moved or sized something. The screen reader is told once no key has been pressed for a
+    /// moment.
+    has_unannounced_nudge: Cell<bool>,
     /// The question about unfinished edits is up.
-    asking: Cell<bool>,
+    is_question_open: Cell<bool>,
 }
 
 impl Editor {
     pub fn new(
         window: &adw::ApplicationWindow,
-        nav: &adw::NavigationView,
+        navigation_view: &adw::NavigationView,
         conn: Rc<Connection>,
         organiser: Rc<Organiser>,
     ) -> Rc<Self> {
-        let (page, actions, widgets) = build::widgets();
+        let (page, actions, widgets) = build::build_widgets();
         let editor = Rc::new(Editor {
             page,
             window: window.clone(),
-            nav: nav.clone(),
+            navigation_view: navigation_view.clone(),
             conn,
             organiser,
             widgets,
             actions,
-            open: RefCell::default(),
-            shown: Cell::new(0),
-            covered: RefCell::default(),
-            covering: Cell::new(false),
-            show_timer: RefCell::default(),
-            chosen: Cell::new(None),
-            style: Cell::default(),
-            writing: RefCell::default(),
-            cut_from: Cell::new(None),
-            drag: RefCell::default(),
-            dragging: Cell::new(false),
-            previewing: Cell::new(false),
-            nudging: Cell::new(false),
-            nudged: Cell::new(false),
-            asking: Cell::new(false),
+            open_picture: RefCell::default(),
+            display_version: Cell::new(0),
+            canvas_hidden_areas: RefCell::default(),
+            is_covering_hidden_areas: Cell::new(false),
+            show_edits_timer: RefCell::default(),
+            chosen_index: Cell::new(None),
+            tool_options: Cell::default(),
+            text_being_written: RefCell::default(),
+            crop_before_shape: Cell::new(None),
+            drag_action: RefCell::default(),
+            is_dragging: Cell::new(false),
+            is_previewing: Cell::new(false),
+            is_last_step_nudge: Cell::new(false),
+            has_unannounced_nudge: Cell::new(false),
+            is_question_open: Cell::new(false),
         });
         editor.add_actions();
         editor.connect_input();
         let weak = Rc::downgrade(&editor);
-        nav.connect_pushed(move |_| {
-            if let Some(e) = weak.upgrade().filter(|e| e.showing()) {
-                e.widgets.canvas.grab_focus();
+        navigation_view.connect_pushed(move |_| {
+            if let Some(editor) = weak.upgrade().filter(|editor| editor.is_page_showing()) {
+                editor.widgets.canvas.grab_focus();
             }
         });
         let weak = Rc::downgrade(&editor);
         editor.organiser.connect_changed(move |change| {
-            if let Some(e) = weak.upgrade() {
-                e.follow(change);
+            if let Some(editor) = weak.upgrade() {
+                editor.follow_change(change);
             }
         });
         editor
     }
 
-    /// The open picture's file has another name, or the library has other edits of it: Done keeps the
-    /// ones here for the file as it is now.
-    fn follow(&self, change: &Change) {
-        let mut open = self.open.borrow_mut();
-        let Some(o) = open.as_mut() else { return };
+    /// Follows a change made elsewhere: the open picture's file has another name, or the library may have
+    /// other edits of it. Done then keeps the edits on this page, for the file as it is now.
+    fn follow_change(&self, change: &Change) {
+        let mut borrowed = self.open_picture.borrow_mut();
+        let Some(open_picture) = borrowed.as_mut() else { return };
         match change {
             Change::Files { moved, .. } | Change::Undone { moved, .. } => {
-                let Some((_, to)) = moved.iter().find(|(from, _)| *from == o.path) else { return };
-                o.path = to.clone();
-                drop(open);
-                self.show_name(&name_of(to));
+                let Some((_, new_path)) = moved.iter().find(|(old_path, _)| *old_path == open_picture.path)
+                else {
+                    return;
+                };
+                open_picture.path = new_path.clone();
+                drop(borrowed);
+                self.show_name(&name_of(new_path));
             }
-            Change::Edited(path) if *path == o.path => o.outdated = true,
-            Change::Library => o.outdated = true,
+            Change::Edited(path) if *path == open_picture.path => {
+                open_picture.are_library_edits_outdated = true
+            }
+            Change::LibraryReplaced => open_picture.are_library_edits_outdated = true,
             _ => {}
         }
     }
@@ -188,8 +203,8 @@ impl Editor {
         self.page.set_title(&t!("edit.page", name = name));
     }
 
-    pub fn showing(&self) -> bool {
-        self.nav.visible_page().as_ref() == Some(&self.page)
+    pub fn is_page_showing(&self) -> bool {
+        self.navigation_view.visible_page().as_ref() == Some(&self.page)
     }
 
     /// The picture takes the focus.
@@ -200,194 +215,220 @@ impl Editor {
     // --- opening -------------------------------------------------------------------------
 
     pub fn open(self: &Rc<Self>, path: PathBuf) {
-        if self.showing() {
+        if self.is_page_showing() {
             return;
         }
         self.show_name(&name_of(&path));
         self.widgets.stack.set_visible_child_name("loading");
-        self.chosen.set(None);
-        self.update();
-        self.nav.push(&self.page);
+        self.chosen_index.set(None);
+        self.update_controls();
+        self.navigation_view.push(&self.page);
 
-        let shown = self.shown.get() + 1;
-        self.shown.set(shown);
+        let version = self.display_version.get() + 1;
+        self.display_version.set(version);
         let weak = Rc::downgrade(self);
-        self.organiser.when_turned(&path.clone(), move || {
-            if let Some(e) = weak.upgrade().filter(|e| e.shown.get() == shown) {
-                // The one that says the file was turned.
-                e.organiser.dismiss_toasts();
-                e.read(path, shown);
+        self.organiser.when_not_busy(&path.clone(), move || {
+            if let Some(editor) = weak.upgrade().filter(|editor| editor.display_version.get() == version) {
+                // The toast that says that the file was turned.
+                editor.organiser.dismiss_toasts();
+                editor.read_picture(path, version);
             }
         });
     }
 
-    fn read(self: &Rc<Self>, path: PathBuf, shown: u64) {
+    fn read_picture(self: &Rc<Self>, path: PathBuf, version: u64) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let (p, screen) = (path.clone(), screen_size());
-            let read = gio::spawn_blocking(move || {
-                let fingerprint = library::whole_fingerprint_now(&p);
-                let mut decoded = decode::decode(&p)?;
-                if decoded.frames.len() != 1 || decoded.long {
+            let (picture_path, screen) = (path.clone(), screen_size());
+            let read_result = gio::spawn_blocking(move || {
+                let fingerprint = library::whole_file_fingerprint(&picture_path);
+                let mut decoded = decode::decode(&picture_path)?;
+                if decoded.frames.len() != 1 || decoded.is_long_animation {
                     return Err(t!("edit.animated"));
                 }
                 let image = Arc::new(decoded.frames.remove(0).image);
-                Ok((texture_for(&image, screen), image, decoded.colours, fingerprint))
+                Ok((texture_for(&image, screen), image, decoded.colour_profile, fingerprint))
             })
             .await
             .unwrap_or_else(|_| Err(t!("viewer.decoder_stopped")));
-            let Some(e) = weak.upgrade().filter(|e| e.shown.get() == shown) else { return };
-            match read {
-                Ok((plain, image, colours, fingerprint)) => {
-                    e.opened(path, plain, image, colours, fingerprint)
+            let Some(editor) = weak.upgrade().filter(|editor| editor.display_version.get() == version) else {
+                return;
+            };
+            match read_result {
+                Ok((original_texture, image, colour_profile, fingerprint)) => {
+                    editor.set_open_picture(path, original_texture, image, colour_profile, fingerprint)
                 }
                 Err(error) => {
-                    e.nav.pop();
-                    e.organiser.tell(&error);
+                    editor.navigation_view.pop();
+                    editor.organiser.tell_user(&error);
                 }
             }
         });
     }
 
-    fn opened(
+    fn set_open_picture(
         self: &Rc<Self>,
         path: PathBuf,
-        plain: gdk::Texture,
-        original: Arc<RgbaImage>,
-        colours: Option<ColourProfile>,
+        original_texture: gdk::Texture,
+        original_image: Arc<RgbaImage>,
+        colour_profile: Option<ColourProfile>,
         fingerprint: String,
     ) {
-        let size = original.dimensions();
-        let read = library::can_have_marks(&self.conn, &path)
-            .and_then(|inside| library::edits(&self.conn, &path).map(|saved| (inside, saved)));
-        let (in_library, saved) = match read {
-            Ok(r) => r,
+        let picture_size = original_image.dimensions();
+        let library_result = library::can_have_marks(&self.conn, &path).and_then(|is_in_library| {
+            library::edits_of(&self.conn, &path).map(|saved_edits| (is_in_library, saved_edits))
+        });
+        let (is_in_library, saved_edits) = match library_result {
+            Ok(found) => found,
             // It may have edits: better not to start over without them.
             Err(e) => {
-                self.nav.pop();
-                return self.organiser.tell(&t!("error.library", error = e));
+                self.navigation_view.pop();
+                return self.organiser.tell_user(&t!("error.library", error = e));
             }
         };
-        let (mut kept, mut outdated, mut unusable) = (Edits::new(size), false, false);
-        if let Some(saved) = saved {
-            match Edits::read(&saved, size) {
+        let (mut library_edits, mut are_library_edits_outdated, mut has_unusable_edits) =
+            (Edits::new(picture_size), false, false);
+        if let Some(saved_edits) = saved_edits {
+            match Edits::from_saved(&saved_edits, picture_size) {
                 Ok(edits) => {
-                    kept = edits;
-                    outdated = !saved.are_made_on(&fingerprint);
-                    if outdated {
-                        self.organiser.tell(&t!("edit.file_changed"));
+                    library_edits = edits;
+                    are_library_edits_outdated = !saved_edits.were_made_on(&fingerprint);
+                    if are_library_edits_outdated {
+                        self.organiser.tell_user(&t!("edit.file_changed"));
                     }
                 }
                 Err(e) => {
-                    unusable = true;
-                    self.organiser.tell(&t!("edit.earlier_dont_fit", error = e));
+                    has_unusable_edits = true;
+                    self.organiser.tell_user(&t!("edit.earlier_dont_fit", error = e));
                 }
             }
         }
-        *self.open.borrow_mut() = Some(Open {
+        *self.open_picture.borrow_mut() = Some(OpenPicture {
             path,
-            original,
-            plain,
-            colours,
-            history: History::new(kept.clone()),
-            kept,
-            outdated,
-            unusable,
-            removed: false,
+            original_image,
+            original_texture,
+            colour_profile,
+            history: History::new(library_edits.clone()),
+            library_edits,
+            are_library_edits_outdated,
+            has_unusable_edits,
+            must_remove_unusable_edits: false,
             fingerprint,
-            in_library,
-            copied: None,
-            keeping: false,
+            is_in_library,
+            last_copied_edits: None,
+            is_keeping_edits: false,
         });
-        self.show_now();
-        self.update();
+        self.show_current_edits();
+        self.update_controls();
     }
 
     // --- the steps -----------------------------------------------------------------------
 
     /// The edits as they are now; None while nothing is open.
-    fn now(&self) -> Option<Edits> {
-        self.open.borrow().as_ref().map(|o| o.history.now().clone())
+    fn current_edits(&self) -> Option<Edits> {
+        self.open_picture.borrow().as_ref().map(|open_picture| open_picture.history.current().clone())
     }
 
-    /// A step: `edits` from now on. `nudge`: by a key that may be held down, which makes one step
-    /// of them all.
-    fn change(self: &Rc<Self>, edits: Edits, nudge: bool) {
+    /// Adds a step: `edits` are the current ones from now on. `is_nudge`: a key moved or sized something.
+    /// Such changes one after the other make one step.
+    fn change_edits(self: &Rc<Self>, edits: Edits, is_nudge: bool) {
         {
-            let mut open = self.open.borrow_mut();
-            let Some(o) = open.as_mut().filter(|o| *o.history.now() != edits) else { return };
-            if nudge && self.nudging.get() { o.history.amend(edits) } else { o.history.change(edits) }
+            let mut borrowed = self.open_picture.borrow_mut();
+            let Some(open_picture) =
+                borrowed.as_mut().filter(|open_picture| *open_picture.history.current() != edits)
+            else {
+                return;
+            };
+            if is_nudge && self.is_last_step_nudge.get() {
+                open_picture.history.replace_current(edits)
+            } else {
+                open_picture.history.add_step(edits)
+            }
         }
-        self.cut_from.set(None);
-        self.nudging.set(nudge);
-        if nudge {
-            if let Some((i, item)) = self.chosen_item() {
-                self.preview(Some(i), &item);
+        self.crop_before_shape.set(None);
+        self.is_last_step_nudge.set(is_nudge);
+        if is_nudge {
+            if let Some((index, item)) = self.chosen_item() {
+                self.preview_item(Some(index), &item);
             }
         } else {
-            self.show_now();
+            self.show_current_edits();
         }
-        self.update();
+        self.update_controls();
     }
 
-    fn step(self: &Rc<Self>, step: fn(&mut History) -> bool) {
-        let done = self.open.borrow_mut().as_mut().is_some_and(|o| step(&mut o.history));
-        if !done {
+    fn step_history(self: &Rc<Self>, undo_or_redo: fn(&mut History) -> bool) {
+        let has_stepped = self
+            .open_picture
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|open_picture| undo_or_redo(&mut open_picture.history));
+        if !has_stepped {
             return;
         }
-        self.cut_from.set(None);
-        self.choose(None);
-        self.show_now();
+        self.crop_before_shape.set(None);
+        self.choose_item(None);
+        self.show_current_edits();
     }
 
-    /// The chosen item and its place.
+    /// The chosen item and its index.
     fn chosen_item(&self) -> Option<(usize, Item)> {
-        let i = self.chosen.get()?;
-        self.open.borrow().as_ref()?.history.now().items.get(i).map(|item| (i, item.clone()))
+        let index = self.chosen_index.get()?;
+        self.open_picture
+            .borrow()
+            .as_ref()?
+            .history
+            .current()
+            .items
+            .get(index)
+            .map(|item| (index, item.clone()))
     }
 
-    fn choose(&self, item: Option<usize>) {
-        self.chosen.set(item);
-        // The keys and the handles are for the item now, not for the crop.
-        if item.is_some() && self.style.get().tool == Tool::Crop {
-            self.style.set(Style { tool: Tool::Select, ..self.style.get() });
+    fn choose_item(&self, index: Option<usize>) {
+        self.chosen_index.set(index);
+        // The keys and the handles are now for the item, not for the crop, so the Crop tool is put away.
+        if index.is_some() && self.tool_options.get().tool == Tool::Crop {
+            self.tool_options.set(ToolOptions { tool: Tool::Select, ..self.tool_options.get() });
         }
-        self.nudging.set(false);
-        if let (Some((_, item)), Some(size)) = (self.chosen_item(), self.size()) {
-            let mut style = self.style.get();
-            style.learn(&item, size);
-            self.style.set(style);
+        self.is_last_step_nudge.set(false);
+        if let (Some((_, item)), Some(picture_size)) = (self.chosen_item(), self.picture_size()) {
+            let mut options = self.tool_options.get();
+            options.copy_from(&item, picture_size);
+            self.tool_options.set(options);
         }
-        self.update();
-        self.organiser.announce(&self.spoken());
+        self.update_controls();
+        self.organiser.announce(&self.spoken_description());
     }
 
-    /// The chosen item, or the crop while it is sized, in words.
-    fn spoken(&self) -> String {
-        if let Some(shown) = self.crop_in_hand() {
-            return self.spoken_crop(shown);
+    /// The chosen item, or the crop while the Crop tool is chosen, in words for a screen reader.
+    fn spoken_description(&self) -> String {
+        if let Some(visible_area) = self.active_crop() {
+            return self.spoken_crop_description(visible_area);
         }
-        let Some((i, item)) = self.chosen_item() else { return t!("edit.spoken_none") };
-        let what = match &item {
-            Item::Hide { cover: Cover::Blur(_), .. } => t!("edit.a_blur"),
-            Item::Hide { cover: Cover::Solid(_), .. } => t!("edit.a_solid"),
+        let Some((index, item)) = self.chosen_item() else { return t!("edit.spoken_none") };
+        let item_name = match &item {
+            Item::HiddenArea { cover: Cover::Blur(_), .. } => t!("edit.a_blur"),
+            Item::HiddenArea { cover: Cover::Solid(_), .. } => t!("edit.a_solid"),
             Item::Text { text, .. } => t!("edit.a_text", text = text),
-            Item::Draw { .. } => t!("edit.a_drawing"),
+            Item::Freehand { .. } => t!("edit.a_drawing"),
             Item::Arrow { .. } => t!("edit.an_arrow"),
             Item::Shape { outline: Outline::Box(_), .. } => t!("edit.a_box"),
             Item::Shape { outline: Outline::Ellipse(_), .. } => t!("edit.an_ellipse"),
             Item::Shape { outline: Outline::Line(..), .. } => t!("edit.a_line"),
-            Item::Other(_) => return t!("edit.spoken_none"),
+            Item::ForeignSvg(_) => return t!("edit.spoken_none"),
         };
-        let own = self.own_items();
-        let index = own.iter().position(|o| *o == i).map_or(0, |n| n + 1);
-        let r = item.bounds().unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
-        let [width, height, x, y] = [r.w, r.h, r.x, r.y].map(f64::round);
+        let editable_indices = self.editable_item_indices();
+        let index = editable_indices
+            .iter()
+            .position(|editable_index| *editable_index == index)
+            .map_or(0, |position| position + 1);
+        let bounds = item.bounds().unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+        let [width, height, x, y] = [bounds.w, bounds.h, bounds.x, bounds.y].map(f64::round);
         t!(
             "edit.spoken",
-            what = what,
+            what = item_name,
             index = index,
-            count = own.len(),
+            count = editable_indices.len(),
             width = width,
             height = height,
             x = x,
@@ -395,371 +436,426 @@ impl Editor {
         )
     }
 
-    /// The places of the items that are Apertiph's to edit.
-    fn own_items(&self) -> Vec<usize> {
-        let open = self.open.borrow();
-        let items = open.as_ref().map_or(&[][..], |o| &o.history.now().items);
-        (0..items.len()).filter(|&i| !matches!(items[i], Item::Other(_))).collect()
+    /// The indices of the items that can be edited: all but another program's.
+    fn editable_item_indices(&self) -> Vec<usize> {
+        let borrowed = self.open_picture.borrow();
+        let items = borrowed.as_ref().map_or(&[][..], |open_picture| &open_picture.history.current().items);
+        (0..items.len()).filter(|&index| !matches!(items[index], Item::ForeignSvg(_))).collect()
     }
 
     /// Puts a new item on top.
-    fn push(self: &Rc<Self>, item: Item) {
-        let Some(mut edits) = self.now() else { return };
+    fn add_item(self: &Rc<Self>, item: Item) {
+        let Some(mut edits) = self.current_edits() else { return };
         edits.items.push(item);
-        self.change(edits, false);
+        self.change_edits(edits, false);
     }
 
-    /// The same, and chooses it.
-    fn add(self: &Rc<Self>, item: Item) {
-        self.push(item);
-        self.choose(self.now().and_then(|e| e.items.len().checked_sub(1)));
+    /// Puts a new item on top and chooses it.
+    fn add_and_choose_item(self: &Rc<Self>, item: Item) {
+        self.add_item(item);
+        self.choose_item(self.current_edits().and_then(|edits| edits.items.len().checked_sub(1)));
     }
 
-    /// `item` instead of the chosen one.
-    fn replace(self: &Rc<Self>, item: Item, nudge: bool) {
-        let (Some(i), Some(mut edits)) = (self.chosen.get(), self.now()) else { return };
-        if let Some(old) = edits.items.get_mut(i) {
-            *old = item;
-            self.change(edits, nudge);
+    /// Puts `item` in the place of the chosen one.
+    fn replace_chosen_item(self: &Rc<Self>, item: Item, is_nudge: bool) {
+        let (Some(index), Some(mut edits)) = (self.chosen_index.get(), self.current_edits()) else { return };
+        if let Some(old_item) = edits.items.get_mut(index) {
+            *old_item = item;
+            self.change_edits(edits, is_nudge);
         }
     }
 
-    fn delete(self: &Rc<Self>) {
-        if self.crop_in_hand().is_some() {
+    fn delete_chosen(self: &Rc<Self>) {
+        if self.active_crop().is_some() {
             return self.remove_crop();
         }
-        let (Some((i, _)), Some(mut edits)) = (self.chosen_item(), self.now()) else { return };
-        edits.items.remove(i);
-        self.change(edits, false);
-        self.choose(None);
+        let (Some((index, _)), Some(mut edits)) = (self.chosen_item(), self.current_edits()) else { return };
+        edits.items.remove(index);
+        self.change_edits(edits, false);
+        self.choose_item(None);
     }
 
-    fn choose_next(&self) {
-        let own = self.own_items();
-        let next = own.iter().copied().find(|i| self.chosen.get().is_none_or(|now| *i > now));
-        if let Some(next) = next.or(own.first().copied()) {
-            self.choose(Some(next));
+    fn choose_next_item(&self) {
+        let editable_indices = self.editable_item_indices();
+        let next_index = editable_indices
+            .iter()
+            .copied()
+            .find(|index| self.chosen_index.get().is_none_or(|chosen_index| *index > chosen_index));
+        if let Some(next_index) = next_index.or(editable_indices.first().copied()) {
+            self.choose_item(Some(next_index));
         }
     }
 
-    /// The tool in hand, for the next item.
-    fn take_tool(&self, tool: Tool) {
-        self.style.set(Style { tool, ..self.style.get() });
-        self.choose(None);
-        // Its keys (Return: one in the middle) work from there.
+    /// Chooses the tool that makes the next item.
+    fn choose_tool(&self, tool: Tool) {
+        self.tool_options.set(ToolOptions { tool, ..self.tool_options.get() });
+        self.choose_item(None);
+        // The tool's keys work from the canvas, such as Return, which puts a new item in the middle.
         self.widgets.canvas.grab_focus();
     }
 
-    /// A choice in the bar: for the chosen item, and the next ones.
-    fn set_style(self: &Rc<Self>, what: &str, to: &str) {
-        let Some(size) = self.size() else { return };
-        let mut style = self.style.get();
-        let mut chosen = self.chosen_item().map(|(_, item)| item);
-        style.set(what, to, chosen.as_mut(), size);
-        self.style.set(style);
-        if what == "crop-shape" {
-            self.cut_crop();
+    /// A choice in the bar, such as a colour: for the chosen item and the ones made after it.
+    fn set_tool_option(self: &Rc<Self>, option: &str, choice: &str) {
+        let Some(picture_size) = self.picture_size() else { return };
+        let mut options = self.tool_options.get();
+        let mut chosen_item = self.chosen_item().map(|(_, item)| item);
+        options.set_option(option, choice, chosen_item.as_mut(), picture_size);
+        self.tool_options.set(options);
+        if option == "crop-shape" {
+            self.cut_crop_to_shape();
         }
-        if let Some(item) = chosen {
-            self.replace(item, false);
+        if let Some(item) = chosen_item {
+            self.replace_chosen_item(item, false);
         }
-        self.update();
+        self.update_controls();
     }
 
-    /// Return: writes in the chosen text, or puts what the tool makes in the middle, for those who
-    /// don't drag it there.
-    fn put(self: &Rc<Self>) {
-        if self.write_chosen() {
+    /// Return: opens the chosen text for writing, or else puts what the tool makes in the middle of the
+    /// picture, for those who don't use a pointer.
+    fn place_in_middle(self: &Rc<Self>) {
+        if self.write_in_chosen_text() {
             return;
         }
-        let (Some(size), style) = (self.size(), self.style.get()) else { return };
-        if style.tool == Tool::Crop {
-            return self.crop_in_the_middle();
+        let (Some(picture_size), options) = (self.picture_size(), self.tool_options.get()) else { return };
+        if options.tool == Tool::Crop {
+            return self.crop_to_middle_half();
         }
-        let (w, h) = (f64::from(size.0), f64::from(size.1));
-        if style.tool == Tool::Text {
-            return self.write(None, style.text(Point::new(w * 0.375, h / 2.0), size));
+        let (w, h) = (f64::from(picture_size.0), f64::from(picture_size.1));
+        if options.tool == Tool::Text {
+            return self
+                .open_text_field(None, options.new_text(Point::new(w * 0.375, h / 2.0), picture_size));
         }
-        let (across, down) = ((w / 4.0).round().max(1.0), (h / 4.0).round().max(1.0));
-        let a = Point::new(((w - across) / 2.0).round(), ((h - down) / 2.0).round());
-        if let Some(item) = style.item(a, Point::new(a.x + across, a.y + down), size) {
-            self.add(item);
+        let (item_width, item_height) = ((w / 4.0).round().max(1.0), (h / 4.0).round().max(1.0));
+        let top_left = Point::new(((w - item_width) / 2.0).round(), ((h - item_height) / 2.0).round());
+        if let Some(item) = options.new_item(
+            top_left,
+            Point::new(top_left.x + item_width, top_left.y + item_height),
+            picture_size,
+        ) {
+            self.add_and_choose_item(item);
         }
     }
 
     /// Takes all edits away, also ones that can't be used.
-    fn remove_all(self: &Rc<Self>) {
-        let size = {
-            let mut open = self.open.borrow_mut();
-            let Some(o) = open.as_mut() else { return };
-            o.removed |= std::mem::take(&mut o.unusable);
-            o.history.now().size
+    fn remove_all_edits(self: &Rc<Self>) {
+        let picture_size = {
+            let mut borrowed = self.open_picture.borrow_mut();
+            let Some(open_picture) = borrowed.as_mut() else { return };
+            open_picture.must_remove_unusable_edits |= std::mem::take(&mut open_picture.has_unusable_edits);
+            open_picture.history.current().picture_size
         };
-        self.chosen.set(None);
-        self.change(Edits::new(size), false);
-        self.update();
+        self.chosen_index.set(None);
+        self.change_edits(Edits::new(picture_size), false);
+        self.update_controls();
     }
 
     // --- showing -------------------------------------------------------------------------
 
-    /// The picture's size.
-    fn size(&self) -> Option<(u32, u32)> {
-        self.open.borrow().as_ref().map(|o| o.history.now().size)
+    /// The size of the open picture, in pixels; None while nothing is open.
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        self.open_picture.borrow().as_ref().map(|open_picture| open_picture.history.current().picture_size)
     }
 
-    /// The edits as they are now.
-    fn show_now(self: &Rc<Self>) {
-        if let Some(now) = self.now() {
-            self.stop_timer();
-            self.previewing.set(false);
-            self.widgets.canvas.set_live(None);
-            self.show_drawing(&now);
-            self.cover();
+    /// Shows the edits as they are now, and ends a preview.
+    fn show_current_edits(self: &Rc<Self>) {
+        if let Some(edits) = self.current_edits() {
+            self.stop_show_edits_timer();
+            self.is_previewing.set(false);
+            self.widgets.canvas.set_preview_drawing(None);
+            self.show_overlay(&edits);
+            self.update_hidden_areas();
         }
     }
 
-    /// The same, if what shows is something else.
+    /// If a preview is showing, ends it and shows the edits as they are now.
     fn end_preview(self: &Rc<Self>) {
-        if self.previewing.get() {
-            self.show_now();
-            self.update();
+        if self.is_previewing.get() {
+            self.show_current_edits();
+            self.update_controls();
         }
     }
 
-    /// What lies on top of the picture.
-    fn show_drawing(&self, edits: &Edits) {
-        match edits.drawing() {
+    /// Shows the items that lie on top of the picture.
+    fn show_overlay(&self, edits: &Edits) {
+        match edits.overlay_drawing() {
             Ok(drawing) => self.widgets.canvas.set_drawing(drawing),
-            Err(e) => self.organiser.tell(&e.to_string()),
+            Err(e) => self.organiser.tell_user(&e.to_string()),
         }
     }
 
-    /// `item` as it would be at that place (None: a new one), while it is dragged, written or moved
-    /// by the keys: above all others meanwhile, which needn't be drawn again. What is hidden shows
-    /// only as its frame.
-    fn preview(&self, place: Option<usize>, item: &Item) {
-        self.frame(Some(item));
-        let first = !self.previewing.replace(true);
-        let Some(mut edits) = self.now().filter(|_| !matches!(item, Item::Hide { .. })) else { return };
-        if first && place.is_some_and(|i| i < edits.items.len()) {
-            place.map(|i| edits.items.remove(i));
-            self.show_drawing(&edits);
+    /// Shows `item` as it is so far, while it is dragged, written or moved by the keys. `index`: the item
+    /// that it replaces; None: a new one. It lies above all the others meanwhile, so that they needn't be
+    /// drawn again. A hidden area shows only as its frame.
+    fn preview_item(&self, index: Option<usize>, item: &Item) {
+        self.show_resize_outline(Some(item));
+        let is_first_preview = !self.is_previewing.replace(true);
+        let Some(mut edits) = self.current_edits().filter(|_| !matches!(item, Item::HiddenArea { .. }))
+        else {
+            return;
+        };
+        if is_first_preview && index.is_some_and(|index| index < edits.items.len()) {
+            index.map(|index| edits.items.remove(index));
+            self.show_overlay(&edits);
         }
         edits.items = vec![item.clone()];
-        match edits.drawing() {
-            Ok(drawing) => self.widgets.canvas.set_live(drawing),
-            Err(e) => self.organiser.tell(&e.to_string()),
+        match edits.overlay_drawing() {
+            Ok(drawing) => self.widgets.canvas.set_preview_drawing(drawing),
+            Err(e) => self.organiser.tell_user(&e.to_string()),
         }
     }
 
-    /// Shows the edits once the keys rest a moment.
-    fn show_soon(self: &Rc<Self>) {
-        self.stop_timer();
+    /// Shows the edits once no key has moved anything for a moment.
+    fn show_edits_after_last_nudge(self: &Rc<Self>) {
+        self.stop_show_edits_timer();
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
-            let Some(e) = weak.upgrade() else { return };
-            e.show_timer.take();
-            if e.nudged.take() {
-                e.organiser.announce(&e.spoken());
+        let timer_id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            let Some(editor) = weak.upgrade() else { return };
+            editor.show_edits_timer.take();
+            if editor.has_unannounced_nudge.take() {
+                editor.organiser.announce(&editor.spoken_description());
             }
-            // Else it shows them itself in the end.
-            if !e.dragging.get() && e.writing.borrow().is_none() {
-                e.show_now();
+            // A drag, or the writing of a text, shows the edits itself when it ends.
+            if !editor.is_dragging.get() && editor.text_being_written.borrow().is_none() {
+                editor.show_current_edits();
             }
         });
-        *self.show_timer.borrow_mut() = Some(id);
+        *self.show_edits_timer.borrow_mut() = Some(timer_id);
     }
 
-    fn stop_timer(&self) {
-        self.nudged.set(false);
-        if let Some(id) = self.show_timer.take() {
-            id.remove();
+    fn stop_show_edits_timer(&self) {
+        self.has_unannounced_nudge.set(false);
+        if let Some(timer_id) = self.show_edits_timer.take() {
+            timer_id.remove();
         }
     }
 
-    /// Hides what is to be hidden in the picture shown, if that has changed.
-    fn cover(self: &Rc<Self>) {
-        let Some(mut edits) = self.now() else { return };
-        edits.items.retain(|i| matches!(i, Item::Hide { .. }));
-        if self.covered.borrow().as_ref() == Some(&edits.items) {
+    /// Covers the hidden areas in the picture on the canvas, if they have changed.
+    fn update_hidden_areas(self: &Rc<Self>) {
+        let Some(mut edits) = self.current_edits() else { return };
+        edits.items.retain(|item| matches!(item, Item::HiddenArea { .. }));
+        if self.canvas_hidden_areas.borrow().as_ref() == Some(&edits.items) {
             return;
         }
-        *self.covered.borrow_mut() = Some(edits.items);
-        self.shown.set(self.shown.get() + 1);
-        self.put_covers();
+        *self.canvas_hidden_areas.borrow_mut() = Some(edits.items);
+        self.display_version.set(self.display_version.get() + 1);
+        self.cover_hidden_areas();
     }
 
-    /// Off the main thread, one at a time, then the latest.
-    fn put_covers(self: &Rc<Self>) {
-        let (Some(covers), Some((original, plain))) = (
-            self.covered.borrow().clone(),
-            self.open.borrow().as_ref().map(|o| (o.original.clone(), o.plain.clone())),
+    /// Covers `canvas_hidden_areas` in the picture, off the main thread. Only one thread does this at a time.
+    /// If they have changed when it is done, it is done again with the latest.
+    fn cover_hidden_areas(self: &Rc<Self>) {
+        let (Some(hidden_areas), Some((original_image, original_texture))) = (
+            self.canvas_hidden_areas.borrow().clone(),
+            self.open_picture.borrow().as_ref().map(|open_picture| {
+                (open_picture.original_image.clone(), open_picture.original_texture.clone())
+            }),
         ) else {
             return;
         };
-        if covers.is_empty() {
-            return self.show(&plain);
+        if hidden_areas.is_empty() {
+            return self.show_texture(&original_texture);
         }
-        if self.covering.replace(true) {
+        if self.is_covering_hidden_areas.replace(true) {
             return;
         }
-        let shown = self.shown.get();
-        let mut edits = Edits::new(original.dimensions());
-        edits.items = covers;
+        let version = self.display_version.get();
+        let mut edits = Edits::new(original_image.dimensions());
+        edits.items = hidden_areas;
         let (weak, screen) = (Rc::downgrade(self), screen_size());
         glib::spawn_future_local(async move {
-            let covered = gio::spawn_blocking(move || {
-                let mut picture = (*original).clone();
-                edits.cover(&mut picture);
-                texture_for(&Arc::new(picture), screen)
+            let covering_result = gio::spawn_blocking(move || {
+                let mut image = (*original_image).clone();
+                edits.cover_hidden_areas(&mut image);
+                texture_for(&Arc::new(image), screen)
             })
             .await;
-            let Some(e) = weak.upgrade() else { return };
-            e.covering.set(false);
-            if e.shown.get() != shown {
-                return e.put_covers(); // changed since
+            let Some(editor) = weak.upgrade() else { return };
+            editor.is_covering_hidden_areas.set(false);
+            if editor.display_version.get() != version {
+                return editor.cover_hidden_areas(); // changed since
             }
-            match covered {
-                Ok(texture) => e.show(&texture),
+            match covering_result {
+                Ok(texture) => editor.show_texture(&texture),
                 Err(_) => {
                     // The covers from before would say more is hidden than is.
-                    *e.covered.borrow_mut() = None;
-                    e.show(&plain);
-                    e.organiser.tell(&t!("error.stumbled"));
+                    *editor.canvas_hidden_areas.borrow_mut() = None;
+                    editor.show_texture(&original_texture);
+                    editor.organiser.tell_user(&t!("error.stumbled"));
                 }
             }
         });
     }
 
-    fn show(&self, texture: &gdk::Texture) {
-        let w = &self.widgets;
-        if let Some(size) = self.size() {
-            w.canvas.set_fitted(texture, size);
+    fn show_texture(&self, texture: &gdk::Texture) {
+        let widgets = &self.widgets;
+        if let Some(picture_size) = self.picture_size() {
+            widgets.canvas.set_fitted_texture(texture, picture_size);
         }
-        if w.stack.visible_child_name().as_deref() != Some("picture") {
-            w.stack.set_visible_child_name("picture");
-            w.canvas.grab_focus();
+        if widgets.stack.visible_child_name().as_deref() != Some("picture") {
+            widgets.stack.set_visible_child_name("picture");
+            widgets.canvas.grab_focus();
         }
     }
 
     /// The frame around `item`, or none.
-    fn frame(&self, item: Option<&Item>) {
-        let around = item.filter(|i| !i.is_line()).and_then(Item::bounds);
+    fn show_resize_outline(&self, item: Option<&Item>) {
+        let bounds = item.filter(|item| !item.is_line()).and_then(Item::bounds);
         let handles = item.map(Item::handles).unwrap_or_default();
-        self.widgets.canvas.set_frame(Frame {
-            around: around.map(|r| graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)),
-            handles: handles.iter().map(|p| graphene::Point::new(p.x as f32, p.y as f32)).collect(),
+        self.widgets.canvas.set_resize_outline(ResizeOutline {
+            area: bounds
+                .map(|rect| graphene::Rect::new(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32)),
+            handles: handles
+                .iter()
+                .map(|point| graphene::Point::new(point.x as f32, point.y as f32))
+                .collect(),
         });
     }
 
-    /// Only what can be done now shows.
-    fn update(&self) {
-        let chosen = self.chosen_item().map(|(_, item)| item);
-        let (writing, style) = (self.writing.borrow().is_some(), self.style.get());
-        if !writing {
-            self.frame(chosen.as_ref());
+    /// Brings the frame, the crop, the actions and the buttons up to date. Only what can be done now
+    /// shows.
+    fn update_controls(&self) {
+        let chosen_item = self.chosen_item().map(|(_, item)| item);
+        let (is_writing_text, options) =
+            (self.text_being_written.borrow().is_some(), self.tool_options.get());
+        if !is_writing_text {
+            self.show_resize_outline(chosen_item.as_ref());
         }
         self.show_crop();
-        self.widgets.canvas.update_property(&[gtk::accessible::Property::Description(&self.spoken())]);
-        let open = self.open.borrow();
-        let o = open.as_ref();
-        let history = o.map(|o| &o.history);
-        let in_library = o.is_some_and(|o| o.in_library);
-        let edited = history.is_some_and(|h| !h.now().is_empty());
-        let removable = edited || o.is_some_and(|o| o.unusable);
-        if !edited {
-            self.widgets.leave_save();
+        self.widgets
+            .canvas
+            .update_property(&[gtk::accessible::Property::Description(&self.spoken_description())]);
+        let borrowed = self.open_picture.borrow();
+        let open_picture = borrowed.as_ref();
+        let history = open_picture.map(|open_picture| &open_picture.history);
+        let is_in_library = open_picture.is_some_and(|open_picture| open_picture.is_in_library);
+        let has_edits = history.is_some_and(|history| !history.current().is_empty());
+        let has_removable_edits =
+            has_edits || open_picture.is_some_and(|open_picture| open_picture.has_unusable_edits);
+        if !has_edits {
+            self.widgets.move_focus_from_save();
         }
         // Not while writing, which has its own keys.
-        let on = |name: &str, on: bool| ui::enable(&self.actions, name, on && !writing);
-        on("undo", history.is_some_and(History::can_undo));
-        on("redo", history.is_some_and(History::can_redo));
-        let is_cropped = history.is_some_and(|h| h.now().crop.is_some());
-        let is_cropping = style.tool == Tool::Crop;
-        on("delete", chosen.is_some() || is_cropping && is_cropped);
-        let makes = !matches!(style.tool, Tool::Select | Tool::Draw) && !(is_cropping && is_cropped);
-        on("put", o.is_some() && (makes || matches!(chosen, Some(Item::Text { .. }))));
-        for (tool, _) in tools::TOOLS {
-            on(tool, o.is_some());
+        let set_enabled = |name: &str, is_possible: bool| {
+            ui::set_action_enabled(&self.actions, name, is_possible && !is_writing_text)
+        };
+        set_enabled("undo", history.is_some_and(History::can_undo));
+        set_enabled("redo", history.is_some_and(History::can_redo));
+        let is_cropped = history.is_some_and(|history| history.current().crop.is_some());
+        let is_cropping = options.tool == Tool::Crop;
+        set_enabled("delete", chosen_item.is_some() || is_cropping && is_cropped);
+        let can_place_item =
+            !matches!(options.tool, Tool::Select | Tool::Draw) && !(is_cropping && is_cropped);
+        set_enabled(
+            "put",
+            open_picture.is_some() && (can_place_item || matches!(chosen_item, Some(Item::Text { .. }))),
+        );
+        for (tool_name, _) in tools::TOOLS {
+            set_enabled(tool_name, open_picture.is_some());
         }
-        on("next", !self.own_items().is_empty());
-        on("save-copy", edited);
-        on("remove", removable);
-        on("done", in_library);
-        for (what, now) in style.names() {
-            self.actions.change_action_state(what, &now.to_variant());
+        set_enabled("next", !self.editable_item_indices().is_empty());
+        set_enabled("save-copy", has_edits);
+        set_enabled("remove", has_removable_edits);
+        set_enabled("done", is_in_library);
+        for (option, choice) in options.chosen_names() {
+            self.actions.change_action_state(option, &choice.to_variant());
         }
         // The chosen item's choices, else the tool's.
-        self.widgets.show_choices(o.map(|_| chosen.as_ref().map_or(style.tool, tools::tool_for)));
-        self.widgets.update(build::Showing { open: o.is_some(), in_library, edited, removable });
+        self.widgets
+            .show_choices(open_picture.map(|_| chosen_item.as_ref().map_or(options.tool, tools::tool_for)));
+        self.widgets.update(build::PageState {
+            is_open: open_picture.is_some(),
+            is_in_library,
+            has_edits,
+            has_removable_edits,
+        });
     }
 
     // --- leaving -------------------------------------------------------------------------
 
-    pub fn unfinished(&self) -> bool {
-        let writing = self.writing.borrow().is_some();
-        self.showing() && (writing || self.open.borrow().as_ref().is_some_and(Open::unfinished))
+    pub fn has_unfinished_edits(&self) -> bool {
+        let is_writing_text = self.text_being_written.borrow().is_some();
+        self.is_page_showing()
+            && (is_writing_text
+                || self.open_picture.borrow().as_ref().is_some_and(OpenPicture::has_unfinished_edits))
     }
 
-    /// Keeps the edits in the library, off the main thread, those made meanwhile too, and leaves the
-    /// page; then `then` is told whether it was left. (If they couldn't be kept, that was said.)
-    fn keep_and_leave(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
-        let (path, edits, original, kept) = {
-            let mut open = self.open.borrow_mut();
-            let Some(o) = open.as_mut() else { return then(!self.showing()) };
-            if o.keeping {
-                return then(false); // the one before leaves the page
+    /// Keeps the edits in the library, off the main thread, and leaves the page. Edits made while it is
+    /// at work are kept too. Then calls `then` with whether the page was left. (If the edits couldn't be
+    /// kept, the user was told.)
+    fn keep_edits_and_leave(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
+        let (path, saved_edits, weak_original_image, kept_edits) = {
+            let mut borrowed = self.open_picture.borrow_mut();
+            let Some(open_picture) = borrowed.as_mut() else { return then(!self.is_page_showing()) };
+            if open_picture.is_keeping_edits {
+                return then(false); // the call before this one leaves the page
             }
-            let now = o.history.now().clone();
-            if now == o.kept && !o.outdated && !o.removed {
-                drop(open);
-                self.nav.pop();
+            let current_edits = open_picture.history.current().clone();
+            if current_edits == open_picture.library_edits
+                && !open_picture.are_library_edits_outdated
+                && !open_picture.must_remove_unusable_edits
+            {
+                drop(borrowed);
+                self.navigation_view.pop();
                 return then(true);
             }
-            o.keeping = true;
-            let saved = SavedEdits { svg: now.to_svg(None), fingerprint: o.fingerprint.clone() };
-            (o.path.clone(), (!now.is_empty()).then_some(saved), Arc::downgrade(&o.original), now)
+            open_picture.is_keeping_edits = true;
+            let saved_edits =
+                SavedEdits { svg: current_edits.to_svg(None), fingerprint: open_picture.fingerprint.clone() };
+            (
+                open_picture.path.clone(),
+                (!current_edits.is_empty()).then_some(saved_edits),
+                Arc::downgrade(&open_picture.original_image),
+                current_edits,
+            )
         };
         let weak = Rc::downgrade(self);
-        self.organiser.keep_edits(&path, edits, move |is_kept| {
-            let Some(e) = weak.upgrade() else { return then(is_kept) };
+        self.organiser.save_edits(&path, saved_edits, move |is_kept| {
+            let Some(editor) = weak.upgrade() else { return then(is_kept) };
             {
-                let mut open = e.open.borrow_mut();
-                // The page may have been left meanwhile, and show another picture now: not for that one.
-                let same = open.as_mut().filter(|o| Arc::as_ptr(&o.original) == original.as_ptr());
-                let Some(o) = same else {
-                    drop(open);
-                    return then(!e.showing());
+                let mut borrowed = editor.open_picture.borrow_mut();
+                // The page may have been left meanwhile, and may show another picture now. That one
+                // isn't touched.
+                let same_picture = borrowed.as_mut().filter(|open_picture| {
+                    Arc::as_ptr(&open_picture.original_image) == weak_original_image.as_ptr()
+                });
+                let Some(open_picture) = same_picture else {
+                    drop(borrowed);
+                    return then(!editor.is_page_showing());
                 };
-                o.keeping = false;
+                open_picture.is_keeping_edits = false;
                 if is_kept {
-                    (o.kept, o.outdated, o.removed) = (kept, false, false);
+                    (
+                        open_picture.library_edits,
+                        open_picture.are_library_edits_outdated,
+                        open_picture.must_remove_unusable_edits,
+                    ) = (kept_edits, false, false);
                 }
             }
-            if is_kept { e.keep_and_leave(then) } else { then(false) }
+            if is_kept { editor.keep_edits_and_leave(then) } else { then(false) }
         });
     }
 
-    fn done(self: &Rc<Self>) {
-        self.keep_and_leave(|_| {});
+    fn finish_editing(self: &Rc<Self>) {
+        self.keep_edits_and_leave(|_| {});
     }
 
-    /// Leaves the page, asking first if edits would be lost; then `then` is told whether it was
-    /// left. At once if it isn't up.
-    pub fn finish_first(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
-        if !self.showing() {
+    /// Leaves the page, but asks first if edits would be lost. Then calls `then` with whether the page
+    /// was left: at once, with true, if it wasn't showing.
+    pub fn ask_and_leave(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
+        if !self.is_page_showing() {
             return then(true);
         }
-        self.finish_writing();
-        if !self.unfinished() {
-            self.nav.pop();
+        self.finish_text();
+        if !self.has_unfinished_edits() {
+            self.navigation_view.pop();
             return then(true);
         }
-        if self.asking.replace(true) {
+        if self.is_question_open.replace(true) {
             return then(false);
         }
-        let in_library = self.open.borrow().as_ref().is_some_and(|o| o.in_library);
-        let (title, body) = if in_library {
+        let is_in_library =
+            self.open_picture.borrow().as_ref().is_some_and(|open_picture| open_picture.is_in_library);
+        let (title, body) = if is_in_library {
             (t!("edit.leave_title"), t!("edit.leave_body_keep"))
         } else {
             (t!("edit.leave_title_copy"), t!("edit.leave_body_copy"))
@@ -769,150 +865,161 @@ impl Editor {
         dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("stay"));
         dialog.set_close_response("stay");
-        if in_library {
+        if is_in_library {
             dialog.add_response("keep", &t!("edit.keep"));
             dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
             dialog.set_default_response(Some("keep"));
         }
-        ui::whole_buttons(&dialog);
-        let e = self.clone();
+        ui::wrap_button_labels(&dialog);
+        let editor = self.clone();
         glib::spawn_future_local(async move {
-            let answer = dialog.choose_future(Some(&e.window)).await;
-            e.asking.set(false);
-            let end = {
-                let e = e.clone();
-                move |left: bool| {
-                    if !left && e.showing() {
-                        e.widgets.canvas.grab_focus();
+            let answer = dialog.choose_future(Some(&editor.window)).await;
+            editor.is_question_open.set(false);
+            let finish_leaving = {
+                let editor = editor.clone();
+                move |was_left: bool| {
+                    if !was_left && editor.is_page_showing() {
+                        editor.widgets.canvas.grab_focus();
                     }
-                    then(left);
+                    then(was_left);
                 }
             };
             match answer.as_str() {
-                "keep" => e.keep_and_leave(end),
+                "keep" => editor.keep_edits_and_leave(finish_leaving),
                 "discard" => {
-                    if e.showing() {
-                        e.nav.pop();
+                    if editor.is_page_showing() {
+                        editor.navigation_view.pop();
                     }
-                    end(true);
+                    finish_leaving(true);
                 }
-                _ => end(false),
+                _ => finish_leaving(false),
             }
         });
     }
 
-    /// The same, but `then` runs only if the page was left.
-    pub fn leave_then(self: &Rc<Self>, then: impl FnOnce() + 'static) {
-        self.finish_first(|left| {
-            if left {
+    /// As `ask_and_leave`, but calls `then` only if the page was left.
+    pub fn leave_and_then(self: &Rc<Self>, then: impl FnOnce() + 'static) {
+        self.ask_and_leave(|was_left| {
+            if was_left {
                 then();
             }
         });
     }
 
-    /// The page was left: the picture is let go of, with all that was about it. (The looks chosen for
-    /// what is drawn stay for the next one.)
-    pub fn leave(&self) {
-        self.shown.set(self.shown.get() + 1);
-        self.stop_timer();
-        if let Some(popover) = self.writing.take().map(|w| w.popover) {
+    /// For when the page has been left: frees the picture, and forgets all that belonged to it. (The
+    /// chosen colour, size and the like stay for the next picture.)
+    pub fn release_picture(&self) {
+        self.display_version.set(self.display_version.get() + 1);
+        self.stop_show_edits_timer();
+        if let Some(popover) =
+            self.text_being_written.take().map(|text_being_written| text_being_written.popover)
+        {
             popover.unparent();
         }
-        *self.open.borrow_mut() = None;
-        *self.covered.borrow_mut() = None;
-        self.chosen.set(None);
+        *self.open_picture.borrow_mut() = None;
+        *self.canvas_hidden_areas.borrow_mut() = None;
+        self.chosen_index.set(None);
         self.widgets.canvas.set_texture(None);
         self.widgets.canvas.set_drawing(None);
-        self.widgets.canvas.set_live(None);
-        self.widgets.canvas.set_cropped_to(None);
-        self.drag.take();
-        self.dragging.set(false);
-        self.previewing.set(false);
-        self.cut_from.set(None);
-        self.nudging.set(false);
-        let Style { tool, crop_shape, .. } = Style::default();
-        self.style.set(Style { tool, crop_shape, ..self.style.get() });
-        self.frame(None);
+        self.widgets.canvas.set_preview_drawing(None);
+        self.widgets.canvas.set_crop_area(None);
+        self.drag_action.take();
+        self.is_dragging.set(false);
+        self.is_previewing.set(false);
+        self.crop_before_shape.set(None);
+        self.is_last_step_nudge.set(false);
+        let ToolOptions { tool, crop_shape, .. } = ToolOptions::default();
+        self.tool_options.set(ToolOptions { tool, crop_shape, ..self.tool_options.get() });
+        self.show_resize_outline(None);
     }
 
     // --- a copy --------------------------------------------------------------------------
 
-    fn save_copy(self: &Rc<Self>) {
+    fn ask_where_to_save_copy(self: &Rc<Self>) {
         let Some(copy) = self.copy_to_save() else { return };
         let path = &copy.path;
         let stem = apertiph_core::fsx::stem_of(path);
-        let ending = edits::copy_ending(path);
-        let name = format!("{}.{ending}", t!("edit.copy_name", name = stem));
+        let extension = edits::copy_extension(path);
+        let suggested_name = format!("{}.{extension}", t!("edit.copy_name", name = stem));
         let dialog = gtk::FileDialog::builder()
             .title(t!("edit.save_title"))
             .modal(true)
-            .initial_file(&gio::File::for_path(path.with_file_name(name)))
+            .initial_file(&gio::File::for_path(path.with_file_name(suggested_name)))
             .build();
-        let e = self.clone();
+        let editor = self.clone();
         glib::spawn_future_local(async move {
-            if let Some(to) = dialog.save_future(Some(&e.window)).await.ok().and_then(|f| f.path()) {
-                e.save_copy_as(copy, to);
+            if let Some(copy_path) =
+                dialog.save_future(Some(&editor.window)).await.ok().and_then(|file| file.path())
+            {
+                editor.save_copy_as(copy, copy_path);
             }
         });
     }
 
     /// The picture and its edits as they are now.
     pub fn copy_to_save(&self) -> Option<CopyToSave> {
-        self.open.borrow().as_ref().map(|o| CopyToSave {
-            path: o.path.clone(),
-            original: o.original.clone(),
-            colours: o.colours.clone(),
-            edits: o.history.now().clone(),
+        self.open_picture.borrow().as_ref().map(|open_picture| CopyToSave {
+            path: open_picture.path.clone(),
+            original_image: open_picture.original_image.clone(),
+            colour_profile: open_picture.colour_profile.clone(),
+            edits: open_picture.history.current().clone(),
         })
     }
 
-    pub fn save_copy_as(self: &Rc<Self>, copy: CopyToSave, to: PathBuf) {
-        let CopyToSave { path, original, colours, edits } = copy;
-        if same_file(&path, &to) {
-            return self.organiser.tell(&t!("edit.same_file"));
+    pub fn save_copy_as(self: &Rc<Self>, copy: CopyToSave, copy_path: PathBuf) {
+        let CopyToSave { path, original_image, colour_profile, edits } = copy;
+        if is_same_file(&path, &copy_path) {
+            return self.organiser.tell_user(&t!("edit.same_file"));
         }
-        let e = self.clone();
+        let editor = self.clone();
         self.organiser.run_to_end(|organiser| async move {
-            let (target, drawn) = (to.clone(), edits.clone());
-            let done = gio::spawn_blocking(move || save_drawn((*original).clone(), colours, &drawn, &target))
-                .await
-                .unwrap_or_else(|_| Err(t!("error.stumbled")));
-            let name = name_of(&to);
-            match done {
+            let (target, edits_to_draw) = (copy_path.clone(), edits.clone());
+            let save_result = gio::spawn_blocking(move || {
+                save_with_edits((*original_image).clone(), colour_profile, &edits_to_draw, &target)
+            })
+            .await
+            .unwrap_or_else(|_| Err(t!("error.stumbled")));
+            let name = name_of(&copy_path);
+            match save_result {
                 Ok(()) => {
-                    organiser.tell(&t!("edit.saved", name = name));
-                    if let Some(o) = e.open.borrow_mut().as_mut().filter(|o| o.path == path) {
-                        o.copied = Some(edits);
+                    organiser.tell_user(&t!("edit.saved", name = name));
+                    if let Some(open_picture) = editor
+                        .open_picture
+                        .borrow_mut()
+                        .as_mut()
+                        .filter(|open_picture| open_picture.path == path)
+                    {
+                        open_picture.last_copied_edits = Some(edits);
                     }
                 }
-                Err(error) => organiser.tell(&t!("error.file", name = name, error = error)),
+                Err(error) => organiser.tell_user(&t!("error.file", name = name, error = error)),
             }
         });
     }
 }
 
-/// The picture for a screen of `screen` pixels: a large one no larger than it shows there, which takes
-/// GTK a fraction of the time to draw.
-fn texture_for(picture: &Arc<RgbaImage>, screen: (u32, u32)) -> gdk::Texture {
-    match fitted(picture.dimensions(), picture.as_raw(), screen) {
+/// A texture of `image` for a screen of `screen` pixels. A large picture is made no larger than it shows
+/// there: GTK then draws it in a fraction of the time.
+fn texture_for(image: &Arc<RgbaImage>, screen: (u32, u32)) -> gdk::Texture {
+    match make_fitted(image.dimensions(), image.as_raw(), screen) {
         Some(smaller) => ui::texture(smaller),
-        None => ui::texture(picture.clone()),
+        None => ui::texture(image.clone()),
     }
 }
 
 /// The picture with its edits, in a file of its own.
-fn save_drawn(
-    mut picture: RgbaImage,
-    colours: Option<ColourProfile>,
+fn save_with_edits(
+    mut image: RgbaImage,
+    colour_profile: Option<ColourProfile>,
     edits: &Edits,
-    to: &Path,
+    target: &Path,
 ) -> Result<(), String> {
-    if let Some(colours) = colours {
-        colours.convert_to_srgb(&mut picture);
+    if let Some(colour_profile) = colour_profile {
+        colour_profile.convert_to_srgb(&mut image);
     }
-    edits::save(&edits.draw(picture).map_err(|e| e.to_string())?, to)
+    edits::save_copy(&edits.draw_on(image).map_err(|e| e.to_string())?, target)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+fn is_same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }

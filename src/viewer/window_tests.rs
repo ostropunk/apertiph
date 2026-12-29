@@ -1,13 +1,13 @@
-//! What the viewer's tests in a window share (see `testutil::in_a_window`).
+//! What the viewer's window tests share (see `testutil::in_a_window`), and tests of its file list.
 
 use super::*;
 use crate::testutil::{TempDir, in_a_window};
 
 /// A viewer showing the first of `count` pictures made in `folder`.
-pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Viewer>, Vec<PathBuf>) {
+pub async fn open_viewer(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Viewer>, Vec<PathBuf>) {
     let files: Vec<PathBuf> = (0..count).map(|i| folder.join(format!("p{i}.png"))).collect();
-    for f in &files {
-        image::RgbImage::new(30, 20).save(f).unwrap();
+    for path in &files {
+        image::RgbImage::new(30, 20).save(path).unwrap();
     }
     let (toasts, nav) = (adw::ToastOverlay::new(), adw::NavigationView::new());
     toasts.set_child(Some(&nav));
@@ -24,7 +24,7 @@ pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Vi
     viewer.open_list(files.clone(), 0);
     window.present();
     for _ in 0..200 {
-        if viewer.displayed.get() == viewer.shown.get() {
+        if viewer.on_screen_showing_id.get() == viewer.showing_id.get() {
             break;
         }
         glib::timeout_future(Duration::from_millis(20)).await;
@@ -32,29 +32,31 @@ pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Vi
     (viewer, files)
 }
 
-/// Thousands of files renamed or deleted, with the list still open: each is looked up, not looked for.
+/// Thousands of files are renamed or deleted while the list is open. It must not take long: each file is
+/// found through a map, without searching the list.
 #[test]
 fn window_viewer_many_files_change_in_no_time() {
     let folder = TempDir::new("many");
     in_a_window(async move |app| {
-        let (v, shown) = open(app, folder.path(), 1).await;
-        let named = |name: &str, i: usize| PathBuf::from(format!("/pictures/of/somewhere/{name}{i:05}.jpg"));
-        let many = |name: &'static str| (0..20_000).map(move |i| named(name, i));
-        v.files.borrow_mut().extend(many("a"));
-        let start = Instant::now();
-        let moved: Vec<(PathBuf, PathBuf)> = many("a").zip(many("b")).take(10_000).collect();
-        v.files_changed(&moved, &[]);
-        assert_eq!(v.files.borrow()[1], named("b", 0));
-        // The one shown goes along with its new name, and the one before it goes.
-        v.index.set(5);
-        v.files_changed(&[(named("b", 4), named("c", 4))], &[named("b", 0)]);
-        assert_eq!((v.index.get(), v.current()), (4, Some(named("c", 4))));
-        v.files_changed(&[], &many("b").take(10_000).collect::<Vec<_>>());
-        // (Of the first ten thousand the renamed one is left.)
-        assert_eq!(v.files.borrow().len(), 1 + 1 + 10_000);
-        assert_eq!(v.files.borrow()[0], shown[0]);
-        eprintln!("{:?}", start.elapsed());
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        let (viewer, shown_files) = open_viewer(app, folder.path(), 1).await;
+        let path_named =
+            |name: &str, i: usize| PathBuf::from(format!("/pictures/of/somewhere/{name}{i:05}.jpg"));
+        let paths_named = |name: &'static str| (0..20_000).map(move |i| path_named(name, i));
+        viewer.files.borrow_mut().extend(paths_named("a"));
+        let started_at = Instant::now();
+        let moved: Vec<(PathBuf, PathBuf)> = paths_named("a").zip(paths_named("b")).take(10_000).collect();
+        viewer.follow_file_changes(&moved, &[]);
+        assert_eq!(viewer.files.borrow()[1], path_named("b", 0));
+        // The shown picture gets its new name, and the one before it is removed.
+        viewer.current_index.set(5);
+        viewer.follow_file_changes(&[(path_named("b", 4), path_named("c", 4))], &[path_named("b", 0)]);
+        assert_eq!((viewer.current_index.get(), viewer.current_path()), (4, Some(path_named("c", 4))));
+        viewer.follow_file_changes(&[], &paths_named("b").take(10_000).collect::<Vec<_>>());
+        // (Of the first ten thousand only the renamed one is left.)
+        assert_eq!(viewer.files.borrow().len(), 1 + 1 + 10_000);
+        assert_eq!(viewer.files.borrow()[0], shown_files[0]);
+        eprintln!("{:?}", started_at.elapsed());
+        assert!(started_at.elapsed().as_secs() < 5, "{:?}", started_at.elapsed());
     });
 }
 
@@ -64,41 +66,42 @@ fn window_viewer_many_files_change_in_no_time() {
 fn window_viewer_under_the_edit_page_follows_its_files() {
     let folder = TempDir::new("under");
     in_a_window(async move |app| {
-        let (v, files) = open(app, folder.path(), 2).await;
+        let (viewer, files) = open_viewer(app, folder.path(), 2).await;
         let edit_page =
             adw::NavigationPage::builder().title(t!("viewer.picture")).child(&adw::Bin::new()).build();
-        v.nav.push(&edit_page);
-        let is_edit_page_up = || v.nav.visible_page().as_ref() == Some(&edit_page);
+        viewer.nav.push(&edit_page);
+        let is_edit_page_up = || viewer.nav.visible_page().as_ref() == Some(&edit_page);
         assert!(is_edit_page_up());
-        for (gone, title) in [(&files[0], name_of(&files[1])), (&files[1], "Apertiph".to_string())] {
-            v.files_changed(&[], std::slice::from_ref(gone));
+        for (gone_path, title) in [(&files[0], name_of(&files[1])), (&files[1], "Apertiph".to_string())] {
+            viewer.follow_file_changes(&[], std::slice::from_ref(gone_path));
             assert!(is_edit_page_up(), "without a question about its edits it would be gone");
-            assert_eq!(v.title.title(), title);
+            assert_eq!(viewer.title.title(), title);
         }
     });
 }
 
-/// Turned, and deleted before the file had its turn: it is turned, and then goes in the trash.
+/// A picture is turned on screen, and deleted before its file is turned: the file is turned first, and
+/// then goes in the trash.
 #[test]
 fn window_viewer_a_picture_deleted_just_after_a_turn_is_turned() {
     let folder = TempDir::new("turn-delete");
     in_a_window(async move |app| {
-        let (v, files) = open(app, folder.path(), 2).await;
-        v.page.activate_action("pic.turn-right", None).unwrap();
-        v.page.activate_action("pic.trash", None).unwrap();
-        let is_answer = |w: &gtk::Widget| {
-            let button = w.downcast_ref::<gtk::Button>();
-            button.is_some_and(|b| b.label() == Some(tn!("menu.trash", 1).into()))
+        let (viewer, files) = open_viewer(app, folder.path(), 2).await;
+        viewer.page.activate_action("pic.turn-right", None).unwrap();
+        viewer.page.activate_action("pic.trash", None).unwrap();
+        let is_trash_button = |widget: &gtk::Widget| {
+            let button = widget.downcast_ref::<gtk::Button>();
+            button.is_some_and(|button| button.label() == Some(tn!("menu.trash", 1).into()))
         };
         for _ in 0..200 {
-            if let Some(button) = crate::testutil::find(v.window.upcast_ref(), &is_answer) {
+            if let Some(button) = crate::testutil::find_widget(viewer.window.upcast_ref(), &is_trash_button) {
                 button.downcast::<gtk::Button>().unwrap().emit_clicked();
                 break;
             }
             glib::timeout_future(Duration::from_millis(20)).await;
         }
         glib::timeout_future(Duration::from_secs(2)).await;
-        v.organiser.all_done().await;
+        viewer.organiser.wait_until_idle().await;
         assert!(!files[0].exists() && files[1].exists());
         let trashed = glib::user_data_dir().join("Trash/files/p0.png");
         assert_eq!(image::image_dimensions(trashed).unwrap(), (20, 30));

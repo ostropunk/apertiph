@@ -1,6 +1,7 @@
 //! The viewer page: one picture at a time, stepping through a folder or the grid's list.
-//! Here: its state, opening, showing and stepping; the rest is in viewer/: `build` (widgets),
-//! `loading`, `zooming`, `slideshow`, `info_panel`, `input`.
+//! Here: its state, opening, showing and stepping. The rest is in viewer/: `build` (widgets),
+//! `controls` (the bar over the picture), `loading`, `animation`, `zooming`, `turning`, `slideshow`,
+//! `info_panel`, `input`.
 
 mod animation;
 mod build;
@@ -29,50 +30,51 @@ use crate::canvas::Canvas;
 use crate::organise::{self, Change, Organiser};
 use crate::{keys, ui};
 use apertiph_core::fsx::name_of;
-use apertiph_core::info::Info;
+use apertiph_core::info::PictureInfo;
 use apertiph_core::turn_log::{TurnLog, Turns};
 use apertiph_core::{decode, folder, info, library, zoom};
 use rusqlite::Connection;
 
-/// A key pressed sooner than this after a slideshow went on was meant for the picture before.
-const SEEN_AFTER: Duration = Duration::from_millis(500);
+/// A key pressed sooner than this after the slideshow went on was meant for the picture before.
+const NEW_SLIDE_SEEN_AFTER: Duration = Duration::from_millis(500);
 
-/// Told the picture on screen.
-type CurrentFn = Box<dyn Fn(Option<&Path>)>;
+/// Gets the path of the picture on screen (None: none).
+type CurrentPictureHandler = Box<dyn Fn(Option<&Path>)>;
 
-/// A file's date and size: with others, it is another picture.
-type Stamp = Option<(std::time::SystemTime, u64)>;
+/// A file's change date and size. If they differ, another program has changed the file.
+type FileStamp = Option<(std::time::SystemTime, u64)>;
 
 #[derive(Clone)]
-struct Loaded {
-    /// Every pixel: one frame, or an animation's, each with how long it shows (ms). Empty while
-    /// only `fitted` is kept.
+struct LoadedPicture {
+    /// All its pixels: one frame, or an animation's, each with how long it shows (ms). Empty while
+    /// only `fitted_texture` is kept.
     frames: Vec<(gdk::Texture, u32)>,
-    /// As large as the screen shows it when it is fitted (a still picture larger than that).
-    fitted: Option<gdk::Texture>,
-    /// In pixels, all of them.
+    /// The picture as large as the screen shows it when it is fitted. Only for a still picture that is
+    /// larger than that.
+    fitted_texture: Option<gdk::Texture>,
+    /// The whole picture's size in pixels.
     size: (u32, u32),
-    /// An animation too big to keep: only its first frame is here, the rest is read as it plays.
-    long: bool,
-    info: Info,
+    /// An animation too big to keep: only its first frame is here, the rest is read while it plays.
+    is_long_animation: bool,
+    info: PictureInfo,
     /// Shown with its quick edits.
-    edited: bool,
-    /// Something to say about them, once.
-    note: RefCell<Option<String>>,
-    /// The turns its file had had when `fitted` (or the whole picture) was read, and the file then.
+    has_edits: bool,
+    /// Something to tell the user about the edits, once.
+    edits_note: RefCell<Option<String>>,
+    /// The turns its file had had when the picture was read, and the file's date and size then.
     turns: Turns,
-    stamp: Stamp,
+    stamp: FileStamp,
 }
 
-impl Loaded {
+impl LoadedPicture {
     fn is_animated(&self) -> bool {
-        self.long || self.frames.len() > 1
+        self.is_long_animation || self.frames.len() > 1
     }
 }
 
-enum Entry {
-    Ready(Rc<Loaded>),
-    Failed(String, Info),
+enum CacheEntry {
+    Ready(Rc<LoadedPicture>),
+    Failed(String, PictureInfo),
 }
 
 pub struct Viewer {
@@ -82,7 +84,8 @@ pub struct Viewer {
     actions: gio::SimpleActionGroup,
     conn: Rc<Connection>,
     organiser: Rc<Organiser>,
-    /// Just opened: the picture takes the focus as soon as it is shown, wherever GTK put it meanwhile.
+    /// The picture takes the focus as soon as it is shown, wherever GTK put the focus meanwhile. Set when
+    /// the page opens.
     wants_focus: Rc<Cell<bool>>,
     title: adw::WindowTitle,
     toolbar: adw::ToolbarView,
@@ -90,40 +93,42 @@ pub struct Viewer {
     scroller: gtk::ScrolledWindow,
     canvas: Canvas,
     error_page: adw::StatusPage,
-    split: adw::OverlaySplitView,
+    info_split_view: adw::OverlaySplitView,
     info_box: gtk::Box,
     zoom_button: gtk::Button,
     files: RefCell<Vec<PathBuf>>,
-    index: Cell<usize>,
-    cache: RefCell<HashMap<PathBuf, Entry>>,
-    /// The pictures being read, each with its number of `reads`: what comes with another number
-    /// is not wanted any more.
-    loading: RefCell<HashMap<PathBuf, u64>>,
-    reads: Cell<u64>,
-    /// The values of `shown` for which the picture is on screen, and has been for a moment.
-    displayed: Cell<u64>,
-    /// When it was asked for, until it is on screen.
-    shown_at: Cell<Option<Instant>>,
-    looked_at: Cell<u64>,
-    /// The way of the last step: -1 back, 1 on, 0 none yet.
-    last_step: Cell<i8>,
-    /// Bumped whenever another picture is shown.
-    shown: Cell<u64>,
+    current_index: Cell<usize>,
+    cache: RefCell<HashMap<PathBuf, CacheEntry>>,
+    /// The pictures being read, each with the number of its reading. If a part comes with another number,
+    /// it is not wanted any more.
+    load_numbers: RefCell<HashMap<PathBuf, u64>>,
+    last_load_number: Cell<u64>,
+    /// The `showing_id` of the picture that is on screen. (While another is being read, it differs from
+    /// `showing_id`.)
+    on_screen_showing_id: Cell<u64>,
+    /// When the picture was asked for. None once it is on screen.
+    show_requested_at: Cell<Option<Instant>>,
+    /// The `showing_id` of the picture that has been on screen for a moment: all its pixels are read.
+    looked_at_showing_id: Cell<u64>,
+    /// The direction of the last step: -1 back, 1 on, 0 none yet.
+    last_step_direction: Cell<i8>,
+    /// Goes up by one whenever another picture is shown.
+    showing_id: Cell<u64>,
     animation: RefCell<Option<animation::Animation>>,
     pending_scroll: Cell<(Option<f64>, Option<f64>)>,
-    pointer: Cell<Option<(f64, f64)>>,
-    wheel: Cell<f64>,
+    pointer_position: Cell<Option<(f64, f64)>>,
+    wheel_distance: Cell<f64>,
     slideshow: RefCell<slideshow::Slideshow>,
     /// When the slideshow last went on by itself.
-    went_on_at: Cell<Option<Instant>>,
-    /// Told the picture on screen whenever it changes (None: none).
-    on_current: RefCell<Vec<CurrentFn>>,
+    slideshow_advanced_at: Cell<Option<Instant>>,
+    /// Called with the picture on screen whenever it changes (None: none).
+    current_picture_handlers: RefCell<Vec<CurrentPictureHandler>>,
     /// Turning the picture on screen (see `turning`).
-    turns: turning::TurnsOnScreen,
-    /// The bar over the picture (see `controls`).
+    turns_on_screen: turning::TurnsOnScreen,
+    /// Lies over the picture and holds the bar with the controls (see `controls`).
     overlay: gtk::Overlay,
     controls: controls::Controls,
-    header: build::Header,
+    optional_controls: build::OptionalControls,
     /// What the ☰ menu was last made for.
     menu_state: Cell<build::MenuState>,
 }
@@ -143,14 +148,14 @@ impl Viewer {
             scroller,
             canvas,
             error_page,
-            split,
+            info_split_view,
             info_box,
             zoom_button,
             actions,
             overlay,
             controls,
-            header,
-        } = build::widgets();
+            optional_controls,
+        } = build::build_widgets();
 
         let viewer = Rc::new(Viewer {
             page,
@@ -166,177 +171,183 @@ impl Viewer {
             scroller,
             canvas,
             error_page,
-            split,
+            info_split_view,
             info_box,
             zoom_button,
             files: RefCell::default(),
-            index: Cell::new(0),
+            current_index: Cell::new(0),
             cache: RefCell::default(),
-            loading: RefCell::default(),
-            reads: Cell::new(0),
-            displayed: Cell::new(0),
-            shown_at: Cell::new(None),
-            looked_at: Cell::new(0),
-            last_step: Cell::new(0),
-            shown: Cell::new(0),
+            load_numbers: RefCell::default(),
+            last_load_number: Cell::new(0),
+            on_screen_showing_id: Cell::new(0),
+            show_requested_at: Cell::new(None),
+            looked_at_showing_id: Cell::new(0),
+            last_step_direction: Cell::new(0),
+            showing_id: Cell::new(0),
             animation: RefCell::default(),
             pending_scroll: Cell::new((None, None)),
-            pointer: Cell::new(None),
-            wheel: Cell::new(0.0),
+            pointer_position: Cell::new(None),
+            wheel_distance: Cell::new(0.0),
             slideshow: RefCell::default(),
-            went_on_at: Cell::new(None),
-            on_current: RefCell::default(),
-            turns: turning::TurnsOnScreen::default(),
+            slideshow_advanced_at: Cell::new(None),
+            current_picture_handlers: RefCell::default(),
+            turns_on_screen: turning::TurnsOnScreen::default(),
             overlay,
             controls,
-            header,
+            optional_controls,
             menu_state: Cell::default(),
         });
         viewer.add_actions();
         viewer.add_picture_actions();
         viewer.connect_controls();
-        // When the page has slid in, the focus may have gone elsewhere (the grid that had it
-        // was hidden, and GTK moved it on, to a toast for one): into the page, where its keys work.
+        // When the page has slid in, the focus may be elsewhere: the grid that had it was hidden, and
+        // GTK moved it on, for example to a toast. Move it into the page, where its keys work.
         let weak = Rc::downgrade(&viewer);
         nav.connect_pushed(move |nav| {
-            if let Some(v) = weak.upgrade().filter(|v| nav.visible_page().as_ref() == Some(&v.page)) {
-                v.focus_page();
+            if let Some(viewer) =
+                weak.upgrade().filter(|viewer| nav.visible_page().as_ref() == Some(&viewer.page))
+            {
+                viewer.focus_page();
             }
         });
         viewer.connect_input();
         viewer.update_zoom_label();
-        viewer.show_current();
+        viewer.show_current_picture();
         viewer
     }
 
-    /// Before another picture is opened: unless the page is showing, nothing of the picture shown
-    /// last is left on it, so the focus comes to the picture's own place, by its own name.
-    fn clear_page(&self) {
-        if self.showing() {
+    /// Called before another picture is opened. Unless the page is showing, it removes the last picture
+    /// from it, so that a screen reader doesn't read the old name when the focus comes to the picture.
+    fn clear_hidden_page(&self) {
+        if self.is_page_showing() {
             return;
         }
         self.canvas.set_texture(None);
         self.stack.set_visible_child_name("picture");
-        // Its controls show at first, then fade.
-        self.greet_controls();
+        // Its controls show with the next picture, then fade.
+        self.show_controls_with_next_picture();
     }
 
     /// Brings the viewer page up, unless it is already showing.
     fn show_page(self: &Rc<Self>) {
-        if !self.showing() {
+        if !self.is_page_showing() {
             self.nav.push(&self.page);
         }
         // The viewer's keys work while the focus is in it: bring it here once the page is up.
         self.wants_focus.set(true);
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
-            let Some(v) = weak.upgrade() else { return };
-            v.focus_page();
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.focus_page();
         });
     }
 
-    fn focus_in_page(&self) -> bool {
-        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.page))
+    fn is_focus_in_page(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|widget| widget.is_ancestor(&self.page))
     }
 
-    /// The focus is on the picture, or on what shows in its place.
+    /// Whether the focus is on the picture, or on what shows in its place.
     fn is_focus_in_stack(&self) -> bool {
-        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.stack))
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|widget| widget.is_ancestor(&self.stack))
     }
 
-    /// Something that can be seen has the focus.
+    /// Whether something that can be seen has the focus.
     fn is_focus_on_screen(&self) -> bool {
-        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_mapped())
+        gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|widget| widget.is_mapped())
     }
 
-    /// The picture takes the focus; without one, what says why; else the first control of the page.
+    /// Gives the focus to the picture; if none shows, to the error page; else to the page's first control.
     pub fn focus_page(&self) {
-        let taken = match self.stack.visible_child_name().as_deref() {
+        let has_taken_focus = match self.stack.visible_child_name().as_deref() {
             Some("picture") => self.canvas.grab_focus(),
             Some("error") => self.error_page.child_focus(gtk::DirectionType::TabForward),
             _ => false,
         };
-        if taken {
+        if has_taken_focus {
             return;
         }
-        if !self.focus_in_page() {
+        if !self.is_focus_in_page() {
             self.page.child_focus(gtk::DirectionType::TabForward);
         }
     }
 
-    /// The page was left: stop animations, leave full screen and let go of the pictures.
-    pub fn leave(self: &Rc<Self>) {
-        self.settle_turns();
+    /// The page was left: stops animations, leaves full screen and frees the pictures.
+    pub fn release_pictures(self: &Rc<Self>) {
+        self.finish_turns();
         self.stop_slideshow();
         self.end_animation();
-        self.tell_current(None);
+        self.notify_current_picture(None);
         self.wants_focus.set(false);
-        self.shown.set(self.shown.get() + 1);
+        self.showing_id.set(self.showing_id.get() + 1);
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
         }
-        self.forget_pictures();
+        self.forget_all_pictures();
         self.canvas.set_texture(None);
     }
 
-    /// Lets go of the pictures read, and of those being read.
-    fn forget_pictures(&self) {
+    /// Frees the pictures that were read, and forgets those being read.
+    fn forget_all_pictures(&self) {
         self.cache.borrow_mut().clear();
-        self.loading.borrow_mut().clear();
-        self.last_step.set(0);
+        self.load_numbers.borrow_mut().clear();
+        self.last_step_direction.set(0);
     }
 
     /// Shows `files[index]`, stepping through `files` in that order (from the grid).
     pub fn open_list(self: &Rc<Self>, files: Vec<PathBuf>, index: usize) {
-        self.forget_pictures();
+        self.forget_all_pictures();
         *self.files.borrow_mut() = files;
-        self.index.set(index);
-        self.clear_page();
-        self.show_current();
+        self.current_index.set(index);
+        self.clear_hidden_page();
+        self.show_current_picture();
         self.show_page();
     }
 
     // --- opening -------------------------------------------------------------------------
 
-    pub fn open(self: &Rc<Self>, paths: &[PathBuf]) {
-        self.clear_page();
-        match folder::open(paths) {
-            Ok(o) => {
-                self.forget_pictures();
-                *self.files.borrow_mut() = o.files;
-                self.index.set(o.index);
+    pub fn open_paths(self: &Rc<Self>, paths: &[PathBuf]) {
+        self.clear_hidden_page();
+        match folder::open_paths(paths) {
+            Ok(opened) => {
+                self.forget_all_pictures();
+                *self.files.borrow_mut() = opened.pictures;
+                self.current_index.set(opened.start_index);
                 if self.files.borrow().is_empty() && !paths.is_empty() {
-                    self.show_error_page(&t!("empty.here"), &paths[0].display().to_string());
+                    self.show_open_error(&t!("empty.here"), &paths[0].display().to_string());
                 } else {
-                    self.show_current();
+                    self.show_current_picture();
                 }
             }
             Err(e) => {
-                let what = paths.first().map(|p| p.display().to_string()).unwrap_or_default();
+                let path_text = paths.first().map(|path| path.display().to_string()).unwrap_or_default();
                 self.files.borrow_mut().clear();
-                self.show_error_page(
+                self.show_open_error(
                     &t!("viewer.cant_open"),
-                    &t!("viewer.what_error", what = what, error = e),
+                    &t!("viewer.what_error", what = path_text, error = e),
                 );
             }
         }
         self.show_page();
     }
 
-    /// Asks for a picture or folder; `open` gets the one chosen.
-    pub fn open_dialog(self: &Rc<Self>, want_folder: bool, open: impl Fn(Vec<PathBuf>) + 'static) {
+    /// Asks for a picture or folder; `open_chosen` gets the one chosen.
+    pub fn show_open_dialog(
+        self: &Rc<Self>,
+        is_for_folder: bool,
+        open_chosen: impl Fn(Vec<PathBuf>) + 'static,
+    ) {
         let dialog = gtk::FileDialog::builder()
-            .title(if want_folder { t!("viewer.open_folder") } else { t!("viewer.open_picture") })
+            .title(if is_for_folder { t!("viewer.open_folder") } else { t!("viewer.open_picture") })
             .modal(true)
             .build();
-        if let Some(dir) = self.current().and_then(|p| p.parent().map(Path::to_path_buf)) {
-            dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
+        if let Some(folder) = self.current_path().and_then(|path| path.parent().map(Path::to_path_buf)) {
+            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
         }
-        if !want_folder {
+        if !is_for_folder {
             let filter = gtk::FileFilter::new();
             filter.set_name(Some(&t!("library.pictures")));
-            for ext in folder::EXTENSIONS.iter().chain(apertiph_core::raw::EXTENSIONS) {
-                filter.add_suffix(ext);
+            for extension in folder::PICTURE_EXTENSIONS.iter().chain(apertiph_core::raw::EXTENSIONS) {
+                filter.add_suffix(extension);
             }
             let filters = gio::ListStore::new::<gtk::FileFilter>();
             filters.append(&filter);
@@ -345,144 +356,150 @@ impl Viewer {
         }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let Some(v) = weak.upgrade() else { return };
-            let res = if want_folder {
-                dialog.select_folder_future(Some(&v.window)).await
+            let Some(viewer) = weak.upgrade() else { return };
+            let chosen = if is_for_folder {
+                dialog.select_folder_future(Some(&viewer.window)).await
             } else {
-                dialog.open_future(Some(&v.window)).await
+                dialog.open_future(Some(&viewer.window)).await
             };
-            if let Some(path) = res.ok().and_then(|f| f.path()) {
-                open(vec![path]);
+            if let Some(path) = chosen.ok().and_then(|file| file.path()) {
+                open_chosen(vec![path]);
             }
         });
     }
 
     // --- showing -------------------------------------------------------------------------
 
-    pub fn current(&self) -> Option<PathBuf> {
-        self.files.borrow().get(self.index.get()).cloned()
+    pub fn current_path(&self) -> Option<PathBuf> {
+        self.files.borrow().get(self.current_index.get()).cloned()
     }
 
     /// Whether the viewer page is up.
-    pub fn showing(&self) -> bool {
+    pub fn is_page_showing(&self) -> bool {
         self.nav.visible_page().as_ref() == Some(&self.page)
     }
 
     /// Whether the picture itself is on screen (not still being read).
     #[cfg(test)]
-    pub fn picture_is_up(&self) -> bool {
-        self.canvas.image_size().is_some()
+    pub fn is_picture_on_screen(&self) -> bool {
+        self.canvas.picture_size().is_some()
     }
 
-    /// `f` is told the picture on screen each time it changes (None: the viewer was left).
-    pub fn connect_current(&self, f: impl Fn(Option<&Path>) + 'static) {
-        self.on_current.borrow_mut().push(Box::new(f));
+    /// `handler` gets the picture on screen each time it changes (None: the viewer was left).
+    pub fn connect_current_picture_changed(&self, handler: impl Fn(Option<&Path>) + 'static) {
+        self.current_picture_handlers.borrow_mut().push(Box::new(handler));
     }
 
-    fn tell_current(&self, path: Option<&Path>) {
-        for f in self.on_current.borrow().iter() {
-            f(path);
+    fn notify_current_picture(&self, path: Option<&Path>) {
+        for handler in self.current_picture_handlers.borrow().iter() {
+            handler(path);
         }
     }
 
     /// "3 of 9"
-    fn count(&self) -> String {
-        t!("viewer.of", index = self.index.get() + 1, count = self.files.borrow().len())
+    fn list_position_text(&self) -> String {
+        t!("viewer.of", index = self.current_index.get() + 1, count = self.files.borrow().len())
     }
 
-    fn show_count(&self, edited: bool) {
-        let count = self.count();
-        self.title.set_subtitle(&if edited { t!("viewer.edited", count = count) } else { count });
+    fn show_list_position(&self, has_edits: bool) {
+        let position_text = self.list_position_text();
+        self.title.set_subtitle(&if has_edits {
+            t!("viewer.edited", count = position_text)
+        } else {
+            position_text
+        });
     }
 
     fn announce(&self, text: &str) {
         ui::announce(&self.window, text);
     }
 
-    fn show_error_page(self: &Rc<Self>, title: &str, detail: &str) {
-        self.shown.set(self.shown.get() + 1);
+    fn show_open_error(self: &Rc<Self>, title: &str, detail: &str) {
+        self.showing_id.set(self.showing_id.get() + 1);
         self.title.set_title("Apertiph");
         self.title.set_subtitle("");
         self.page.set_title(&t!("viewer.picture"));
         self.explain_error(title, detail);
-        self.set_info(None);
+        self.update_info_panel(None);
     }
 
-    /// The error page, saying what is wrong: on screen, and read out, as the name of what gets the
-    /// focus there, else by itself.
+    /// Shows the error page with what is wrong, and has a screen reader say it: as the name of what gets
+    /// the focus there, or as an announcement if the focus doesn't move.
     fn explain_error(self: &Rc<Self>, title: &str, detail: &str) {
         let text = t!("sentence.then", text = title, more = detail);
         self.error_page.set_title(title);
         self.error_page.set_description(Some(&glib::markup_escape_text(detail)));
-        // (The page is a scrolled window inside, which is what takes the focus.)
-        if let Some(inner) = self.error_page.first_child() {
-            inner.update_property(&[gtk::accessible::Property::Label(&text)]);
+        // (Inside the page is a scrolled window, which takes the focus.)
+        if let Some(scrolled_window) = self.error_page.first_child() {
+            scrolled_window.update_property(&[gtk::accessible::Property::Label(&text)]);
         }
         self.end_animation();
         self.update_animation_button();
         let has_focus = self.is_focus_in_stack();
         let had_focus = has_focus && self.stack.visible_child_name().as_deref() == Some("error");
         self.stack.set_visible_child_name("error");
-        self.set_picture_actions(false);
+        self.set_picture_actions_enabled(false);
         if !had_focus && (has_focus || self.wants_focus.get() || !self.is_focus_on_screen()) {
-            // It gets the focus, now or once the page is up: a screen reader says its name then.
+            // The page gets the focus, now or once it is up; then a screen reader says its name.
             self.wants_focus.set(!self.error_page.child_focus(gtk::DirectionType::TabForward));
         } else {
             self.announce(&text);
         }
     }
 
-    fn show_current(self: &Rc<Self>) {
+    fn show_current_picture(self: &Rc<Self>) {
         self.controls.close_picture_menu();
-        self.settle_turns();
+        self.finish_turns();
         self.end_animation();
-        self.shown.set(self.shown.get() + 1);
-        self.shown_at.set(Some(Instant::now()));
-        self.tell_current(self.current().as_deref());
-        self.schedule_slide();
-        let Some(path) = self.current() else {
+        self.showing_id.set(self.showing_id.get() + 1);
+        self.show_requested_at.set(Some(Instant::now()));
+        self.notify_current_picture(self.current_path().as_deref());
+        self.restart_slide_timer();
+        let Some(path) = self.current_path() else {
             self.title.set_title("Apertiph");
             self.title.set_subtitle("");
             self.page.set_title(&t!("viewer.picture"));
             self.stack.set_visible_child_name("empty");
-            self.set_picture_actions(false);
-            self.set_info(None);
+            self.set_picture_actions_enabled(false);
+            self.update_info_panel(None);
             return;
         };
         let name = name_of(&path);
-        let count = self.count();
+        let position_text = self.list_position_text();
         self.title.set_title(&name);
-        self.title.set_subtitle(&count);
+        self.title.set_subtitle(&position_text);
         self.page.set_title(&name);
         self.canvas.update_property(&[
             gtk::accessible::Property::Label(&name),
             gtk::accessible::Property::Description(""),
         ]);
-        self.announce(&t!("cell.and", text = name, more = count));
+        self.announce(&t!("cell.and", text = name, more = position_text));
         self.begin_turns(&path);
-        self.canvas.set_turns(0);
+        self.canvas.set_quarter_turns(0);
         self.canvas.set_zoom(None);
 
         self.forget_if_turned(&path);
         if self.cache.borrow().contains_key(&path) {
-            self.display(&path);
+            self.display_picture(&path);
         } else {
             // A spinner only if the picture takes a moment; a quick one just appears.
-            let (weak, shown, p) = (Rc::downgrade(self), self.shown.get(), path.clone());
+            let (weak, showing_id, loading_path) = (Rc::downgrade(self), self.showing_id.get(), path.clone());
             glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                let still_loading =
-                    |v: &Rc<Viewer>| v.shown.get() == shown && !v.cache.borrow().contains_key(&p);
-                if let Some(v) = weak.upgrade().filter(still_loading) {
-                    // The picture hides: keep the focus in the page (else GTK drops it anywhere,
-                    // and the page's keys stop working), and give it back to the picture later.
-                    let had_focus = v.focus_in_page();
-                    if v.is_focus_in_stack() {
-                        v.wants_focus.set(true);
+                let is_still_loading = |viewer: &Rc<Viewer>| {
+                    viewer.showing_id.get() == showing_id
+                        && !viewer.cache.borrow().contains_key(&loading_path)
+                };
+                if let Some(viewer) = weak.upgrade().filter(is_still_loading) {
+                    // The picture is hidden now. Keep the focus in the page (else GTK moves it
+                    // anywhere, and the page's keys stop working), and give it to the picture later.
+                    let had_focus = viewer.is_focus_in_page();
+                    if viewer.is_focus_in_stack() {
+                        viewer.wants_focus.set(true);
                     }
-                    v.stack.set_visible_child_name("loading");
-                    v.set_picture_actions(false);
-                    if had_focus && !v.focus_in_page() {
-                        v.page.child_focus(gtk::DirectionType::TabForward);
+                    viewer.stack.set_visible_child_name("loading");
+                    viewer.set_picture_actions_enabled(false);
+                    if had_focus && !viewer.is_focus_in_page() {
+                        viewer.page.child_focus(gtk::DirectionType::TabForward);
                     }
                 }
             });
@@ -491,60 +508,66 @@ impl Viewer {
         self.load_next();
     }
 
-    /// Zoom and turn only make sense with a picture on screen.
-    fn set_picture_actions(self: &Rc<Self>, on: bool) {
+    /// Zooming and rotating only make sense with a picture on screen.
+    fn set_picture_actions_enabled(self: &Rc<Self>, is_enabled: bool) {
         for name in ["zoom-in", "zoom-out", "zoom-fit", "zoom-original", "zoom-toggle"] {
-            ui::enable(&self.actions, name, on);
+            ui::set_action_enabled(&self.actions, name, is_enabled);
         }
-        self.update_chrome(on);
+        self.update_visible_controls(is_enabled);
     }
 
-    /// Only what can be done shows: stepping and the slideshow with more than one picture,
-    /// zoom and rotating with one shown, the rest with one open.
-    fn update_chrome(self: &Rc<Self>, shown: bool) {
-        // A picture that takes a moment: what was there stays meanwhile (no flicker).
+    /// Shows only the controls that can do something: stepping and the slideshow with more than one
+    /// picture, zoom and rotating with a picture on screen, the rest with one open.
+    fn update_visible_controls(self: &Rc<Self>, is_picture_shown: bool) {
+        // While a picture is being read, the controls stay as they were (no flicker).
         if self.stack.visible_child_name().as_deref() == Some("loading") {
             return;
         }
-        let file = self.current().is_some();
-        let many = self.files.borrow().len() > 1;
-        let h = &self.header;
-        h.zoom.set_visible(shown);
-        h.fullscreen.set_visible(file);
-        h.info.set_visible(file);
-        if !file {
-            self.split.set_show_sidebar(false);
+        let has_picture = self.current_path().is_some();
+        let has_many = self.files.borrow().len() > 1;
+        let optional_controls = &self.optional_controls;
+        optional_controls.zoom_box.set_visible(is_picture_shown);
+        optional_controls.fullscreen_button.set_visible(has_picture);
+        optional_controls.info_toggle.set_visible(has_picture);
+        if !has_picture {
+            self.info_split_view.set_show_sidebar(false);
         }
-        let misnamed = self.current().is_some_and(|p| organise::any_misnamed(&[p]));
-        let still = self.shown_picture().is_some_and(|l| l.frames.len() == 1);
-        let state = build::MenuState { file, shown, many, misnamed, edit: shown && still };
+        let is_misnamed = self.current_path().is_some_and(|path| organise::has_misnamed(&[path]));
+        let is_still = self.loaded_current_picture().is_some_and(|picture| picture.frames.len() == 1);
+        let state = build::MenuState {
+            has_picture,
+            is_picture_shown,
+            has_many,
+            is_misnamed,
+            can_edit: is_picture_shown && is_still,
+        };
         if self.menu_state.replace(state) != state {
-            h.menu.set_menu_model(Some(&build::menu(state)));
+            optional_controls.menu_button.set_menu_model(Some(&build::main_menu(state)));
         }
-        self.update_bar(shown, many, file);
+        self.update_bar(is_picture_shown, has_many, has_picture);
     }
 
     // --- moving --------------------------------------------------------------------------
 
-    fn go_to(self: &Rc<Self>, index: usize) {
-        let n = self.files.borrow().len();
-        if n == 0 {
+    fn go_to_index(self: &Rc<Self>, index: usize) {
+        let count = self.files.borrow().len();
+        if count == 0 {
             return;
         }
-        if index >= n || index == self.index.get() {
+        if index >= count || index == self.current_index.get() {
             self.window.error_bell();
-            self.announce(&if index >= n { t!("viewer.last") } else { t!("viewer.already_there") });
+            self.announce(&if index >= count { t!("viewer.last") } else { t!("viewer.already_there") });
             return;
         }
-        self.last_step.set(if index < self.index.get() { -1 } else { 1 });
-        self.index.set(index);
-        self.show_current();
+        self.last_step_direction.set(if index < self.current_index.get() { -1 } else { 1 });
+        self.current_index.set(index);
+        self.show_current_picture();
     }
 
-    fn step(self: &Rc<Self>, delta: isize) {
-        let i = self.index.get();
-        match i.checked_add_signed(delta) {
-            Some(j) if j < self.files.borrow().len() => self.go_to(j),
+    fn step_by(self: &Rc<Self>, delta: isize) {
+        let index = self.current_index.get();
+        match index.checked_add_signed(delta) {
+            Some(new_index) if new_index < self.files.borrow().len() => self.go_to_index(new_index),
             _ => {
                 self.window.error_bell();
                 self.announce(&if delta < 0 { t!("viewer.first") } else { t!("viewer.last") });
@@ -554,113 +577,129 @@ impl Viewer {
 
     fn add_picture_actions(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        let pic = self
-            .organiser
-            .actions(move || weak.upgrade().map_or_else(|| Ok(vec![]), |v| v.turned_targets()), || None);
-        self.override_turn_actions(&pic);
-        // The turns on screen are the file's before it is edited.
-        pic.add_action(&ui::action_once("edit", self, |v| {
-            let Some(path) = v.current() else { return };
-            v.stop_slideshow();
-            v.flush_turns();
-            v.organiser.edit(vec![path]);
+        let picture_actions = self.organiser.picture_actions(
+            move || weak.upgrade().map_or_else(|| Ok(vec![]), |viewer| viewer.turn_file_and_get_targets()),
+            || None,
+        );
+        self.override_turn_actions(&picture_actions);
+        // The file gets the turns on screen before it is edited.
+        picture_actions.add_action(&ui::new_action_no_repeat("edit", self, |viewer| {
+            let Some(path) = viewer.current_path() else { return };
+            viewer.stop_slideshow();
+            viewer.turn_file_as_shown();
+            viewer.organiser.edit_picture(vec![path]);
         }));
-        self.page.insert_action_group("pic", Some(&pic));
-        self.page.add_controller(keys::page_keys("pic."));
+        self.page.insert_action_group("pic", Some(&picture_actions));
+        self.page.add_controller(keys::page_key_controller("pic."));
         let weak = Rc::downgrade(self);
         self.organiser.connect_changed(move |change| {
-            let Some(v) = weak.upgrade() else { return };
+            let Some(viewer) = weak.upgrade() else { return };
             match change {
-                Change::Marks | Change::Library => v.refresh_info(),
-                Change::Files { moved, removed } => v.files_changed(moved, removed),
-                Change::Deleted(removed) => v.files_changed(&[], removed),
+                Change::Marks | Change::LibraryReplaced => viewer.refresh_info(),
+                Change::Files { moved, removed } => viewer.follow_file_changes(moved, removed),
+                Change::Trashed(removed) => viewer.follow_file_changes(&[], removed),
                 Change::Undone { moved, .. } => {
-                    v.files_changed(moved, &[]);
-                    v.refresh_info();
+                    viewer.follow_file_changes(moved, &[]);
+                    viewer.refresh_info();
                 }
-                Change::Outside => {}
-                Change::Edited(path) => v.edited(path),
-                Change::Turned { done, after, failed, by, viewer } => {
-                    v.files_turned(done, after, failed, *by, *viewer)
-                }
+                Change::OutsideEntriesAdded => {}
+                Change::Edited(path) => viewer.reload_edited(path),
+                Change::Turned {
+                    turned: turned_paths,
+                    turns_after,
+                    failed: failed_paths,
+                    quarter_turns,
+                    showing_id,
+                } => viewer.follow_turned_files(
+                    turned_paths,
+                    turns_after,
+                    failed_paths,
+                    *quarter_turns,
+                    *showing_id,
+                ),
             }
         });
     }
 
-    /// The picture an action is for. Err: what to say instead of doing it, when a slideshow has
-    /// just gone on to another one than the user saw.
-    fn target_paths(&self) -> Result<Vec<PathBuf>, String> {
-        let Some(path) = self.current() else { return Ok(vec![]) };
-        if self.went_on_at.take().is_some_and(|t| t.elapsed() < SEEN_AFTER) {
+    /// The picture an action is for. An error if a slideshow has just gone on to a picture that the user
+    /// hadn't seen yet: the text to show instead of doing the action.
+    fn check_seen_and_get_targets(&self) -> Result<Vec<PathBuf>, String> {
+        let Some(path) = self.current_path() else { return Ok(vec![]) };
+        if self
+            .slideshow_advanced_at
+            .take()
+            .is_some_and(|advanced_at| advanced_at.elapsed() < NEW_SLIDE_SEEN_AFTER)
+        {
             return Err(t!("slideshow.just_went_on", name = name_of(&path)));
         }
         Ok(vec![path])
     }
 
-    /// The same, with the turns on screen on their way to the file: what is deleted, sent or copied is
+    /// Turns the file as the picture shows, and gives the same paths: what is deleted, sent or copied is
     /// the picture as it shows.
-    fn turned_targets(self: &Rc<Self>) -> Result<Vec<PathBuf>, String> {
-        self.flush_turns();
-        self.target_paths()
+    fn turn_file_and_get_targets(self: &Rc<Self>) -> Result<Vec<PathBuf>, String> {
+        self.turn_file_as_shown();
+        self.check_seen_and_get_targets()
     }
 
-    /// The picture as read before is out of date, also one being read now.
-    fn forget(&self, path: &Path) {
+    /// Forgets what was read of the picture, and what is being read now: it is out of date.
+    fn forget_picture(&self, path: &Path) {
         self.cache.borrow_mut().remove(path);
-        self.loading.borrow_mut().remove(path);
+        self.load_numbers.borrow_mut().remove(path);
     }
 
     /// The picture on screen, if it is read.
-    fn shown_picture(&self) -> Option<Rc<Loaded>> {
-        self.ready(&self.current()?)
+    fn loaded_current_picture(&self) -> Option<Rc<LoadedPicture>> {
+        self.loaded_picture(&self.current_path()?)
     }
 
     /// A picture's quick edits changed: read again with them.
-    fn edited(self: &Rc<Self>, path: &Path) {
-        self.forget(path);
-        if self.current().as_deref() == Some(path) && self.page.parent().is_some() {
-            self.show_current();
+    fn reload_edited(self: &Rc<Self>, path: &Path) {
+        self.forget_picture(path);
+        if self.current_path().as_deref() == Some(path) && self.page.parent().is_some() {
+            self.show_current_picture();
         }
     }
 
-    /// Apertiph moved, renamed or trashed files: the list follows.
-    fn files_changed(self: &Rc<Self>, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf]) {
-        let current = self.current();
-        // (Of many, each is looked up, not looked for.)
-        let moved: HashMap<&PathBuf, &PathBuf> = moved.iter().map(|(from, to)| (from, to)).collect();
+    /// Apertiph moved, renamed or trashed files: updates the list.
+    fn follow_file_changes(self: &Rc<Self>, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf]) {
+        let current_path = self.current_path();
+        // (There may be thousands: a map finds each at once, without searching the list.)
+        let moved: HashMap<&PathBuf, &PathBuf> =
+            moved.iter().map(|(old_path, new_path)| (old_path, new_path)).collect();
         let removed: HashSet<&PathBuf> = removed.iter().collect();
         let mut files = self.files.borrow_mut();
-        for f in files.iter_mut() {
-            if let Some(to) = moved.get(f) {
-                *f = to.to_path_buf();
+        for path in files.iter_mut() {
+            if let Some(new_path) = moved.get(path) {
+                *path = new_path.to_path_buf();
             }
         }
-        let before = files.len();
-        files.retain(|f| !removed.contains(f));
-        let gone_current = current.as_ref().is_some_and(|c| removed.contains(c));
-        // Keep the place: the picture after a trashed one takes its index.
-        let current_now = current.as_ref().map(|c| moved.get(c).copied().unwrap_or(c));
-        let index = files
+        let count_before = files.len();
+        files.retain(|path| !removed.contains(path));
+        let is_current_gone = current_path.as_ref().is_some_and(|path| removed.contains(path));
+        // Keep the place in the list: the picture after a trashed one takes its index.
+        let new_current_path = current_path.as_ref().map(|path| moved.get(path).copied().unwrap_or(path));
+        let new_index = files
             .iter()
-            .position(|f| Some(f) == current_now)
-            .unwrap_or(self.index.get().min(files.len().saturating_sub(1)));
-        let changed = before != files.len() || !moved.is_empty();
+            .position(|path| Some(path) == new_current_path)
+            .unwrap_or(self.current_index.get().min(files.len().saturating_sub(1)));
+        let has_changed = count_before != files.len() || !moved.is_empty();
         drop(files);
-        if !changed {
+        if !has_changed {
             return;
         }
-        self.index.set(index);
-        self.cache.borrow_mut().retain(|k, _| !removed.contains(k) && !moved.contains_key(k));
-        if gone_current || current.as_ref().is_some_and(|c| moved.contains_key(c)) {
-            if self.showing() && self.files.borrow().is_empty() {
+        self.current_index.set(new_index);
+        self.cache.borrow_mut().retain(|path, _| !removed.contains(path) && !moved.contains_key(path));
+        if is_current_gone || current_path.as_ref().is_some_and(|path| moved.contains_key(path)) {
+            if self.is_page_showing() && self.files.borrow().is_empty() {
                 self.nav.pop();
             } else if self.page.parent().is_some() {
-                // (Under the edit page too.)
-                self.show_current();
+                // (Also while the edit page lies over the viewer.)
+                self.show_current_picture();
             }
         } else {
             // Only "3 of 9" changes.
-            self.show_count(self.shown_picture().is_some_and(|l| l.edited));
+            self.show_list_position(self.loaded_current_picture().is_some_and(|picture| picture.has_edits));
         }
     }
 }

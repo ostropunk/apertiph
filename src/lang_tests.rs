@@ -3,7 +3,10 @@
 #[test]
 fn the_texts_and_the_code_agree() {
     let folder = env!("CARGO_MANIFEST_DIR");
-    let keys = crate::keys::KEYS.iter().flat_map(|k| [k.section, k.what]).filter(|k| !k.is_empty());
+    let text_keys = crate::keys::KEY_TABLE
+        .iter()
+        .flat_map(|key| [key.section_text_key, key.action_text_key])
+        .filter(|text_key| !text_key.is_empty());
     let checks = tiph::testing::texts::Checks {
         app: &apertiph_core::APP,
         code: &[&format!("{folder}/src"), &format!("{folder}/core/src")],
@@ -15,7 +18,7 @@ fn the_texts_and_the_code_agree() {
             "info.field.",
             "names.token.",
         ],
-        other_keys: keys.map(str::to_string).collect(),
+        other_keys: text_keys.map(str::to_string).collect(),
     };
     checks.run();
 }

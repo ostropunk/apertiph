@@ -9,209 +9,215 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::contract::{dbus, style};
-use crate::window::{Reply, Window};
+use crate::window::{ReplyFn, Window};
 use crate::{APP_ID, keys, organise};
 use apertiph_core::cli::{self, Request};
-use apertiph_core::commands::{self, Answer};
-use apertiph_core::library::add_to_album::{AlbumChoice, Outcome};
+use apertiph_core::commands::{self, CommandResult};
+use apertiph_core::library::add_to_album::{AddToAlbumResult, AlbumChoice};
 
-/// One Apertiph per session: a second `apertiph` hands its command line to the first and waits for
-/// its answer (and exit status). The window is made when something needs it.
+/// The running application. There is one per session: a second `apertiph` gives its command line to the first
+/// and waits for its answer and exit status. The window is made when something needs it.
 struct App {
-    app: adw::Application,
+    application: adw::Application,
     window: RefCell<Option<Rc<Window>>>,
-    exported: RefCell<Option<dbus::Exported>>,
+    dbus_interface: RefCell<Option<dbus::DbusInterface>>,
     /// The exit status of a command line run in this process (GApplication's own is 0 once the
     /// main loop ran).
-    status: Cell<u8>,
+    exit_code: Cell<u8>,
 }
 
 impl App {
-    fn new(app: &adw::Application) -> Rc<App> {
+    fn new(application: &adw::Application) -> Rc<App> {
         Rc::new(App {
-            app: app.clone(),
+            application: application.clone(),
             window: RefCell::default(),
-            exported: RefCell::default(),
-            status: Cell::new(0),
+            dbus_interface: RefCell::default(),
+            exit_code: Cell::new(0),
         })
     }
 
-    /// The window there is; not one that was closed while Apertiph still has something to do, which has no
-    /// application any more. (One only hidden until its work is done has.)
-    fn open_window(&self) -> Option<Rc<Window>> {
-        self.window.borrow().clone().filter(|w| w.window.application().is_some())
+    /// The window, if there is one. A window that was closed doesn't count: it has no application any more.
+    /// One that is only hidden until its work is done still counts.
+    fn existing_window(&self) -> Option<Rc<Window>> {
+        self.window.borrow().clone().filter(|window| window.adw_window.application().is_some())
     }
 
-    fn window(self: &Rc<Self>) -> Rc<Window> {
-        if let Some(w) = self.open_window() {
-            return w;
+    fn ensure_window(self: &Rc<Self>) -> Rc<Window> {
+        if let Some(window) = self.existing_window() {
+            return window;
         }
-        let w = Window::new(&self.app);
+        let window = Window::new(&self.application);
         let weak = Rc::downgrade(self);
-        w.viewer.connect_current(move |p| {
-            let Some(a) = weak.upgrade() else { return };
-            if let Some(e) = a.exported.borrow().as_ref() {
-                e.set_current(&p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+        window.viewer.connect_current_picture_changed(move |picture| {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(dbus_interface) = app.dbus_interface.borrow().as_ref() {
+                dbus_interface.set_current_picture(
+                    &picture.map(|picture| picture.to_string_lossy().into_owned()).unwrap_or_default(),
+                );
             }
         });
         let weak = Rc::downgrade(self);
-        w.organiser.connect_library_there(move || {
+        window.organiser.connect_renew_window(move || {
             let weak = weak.clone();
-            // (Once the old window has done what it is at.)
+            // Later, when the old window has finished what it is doing now.
             glib::idle_add_local_once(move || {
-                if let Some(a) = weak.upgrade() {
-                    a.renew_window();
+                if let Some(app) = weak.upgrade() {
+                    app.renew_window();
                 }
             });
         });
-        *self.window.borrow_mut() = Some(w.clone());
-        w
+        *self.window.borrow_mut() = Some(window.clone());
+        window
     }
 
     /// Carries out a request. Putting pictures into an album needs no window, unless Apertiph has
     /// to ask where to save some that won't last where they are.
-    fn handle(self: &Rc<Self>, request: Request, reply: Reply) {
-        // No album named: it's asked in the window.
+    fn handle_request(self: &Rc<Self>, request: Request, reply: ReplyFn) {
+        // A request without an album name falls through to the window, which asks for one.
         let plan = match &request {
-            Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
-            Request::ListBackups => return reply(commands::run(request)),
-            Request::Restore(name) => return self.restore(name.clone(), reply),
-            Request::AddToAlbum(plan) if plan.album != AlbumChoice::Ask => plan.clone(),
-            _ => return self.window().handle(request, reply),
+            Request::Export(_) | Request::Import(_) => return self.export_or_import(request, reply),
+            Request::ListBackups => return reply(commands::run_request(request)),
+            Request::Restore(backup_name) => return self.restore_backup(backup_name.clone(), reply),
+            Request::AddToAlbum(plan) if plan.album != AlbumChoice::AskUser => plan.clone(),
+            _ => return self.ensure_window().handle_request(request, reply),
         };
-        if let Some(w) = self.open_window() {
-            w.handle(request, reply);
+        if let Some(window) = self.existing_window() {
+            window.handle_request(request, reply);
             return;
         }
-        // No window: none is made unless Apertiph has to ask.
-        let guard = self.app.hold();
+        // There is no window, and none is made unless Apertiph has to ask something.
+        let hold_guard = self.application.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let outcome = organise::run_off_thread(plan.clone()).await;
+            let outcome = organise::add_to_album_in_background(plan.clone()).await;
             match (&outcome, weak.upgrade()) {
-                (Ok(Outcome::Temporary(_)), Some(a)) => {
-                    let w = a.window();
-                    w.present();
-                    w.organiser.settle(plan, outcome, Some(reply));
+                (Ok(AddToAlbumResult::Temporary(_)), Some(app)) => {
+                    let window = app.ensure_window();
+                    window.present();
+                    window.organiser.handle_add_to_album_result(plan, outcome, Some(reply));
                 }
-                _ => reply(commands::answer_to_adding(&plan, outcome)),
+                _ => reply(commands::add_to_album_answer(&plan, outcome)),
             }
-            drop(guard);
+            drop(hold_guard);
         });
     }
 
     /// Export or import, without a window; an open window catches up after an import.
-    fn transfer(self: &Rc<Self>, request: Request, reply: Reply) {
-        let guard = self.app.hold();
+    fn export_or_import(self: &Rc<Self>, request: Request, reply: ReplyFn) {
+        let hold_guard = self.application.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let importing = matches!(request, Request::Import(_));
-            let answer = gio::spawn_blocking(move || commands::run(request))
+            let is_import = matches!(request, Request::Import(_));
+            let answer = gio::spawn_blocking(move || commands::run_request(request))
                 .await
                 .unwrap_or_else(|_| Err(t!("error.stumbled")));
-            if importing && answer.is_ok() {
-                if let Some(w) = weak.upgrade().and_then(|a| a.open_window()) {
-                    w.organiser.marks_changed();
+            if is_import && answer.is_ok() {
+                if let Some(window) = weak.upgrade().and_then(|app| app.existing_window()) {
+                    window.organiser.notify_marks_changed();
                 }
             }
             reply(answer);
-            drop(guard);
+            drop(hold_guard);
         });
     }
 
     /// Goes back to a backup, without a window; an open window catches up.
-    fn restore(self: &Rc<Self>, name: String, reply: Reply) {
-        let guard = self.app.hold();
+    fn restore_backup(self: &Rc<Self>, backup_name: String, reply: ReplyFn) {
+        let hold_guard = self.application.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let done = gio::spawn_blocking(move || commands::restore_library(&name))
+            let result = gio::spawn_blocking(move || commands::restore_library(&backup_name))
                 .await
                 .unwrap_or_else(|_| Err(t!("error.stumbled")));
-            let window = weak.upgrade().and_then(|a| a.open_window());
-            if let (Ok(done), Some(w)) = (&done, window) {
-                w.organiser.library_replaced(done);
+            let window = weak.upgrade().and_then(|app| app.existing_window());
+            if let (Ok(replaced), Some(window)) = (&result, window) {
+                window.organiser.handle_library_replaced(replaced);
             }
-            reply(done.map(|d| (d.text(), 0)));
-            drop(guard);
+            reply(result.map(|replaced| (replaced.text(), 0)));
+            drop(hold_guard);
         });
     }
 
     /// The window was opened without a library (its file was damaged), and there is one now.
     fn renew_window(self: &Rc<Self>) {
-        let guard = self.app.hold();
-        let Some(old) = self.window.take() else { return };
-        let shown = old.viewer.current();
-        old.window.destroy();
-        let w = self.window();
-        if let Some(path) = shown {
-            w.viewer.open(&[path]);
+        let hold_guard = self.application.hold();
+        let Some(old_window) = self.window.take() else { return };
+        let shown_picture = old_window.viewer.current_path();
+        old_window.adw_window.destroy();
+        let window = self.ensure_window();
+        if let Some(path) = shown_picture {
+            window.viewer.open_paths(&[path]);
         }
-        w.present();
-        drop(guard);
+        window.present();
+        drop(hold_guard);
     }
 
     /// A command line, from this process or a second `apertiph`.
-    fn command_line(self: &Rc<Self>, cmdline: &gio::ApplicationCommandLine) -> glib::ExitCode {
-        let request = match parse(cmdline) {
+    fn handle_command_line(self: &Rc<Self>, cmdline: &gio::ApplicationCommandLine) -> glib::ExitCode {
+        let request = match parse_request(cmdline) {
             Ok(request) => request,
-            Err(code) => {
-                self.status.set(code);
-                return glib::ExitCode::from(code);
+            Err(exit_code) => {
+                self.exit_code.set(exit_code);
+                return glib::ExitCode::from(exit_code);
             }
         };
-        // The answer may come at once or later (after a question): `answered` says which.
-        let answered: Rc<Cell<Option<u8>>> = Rc::default();
-        let (cl, ans, weak) = (cmdline.clone(), answered.clone(), Rc::downgrade(self));
-        self.handle(
+        // The answer may come at once, or later (after a question). `immediate_exit_code` is set if it came
+        // at once.
+        let immediate_exit_code: Rc<Cell<Option<u8>>> = Rc::default();
+        let (cmdline, code_from_reply, weak) =
+            (cmdline.clone(), immediate_exit_code.clone(), Rc::downgrade(self));
+        self.handle_request(
             request,
-            Box::new(move |r| {
-                let code = tell(&cl, r);
-                cl.set_exit_code(glib::ExitCode::from(code));
-                cl.done();
-                ans.set(Some(code));
-                if let Some(a) = weak.upgrade() {
-                    a.status.set(code);
+            Box::new(move |answer| {
+                let exit_code = print_answer(&cmdline, answer);
+                cmdline.set_exit_code(glib::ExitCode::from(exit_code));
+                cmdline.done();
+                code_from_reply.set(Some(exit_code));
+                if let Some(app) = weak.upgrade() {
+                    app.exit_code.set(exit_code);
                 }
             }),
         );
-        glib::ExitCode::from(answered.get().unwrap_or(0))
+        glib::ExitCode::from(immediate_exit_code.get().unwrap_or(0))
     }
 }
 
-/// Says why Apertiph doesn't start, when what the user had in Snaps couldn't be copied: in the terminal,
-/// and in a window if it was to open one.
-pub fn tell_failure(error: &std::io::Error, with_window: bool) {
+/// Says why Apertiph doesn't start: the library and settings from Snaps couldn't be copied. Says it in the
+/// terminal, and also in a window if `wants_window` (Apertiph would have opened one).
+pub fn show_snaps_copy_failure(error: &std::io::Error, wants_window: bool) {
     let (title, body) = (t!("from_snaps.failed_title"), t!("from_snaps.failed_body", error = error));
     eprintln!("{title}: {body}");
-    if !with_window || adw::init().is_err() {
+    if !wants_window || adw::init().is_err() {
         return;
     }
     let dialog = adw::AlertDialog::new(Some(&title), Some(&body));
     dialog.add_response("close", &t!("from_snaps.close"));
     let main_loop = glib::MainLoop::new(None, false);
-    let ends = main_loop.clone();
-    dialog.choose(None::<&gtk::Widget>, None::<&gio::Cancellable>, move |_| ends.quit());
+    let loop_to_quit = main_loop.clone();
+    dialog.choose(None::<&gtk::Widget>, None::<&gio::Cancellable>, move |_| loop_to_quit.quit());
     main_loop.run();
 }
 
-/// The request of a command line. One that is wrong, or only asks for help, is answered here: Err is the
-/// exit status. (Only the first `apertiph` checks its command line: this one was checked there.)
-pub fn parse(cmdline: &gio::ApplicationCommandLine) -> Result<Request, u8> {
-    let args: Vec<String> = cmdline.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+/// The request that a command line makes. If the command line is wrong or only asks for help, this answers it
+/// and returns the exit status as Err. (That is rare: `main` has already checked it, in the process it was
+/// typed in.)
+pub fn parse_request(cmdline: &gio::ApplicationCommandLine) -> Result<Request, u8> {
+    let args: Vec<String> =
+        cmdline.arguments().iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     let cwd = cmdline.cwd().unwrap_or_else(|| PathBuf::from("/"));
     cli::parse(&args, &cwd).map_err(|e| {
-        let (text, code) = (e.render().to_string(), e.exit_code());
-        if code == 0 {
+        let (text, exit_code) = (e.render().to_string(), e.exit_code());
+        if exit_code == 0 {
             cmdline.print_literal(&text)
         } else {
             cmdline.printerr_literal(&text)
         }
-        code as u8
+        exit_code as u8
     })
 }
 
 /// Writes the answer in the terminal that asked, and gives the exit status.
-pub fn tell(cmdline: &gio::ApplicationCommandLine, answer: Answer) -> u8 {
+pub fn print_answer(cmdline: &gio::ApplicationCommandLine, answer: CommandResult) -> u8 {
     match answer {
         Ok((text, _)) => {
             if !text.is_empty() {
@@ -229,39 +235,39 @@ pub fn tell(cmdline: &gio::ApplicationCommandLine, answer: Answer) -> u8 {
 /// Runs Apertiph with this command line (already checked).
 pub fn run(args: &[String]) -> glib::ExitCode {
     gio::resources_register_include!("apertiph.gresource").expect("the built-in icons");
-    let app = adw::Application::builder()
+    let application = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    let state = App::new(&app);
+    let app = App::new(&application);
     {
-        let weak = Rc::downgrade(&state);
-        app.connect_startup(move |app| {
-            keys::bind_window_keys(app);
-            style::watch();
+        let weak = Rc::downgrade(&app);
+        application.connect_startup(move |application| {
+            keys::bind_window_keys(application);
+            style::watch_stylesheet();
         });
-        let exported = dbus::export(move |req, reply| {
-            let Some(a) = weak.upgrade() else { return };
-            a.handle(req, reply);
+        let dbus_interface = dbus::export_interface(move |request, reply| {
+            let Some(app) = weak.upgrade() else { return };
+            app.handle_request(request, reply);
         });
-        *state.exported.borrow_mut() = exported;
+        *app.dbus_interface.borrow_mut() = dbus_interface;
     }
     {
-        let weak = Rc::downgrade(&state);
-        app.connect_activate(move |_| {
-            let Some(a) = weak.upgrade() else { return };
-            a.window().present();
+        let weak = Rc::downgrade(&app);
+        application.connect_activate(move |_| {
+            let Some(app) = weak.upgrade() else { return };
+            app.ensure_window().present();
         });
     }
     {
-        let weak = Rc::downgrade(&state);
-        app.connect_command_line(move |_, cmdline| match weak.upgrade() {
-            Some(a) => a.command_line(cmdline),
+        let weak = Rc::downgrade(&app);
+        application.connect_command_line(move |_, cmdline| match weak.upgrade() {
+            Some(app) => app.handle_command_line(cmdline),
             None => glib::ExitCode::FAILURE,
         });
     }
-    let code = app.run_with_args(args);
-    if state.status.get() != 0 { glib::ExitCode::from(state.status.get()) } else { code }
+    let exit_code = application.run_with_args(args);
+    if app.exit_code.get() != 0 { glib::ExitCode::from(app.exit_code.get()) } else { exit_code }
 }
 
 /// Needs a display and a home of its own: tests/grid.sh gives it both.
@@ -270,188 +276,212 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::testutil::{TempDir, find, in_a_window};
+    use crate::testutil::{TempDir, find_widget, in_a_window};
     use apertiph_core::library::{self, backup};
 
-    fn start(app: &adw::Application) -> Rc<App> {
-        let a = App::new(app);
-        a.window().present();
-        a
+    fn start_app(application: &adw::Application) -> Rc<App> {
+        let app = App::new(application);
+        app.ensure_window().present();
+        app
     }
 
     impl App {
-        async fn until(&self, what: &str, is_so: impl Fn(&Window) -> bool) {
+        async fn wait_until(&self, awaited: &str, condition: impl Fn(&Window) -> bool) {
             for _ in 0..200 {
-                if self.window.borrow().as_ref().is_some_and(|w| is_so(w)) {
+                if self.window.borrow().as_ref().is_some_and(|window| condition(window)) {
                     return;
                 }
                 glib::timeout_future(Duration::from_millis(50)).await;
             }
-            panic!("it doesn't come: {what}");
+            panic!("it doesn't come: {awaited}");
         }
 
         /// Presses a button of the question, once it is asked.
-        async fn answer(self: &Rc<Self>, heading: &str, label: &str) {
-            let heading_of = |w: &Window| {
-                w.window.visible_dialog().and_downcast::<adw::AlertDialog>().and_then(|d| d.heading())
+        async fn answer_question(self: &Rc<Self>, heading: &str, button_label: &str) {
+            let heading_of = |window: &Window| {
+                window
+                    .adw_window
+                    .visible_dialog()
+                    .and_downcast::<adw::AlertDialog>()
+                    .and_then(|dialog| dialog.heading())
             };
-            self.until(heading, |w| heading_of(w).as_deref() == Some(heading)).await;
-            let is_it = |w: &gtk::Widget| {
-                w.is_mapped()
-                    && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))
+            self.wait_until(heading, |window| heading_of(window).as_deref() == Some(heading)).await;
+            let is_wanted_button = |widget: &gtk::Widget| {
+                widget.is_mapped()
+                    && widget
+                        .downcast_ref::<gtk::Button>()
+                        .is_some_and(|button| button.label().as_deref() == Some(button_label))
             };
-            let button = |w: &Window| {
-                let dialog = w.window.visible_dialog()?;
-                find(dialog.upcast_ref(), &is_it).and_downcast::<gtk::Button>()
+            let find_button = |window: &Window| {
+                let dialog = window.adw_window.visible_dialog()?;
+                find_widget(dialog.upcast_ref(), &is_wanted_button).and_downcast::<gtk::Button>()
             };
-            self.until(label, |w| button(w).is_some()).await;
-            let button = button(&self.window()).unwrap();
+            self.wait_until(button_label, |window| find_button(window).is_some()).await;
+            let button = find_button(&self.ensure_window()).unwrap();
             button.emit_clicked();
         }
 
-        async fn ask(self: &Rc<Self>, request: Request) -> Answer {
-            let (tx, rx) = async_channel::bounded(1);
-            self.handle(request, Box::new(move |r| drop(tx.send_blocking(r))));
-            rx.recv().await.unwrap()
+        async fn send_request(self: &Rc<Self>, request: Request) -> CommandResult {
+            let (answer_sender, answer_receiver) = async_channel::bounded(1);
+            self.handle_request(request, Box::new(move |answer| drop(answer_sender.send_blocking(answer))));
+            answer_receiver.recv().await.unwrap()
         }
     }
 
-    /// The window gets wider and narrower under a tiling desktop: Return is still for Cancel, and the
-    /// focus doesn't go to the picture.
+    /// A tiling desktop makes the window narrower and wider. The focus stays on Cancel, and doesn't go to the
+    /// picture.
     #[test]
     fn window_app_the_focus_stays_on_cancel() {
-        in_a_window(async move |app| {
-            let d = TempDir::new("app-focus");
-            let picture = d.path().join("a.png");
+        in_a_window(async move |application| {
+            let temp_dir = TempDir::new("app-focus");
+            let picture = temp_dir.path().join("a.png");
             image::RgbImage::new(300, 200).save(&picture).unwrap();
-            let a = start(app);
-            let w = a.window();
+            let app = start_app(application);
+            let window = app.ensure_window();
             gtk::Settings::default().unwrap().set_gtk_xft_dpi(2 * 96 * 1024);
-            w.window.set_default_size(1020, 700);
-            w.editor.open(picture);
-            let is_cancel = |w: &gtk::Widget| {
-                let action = w.downcast_ref::<gtk::Button>().and_then(|b| b.action_name());
-                w.is_mapped() && action.as_deref() == Some("edit.leave")
+            window.adw_window.set_default_size(1020, 700);
+            window.editor.open(picture);
+            let is_cancel_button = |widget: &gtk::Widget| {
+                let action_name =
+                    widget.downcast_ref::<gtk::Button>().and_then(|button| button.action_name());
+                widget.is_mapped() && action_name.as_deref() == Some("edit.leave")
             };
-            let cancel = |w: &Window| find(w.window.upcast_ref(), &is_cancel);
-            a.until("Cancel", |w| cancel(w).is_some()).await;
+            let find_cancel_button =
+                |window: &Window| find_widget(window.adw_window.upcast_ref(), &is_cancel_button);
+            app.wait_until("Cancel", |window| find_cancel_button(window).is_some()).await;
             // (Some frames, of a second each.)
             glib::timeout_future(Duration::from_millis(3000)).await;
-            assert!(cancel(&w).unwrap().grab_focus());
+            assert!(find_cancel_button(&window).unwrap().grab_focus());
             for width in [440, 1020, 440] {
-                w.window.set_default_size(width, 700);
+                window.adw_window.set_default_size(width, 700);
                 glib::timeout_future(Duration::from_millis(5000)).await;
-                assert_eq!(w.window.width(), width);
-                let focus = gtk::prelude::GtkWindowExt::focus(&w.window);
-                assert!(focus.as_ref().is_some_and(is_cancel), "{width}: {focus:?}");
+                assert_eq!(window.adw_window.width(), width);
+                let focus = gtk::prelude::GtkWindowExt::focus(&window.adw_window);
+                assert!(focus.as_ref().is_some_and(is_cancel_button), "{width}: {focus:?}");
             }
-            a.window.take().unwrap().window.destroy();
+            app.window.take().unwrap().adw_window.destroy();
         });
     }
 
-    fn spoil(file: &std::path::Path, at: usize) -> Vec<u8> {
+    fn damage_file(file: &std::path::Path, offset: usize) -> Vec<u8> {
         let mut bytes = std::fs::read(file).unwrap();
-        let end = bytes.len().min(at + 40_000);
-        bytes[at..end].fill(0xa5);
+        let end = bytes.len().min(offset + 40_000);
+        bytes[offset..end].fill(0xa5);
         std::fs::write(file, &bytes).unwrap();
         bytes
     }
 
     #[test]
     fn window_app_offers_a_backup_of_a_damaged_library() {
-        in_a_window(async move |app| {
-            let db = library::default_path();
-            let shows = |album: &'static str| move |w: &Window| w.library.show_album(album).is_ok();
+        in_a_window(async move |application| {
+            let library_path = library::default_path();
+            let shows_album = |album_name: &'static str| {
+                move |window: &Window| window.library_page.show_album(album_name).is_ok()
+            };
             {
-                let conn = library::open(&db).unwrap();
+                let conn = library::open(&library_path).unwrap();
                 library::create_album(&conn, "One").unwrap();
-                library::TABLES.make_backup(&conn, &db, backup::Why::Daily).unwrap();
+                library::TABLES.make_backup(&conn, &library_path, backup::Why::Daily).unwrap();
                 library::create_album(&conn, "Two").unwrap();
             }
             // Damaged from its start: nothing can be read.
-            let spoilt = spoil(&db, 0);
-            let a = start(app);
-            a.answer(&t!("backup.damaged_heading"), &t!("backup.not_now")).await;
+            let damaged_bytes = damage_file(&library_path, 0);
+            let app = start_app(application);
+            app.answer_question(&t!("backup.damaged_heading"), &t!("backup.not_now")).await;
             glib::timeout_future(Duration::from_millis(500)).await;
-            assert!(std::fs::read(&db).unwrap() == spoilt, "nothing is done without an answer");
-            a.window.take().unwrap().window.destroy();
+            assert!(
+                std::fs::read(&library_path).unwrap() == damaged_bytes,
+                "nothing is done without an answer"
+            );
+            app.window.take().unwrap().adw_window.destroy();
             // Again, and back: in a new window, which has the library.
-            let a = start(app);
-            let before = a.window().window.clone();
-            a.answer(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
-            a.until("the album", shows("One")).await;
-            assert!(a.window().window != before && app.windows().len() == 1);
-            assert!(!shows("Two")(&a.window()));
+            let app = start_app(application);
+            let old_window = app.ensure_window().adw_window.clone();
+            app.answer_question(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
+            app.wait_until("the album", shows_album("One")).await;
+            assert!(app.ensure_window().adw_window != old_window && application.windows().len() == 1);
+            assert!(!shows_album("Two")(&app.ensure_window()));
             // What is done now is kept.
-            let add = |album: &str| {
-                a.ask(Request::AddToAlbum(library::add_to_album::Plan { album: album.into(), files: vec![] }))
+            let add_no_pictures_to = |album_name: &str| {
+                app.send_request(Request::AddToAlbum(library::add_to_album::AddToAlbumPlan {
+                    album: album_name.into(),
+                    files: vec![],
+                }))
             };
-            assert!(add("One").await.is_err(), "no pictures: the window answers");
+            assert!(add_no_pictures_to("One").await.is_err(), "no pictures: the window answers");
 
             // Back to another while the window is open: it catches up, and Undo starts anew.
-            let d = TempDir::new("app-restore");
-            let picture = d.path().join("a.png");
+            let temp_dir = TempDir::new("app-restore");
+            let picture = temp_dir.path().join("a.png");
             image::RgbImage::new(30, 20).save(&picture).unwrap();
-            let plan = library::add_to_album::Plan { album: "Three".into(), files: vec![picture.clone()] };
-            a.window().organiser.add_to_album(plan, None);
-            a.until("the new album", shows("Three")).await;
-            let lists = |w: &Window| {
-                let is_it = |w: &gtk::Widget| {
-                    w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == "Three")
+            let plan =
+                library::add_to_album::AddToAlbumPlan { album: "Three".into(), files: vec![picture.clone()] };
+            app.ensure_window().organiser.add_to_album(plan, None);
+            app.wait_until("the new album", shows_album("Three")).await;
+            let lists_album = |window: &Window| {
+                let is_album_label = |widget: &gtk::Widget| {
+                    widget.is_mapped()
+                        && widget.downcast_ref::<gtk::Label>().is_some_and(|label| label.label() == "Three")
                 };
-                find(w.library.page.upcast_ref(), &is_it).is_some()
+                find_widget(window.library_page.page.upcast_ref(), &is_album_label).is_some()
             };
-            a.until("the new album in the sidebar", lists).await;
-            let window = a.window().window.clone();
-            let said = a.ask(Request::Restore("latest".into())).await.unwrap().0;
-            assert!(said.contains("-before-restore.db"), "{said}");
-            a.until("the album gone from the sidebar", |w| !lists(w)).await;
-            assert!(!shows("Three")(&a.window()));
-            assert!(shows("One")(&a.window()) && a.window().window == window && picture.exists());
+            app.wait_until("the new album in the sidebar", lists_album).await;
+            let window = app.ensure_window().adw_window.clone();
+            let answer_text = app.send_request(Request::Restore("latest".into())).await.unwrap().0;
+            assert!(answer_text.contains("-before-restore.db"), "{answer_text}");
+            app.wait_until("the album gone from the sidebar", |window| !lists_album(window)).await;
+            assert!(!shows_album("Three")(&app.ensure_window()));
+            assert!(
+                shows_album("One")(&app.ensure_window())
+                    && app.ensure_window().adw_window == window
+                    && picture.exists()
+            );
             // (An album made now has the number that "Three" had: Undo would take it for that.)
-            library::create_album(&library::open(&db).unwrap(), "Four").unwrap();
-            a.window().library.page.activate_action("pic.undo", None).unwrap();
-            a.window().organiser.all_done().await;
-            assert!(shows("One")(&a.window()) && shows("Four")(&a.window()));
-            assert!(a.ask(Request::Restore("nothing".into())).await.is_err());
-            let listed = a.ask(Request::ListBackups).await.unwrap().0;
-            assert!(listed.lines().count() >= 2, "{listed}");
-            a.window.take().unwrap().window.destroy();
+            library::create_album(&library::open(&library_path).unwrap(), "Four").unwrap();
+            app.ensure_window().library_page.page.activate_action("pic.undo", None).unwrap();
+            app.ensure_window().organiser.wait_until_idle().await;
+            assert!(shows_album("One")(&app.ensure_window()) && shows_album("Four")(&app.ensure_window()));
+            assert!(app.send_request(Request::Restore("nothing".into())).await.is_err());
+            let backup_list = app.send_request(Request::ListBackups).await.unwrap().0;
+            assert!(backup_list.lines().count() >= 2, "{backup_list}");
+            app.window.take().unwrap().adw_window.destroy();
 
             // Damaged further in: found by the check, and mended in the same window.
-            library::open(&db).unwrap().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
-            spoil(&db, 4096);
-            let a = start(app);
-            a.answer(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
-            a.until("the album", shows("One")).await;
-            a.window.take().unwrap().window.destroy();
+            library::open(&library_path).unwrap().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+            damage_file(&library_path, 4096);
+            let app = start_app(application);
+            app.answer_question(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
+            app.wait_until("the album", shows_album("One")).await;
+            app.window.take().unwrap().adw_window.destroy();
 
             // Gone.
             for file in ["library.db", "library.db-wal", "library.db-shm"] {
-                let _ = std::fs::remove_file(db.with_file_name(file));
+                let _ = std::fs::remove_file(library_path.with_file_name(file));
             }
-            let a = start(app);
-            a.answer(&t!("backup.gone_heading"), &t!("backup.start_empty")).await;
-            a.until("a library", |_| db.exists()).await;
+            let app = start_app(application);
+            app.answer_question(&t!("backup.gone_heading"), &t!("backup.start_empty")).await;
+            app.wait_until("a library", |_| library_path.exists()).await;
             glib::timeout_future(Duration::from_millis(1000)).await;
-            assert!(!shows("One")(&a.window()) && !backup::list(&db).is_empty());
-            a.window.take().unwrap().window.destroy();
+            assert!(!shows_album("One")(&app.ensure_window()) && !backup::list(&library_path).is_empty());
+            app.window.take().unwrap().adw_window.destroy();
         });
     }
 
-    /// The window is closed while Apertiph still has something to do: what is asked for after that gets a
-    /// new one.
+    /// The window has been closed, but Apertiph is still running. The next request gets a new window.
     #[test]
     fn window_app_a_closed_window_is_not_used_again() {
-        in_a_window(async move |app| {
-            let a = start(app);
-            let closed = a.window();
-            closed.window.close();
+        in_a_window(async move |application| {
+            let app = start_app(application);
+            let closed_window = app.ensure_window();
+            closed_window.adw_window.close();
             glib::timeout_future(Duration::from_millis(500)).await;
-            a.ask(Request::Present).await.unwrap();
-            assert!(a.window().window != closed.window);
-            assert!(a.window().window.is_visible() && a.window().window.application().is_some());
-            a.window.take().unwrap().window.destroy();
+            app.send_request(Request::PresentWindow).await.unwrap();
+            assert!(app.ensure_window().adw_window != closed_window.adw_window);
+            assert!(
+                app.ensure_window().adw_window.is_visible()
+                    && app.ensure_window().adw_window.application().is_some()
+            );
+            app.window.take().unwrap().adw_window.destroy();
         });
     }
 }

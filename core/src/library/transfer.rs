@@ -1,11 +1,11 @@
-//! Export and import of what only the library knows (ratings, favourites, tags, albums, quick
-//! edits), as one TOML file: to keep it, or to bring it into another library. Pictures are found by
-//! their path, else by their fingerprint (moved since).
+//! Export and import of what only the library knows (ratings, favourites, tags, albums, quick edits), as
+//! one TOML file: to keep it, or to bring it into another library. An import finds a picture by its path,
+//! or, if it was moved since, by its fingerprint.
 //!
-//! Importing adds: tags and album places are added, a rating or favourite in the file is set;
-//! nothing in the library is taken away, and a picture that has quick edits there keeps those. A
-//! picture in an album, or outside the library's folders, that this library doesn't have gets an
-//! entry of its own: missing, if its file isn't there.
+//! An import only adds. It adds tags and pictures in albums, and sets the ratings and favourites that the
+//! file has. It takes nothing away, and a picture that already has quick edits keeps them. If the library
+//! doesn't have a picture of the file, and it is in an album or was outside the library's folders, it gets
+//! an entry of its own, marked as missing if its file isn't there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -13,40 +13,40 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Called, SavedEdits, clean_name, now};
+use super::{AlbumMatch, SavedEdits, clean_name, now};
 
-/// The file's version; an import reads this one and older.
-const VERSION: u32 = 1;
+/// The version of the export file's format. An import reads this one and older ones.
+const EXPORT_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
-    Db(#[from] rusqlite::Error),
+    Library(#[from] rusqlite::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{}", t!("transfer.not_export", error = .0))]
-    Read(#[from] toml::de::Error),
+    NotAnExport(#[from] toml::de::Error),
     #[error("{0}")]
-    Write(#[from] toml::ser::Error),
+    Serialize(#[from] toml::ser::Error),
     #[error("{}", t!("transfer.newer", version = .0))]
-    Newer(u32),
+    NewerVersion(u32),
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-struct File {
-    // (Its name when Apertiph was called Snaps.)
-    #[serde(alias = "snaps_export")]
-    apertiph_export: u32,
-    #[serde(default)]
-    exported: String,
+struct ExportFile {
+    // (The alias is its name from when Apertiph was called Snaps.)
+    #[serde(rename = "apertiph_export", alias = "snaps_export")]
+    version: u32,
+    #[serde(default, rename = "exported")]
+    exported_at: String,
     #[serde(default, rename = "picture")]
-    pictures: Vec<Picture>,
+    pictures: Vec<ExportedPicture>,
     #[serde(default, rename = "album")]
-    albums: Vec<Album>,
+    albums: Vec<ExportedAlbum>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-struct Picture {
+struct ExportedPicture {
     path: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     fingerprint: String,
@@ -64,44 +64,44 @@ struct Picture {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-struct Album {
+struct ExportedAlbum {
     name: String,
-    /// The names of the albums it is in, from the outermost. None: from an Apertiph where a name was one
-    /// album's only, and none was in another.
+    /// The names of the albums that contain it, from the outermost. None: the file is from an Apertiph that
+    /// had no sub-albums, where each name was unique.
     #[serde(default, rename = "in")]
-    inside: Option<Vec<String>>,
+    outer_albums: Option<Vec<String>>,
     /// Its pictures' paths, in the album's order.
     #[serde(default)]
     pictures: Vec<String>,
 }
 
-fn is_zero(v: &u8) -> bool {
-    *v == 0
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
-fn is_false(v: &bool) -> bool {
-    !*v
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
-/// What an export held.
+/// How much an export wrote.
 #[derive(Debug, Default, PartialEq)]
-pub struct Exported {
+pub struct ExportCounts {
     pub pictures: usize,
     pub albums: usize,
 }
 
 /// Writes the library's marks to `to`.
-pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
-    let mut file = File {
-        apertiph_export: VERSION,
-        exported: glib::DateTime::now_local()
-            .and_then(|t| t.format_iso8601())
-            .map(|s| s.to_string())
+pub fn export(conn: &Connection, to: &Path) -> Result<ExportCounts, Error> {
+    let mut export_file = ExportFile {
+        version: EXPORT_VERSION,
+        exported_at: glib::DateTime::now_local()
+            .and_then(|now| now.format_iso8601())
+            .map(|text| text.to_string())
             .unwrap_or_default(),
-        ..File::default()
+        ..ExportFile::default()
     };
     // Every picture with a mark or quick edits, or in an album.
-    let mut st = conn.prepare(
+    let mut statement = conn.prepare(
         "SELECT id, path, COALESCE(p.fingerprint, ''), rating, favourite, outside, e.svg, e.fingerprint
          FROM pictures p LEFT JOIN edits e ON e.picture = p.id
          WHERE e.picture IS NOT NULL OR rating > 0 OR favourite
@@ -109,26 +109,26 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
             OR EXISTS (SELECT 1 FROM album_pictures WHERE picture = p.id)
          ORDER BY path",
     )?;
-    let rows = st.query_map([], |r| {
-        let edits = r.get::<_, Option<_>>(6)?.zip(r.get(7)?);
+    let rows = statement.query_map([], |row| {
+        let edits = row.get::<_, Option<_>>(6)?.zip(row.get(7)?);
         Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get(4)?,
-            r.get(5)?,
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get(4)?,
+            row.get(5)?,
             edits.map(|(svg, fingerprint)| SavedEdits { svg, fingerprint }),
         ))
     })?;
-    let mut tags_of = conn.prepare(
+    let mut tags_statement = conn.prepare(
         "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1
          ORDER BY t.name COLLATE NOCASE",
     )?;
     for row in rows {
         let (id, path, fingerprint, rating, favourite, outside, edits) = row?;
-        let tags = tags_of.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        file.pictures.push(Picture {
+        let tags = tags_statement.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        export_file.pictures.push(ExportedPicture {
             path,
             fingerprint,
             rating: rating as u8,
@@ -138,28 +138,29 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
             edits,
         });
     }
-    let mut in_album = conn.prepare(
+    let mut pictures_statement = conn.prepare(
         "SELECT p.path FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
          WHERE ap.album = ?1 ORDER BY ap.position",
     )?;
-    for mut a in super::listed(&super::album_names(conn)?, None) {
-        let name = a.names.pop().unwrap_or_default();
-        let pictures = in_album.query_map([a.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        file.albums.push(Album { name, inside: Some(a.names), pictures });
+    for mut album in super::flat_album_list(&super::album_tree_without_counts(conn)?, None) {
+        let name = album.names.pop().unwrap_or_default();
+        let pictures =
+            pictures_statement.query_map([album.id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        export_file.albums.push(ExportedAlbum { name, outer_albums: Some(album.names), pictures });
     }
-    let done = Exported { pictures: file.pictures.len(), albums: file.albums.len() };
+    let counts = ExportCounts { pictures: export_file.pictures.len(), albums: export_file.albums.len() };
     let text = format!(
         "# What Apertiph's library knows about these pictures: ratings, favourites, tags, albums, edits.\n\
          # Import it again in Apertiph (Import Library… in the menu, or `apertiph import FILE`).\n\n{}",
-        toml::to_string(&file)?
+        toml::to_string(&export_file)?
     );
-    // Whole or not at all.
+    // The file is written completely, or not at all.
     crate::fsx::write_atomic(to, text.as_bytes())?;
-    Ok(done)
+    Ok(counts)
 }
 
-impl Exported {
-    pub fn text(&self, to: &Path) -> String {
+impl ExportCounts {
+    pub fn summary_text(&self, to: &Path) -> String {
         t!(
             "transfer.exported",
             pictures = tn!("count.pictures", self.pictures),
@@ -171,184 +172,204 @@ impl Exported {
 
 /// What an import did.
 #[derive(Debug, Default, PartialEq)]
-pub struct Imported {
-    /// Pictures found (by path or fingerprint), and of those found by fingerprint.
+pub struct ImportCounts {
+    /// Pictures found by path or fingerprint. `moved` are those found by fingerprint.
     pub found: usize,
     pub moved: usize,
-    /// Pictures in the file that aren't here (those that got an entry all the same, too).
+    /// Pictures in the file that aren't here, also those that got an entry marked as missing.
     pub missing: usize,
     pub albums_made: usize,
     /// Pictures that have other quick edits here than in the file, and keep them.
     pub kept_edits: usize,
 }
 
-impl Imported {
-    pub fn text(&self) -> String {
-        let mut t = t!("transfer.imported", pictures = tn!("count.pictures", self.found));
+impl ImportCounts {
+    pub fn summary_text(&self) -> String {
+        let mut text = t!("transfer.imported", pictures = tn!("count.pictures", self.found));
         if self.moved > 0 {
-            t = t!("transfer.and_moved", text = t, more = tn!("transfer.moved", self.moved));
+            text = t!("transfer.and_moved", text = text, more = tn!("transfer.moved", self.moved));
         }
         if self.albums_made > 0 {
-            t = t!("transfer.and_albums", text = t, more = tn!("transfer.albums_made", self.albums_made));
+            text =
+                t!("transfer.and_albums", text = text, more = tn!("transfer.albums_made", self.albums_made));
         }
         if self.missing > 0 {
-            t = t!("transfer.and_missing", text = t, more = tn!("transfer.missing", self.missing));
+            text = t!("transfer.and_missing", text = text, more = tn!("transfer.missing", self.missing));
         }
         if self.kept_edits > 0 {
-            t = t!("transfer.and_kept_edits", text = t, more = tn!("transfer.kept_edits", self.kept_edits));
+            text = t!(
+                "transfer.and_kept_edits",
+                text = text,
+                more = tn!("transfer.kept_edits", self.kept_edits)
+            );
         }
-        t
+        text
     }
 }
 
-/// Runs `f` on a connection of its own to the user's library (off the main thread).
-pub fn in_default_library<T>(f: impl FnOnce(&mut Connection) -> Result<T, Error>) -> Result<T, Error> {
+/// Runs `action` with a new connection to the user's library. Call it off the main thread.
+pub fn with_default_library<T>(action: impl FnOnce(&mut Connection) -> Result<T, Error>) -> Result<T, Error> {
     let mut conn = super::open(&super::default_path())?;
-    f(&mut conn)
+    action(&mut conn)
 }
 
-/// The pictures of `file` that the library is to have an entry of, wherever they are: those in an album
-/// and those that lay outside the library's folders. Those that are there get theirs, in the transaction
-/// that the import goes on in.
-fn make_entries<'c, 'f>(
+/// The paths of the pictures that need an entry even where no scan looks: those in an album, and those that
+/// were outside the library's folders. Those whose files are here get their entries now, in the transaction
+/// that the rest of the import uses.
+fn make_needed_entries<'c, 'f>(
     conn: &'c Connection,
-    file: &'f File,
+    export_file: &'f ExportFile,
 ) -> rusqlite::Result<(rusqlite::Transaction<'c>, HashSet<&'f str>)> {
-    let mut wanted: HashSet<&str> = file.albums.iter().flat_map(|a| &a.pictures).map(|p| &**p).collect();
-    wanted.extend(file.pictures.iter().filter(|p| p.outside).map(|p| &*p.path));
-    wanted.retain(|p| Path::new(p).is_absolute());
-    let mut known = conn.prepare(
+    let mut needed_paths: HashSet<&str> =
+        export_file.albums.iter().flat_map(|album| &album.pictures).map(|path| &**path).collect();
+    needed_paths
+        .extend(export_file.pictures.iter().filter(|picture| picture.outside).map(|picture| &*picture.path));
+    needed_paths.retain(|path| Path::new(path).is_absolute());
+    let mut known_statement = conn.prepare(
         "SELECT 1 FROM pictures WHERE path = ?1 OR fingerprint = ?2 AND ?2 != '' AND missing_since IS NULL",
     )?;
-    let mut new = vec![];
-    for p in file.pictures.iter().filter(|p| wanted.contains(&*p.path)) {
-        if !known.exists([&p.path, &p.fingerprint])? {
-            new.push(PathBuf::from(&p.path));
+    let mut new_paths = vec![];
+    for picture in export_file.pictures.iter().filter(|picture| needed_paths.contains(&*picture.path)) {
+        if !known_statement.exists([&picture.path, &picture.fingerprint])? {
+            new_paths.push(PathBuf::from(&picture.path));
         }
     }
-    Ok((super::make_entries(conn, &new)?, wanted))
+    Ok((super::make_entries(conn, &new_paths)?, needed_paths))
 }
 
-/// An entry for a picture whose file isn't here. (Its file is found by its fingerprint, should it come.)
-fn add_missing(conn: &Connection, p: &Picture) -> rusqlite::Result<i64> {
-    let folder = Path::new(&p.path).parent().and_then(super::text).unwrap_or_default();
-    let is_outside = !super::is_scanned(&super::roots(conn)?, Path::new(&p.path));
+/// Adds an entry for a picture whose file isn't here. (If the file comes later, a scan finds it by its
+/// fingerprint.)
+fn add_missing_picture(conn: &Connection, picture: &ExportedPicture) -> rusqlite::Result<i64> {
+    let folder = Path::new(&picture.path).parent().and_then(super::path_as_text).unwrap_or_default();
+    let is_outside = !super::is_in_scanned_folder(&super::roots(conn)?, Path::new(&picture.path));
     conn.execute(
         "INSERT INTO pictures (path, folder, size, mtime, fingerprint, added, missing_since, outside)
          VALUES (?1, ?2, 0, ?3, ?4, ?3, ?3, ?5)",
-        params![p.path, folder, now(), p.fingerprint, is_outside],
+        params![picture.path, folder, now(), picture.fingerprint, is_outside],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
-/// Gives the picture these quick edits. False: it has others, which stay.
+/// Gives the picture these quick edits. Returns false if it has others: then it keeps those.
 fn add_edits(conn: &Connection, picture: i64, edits: &SavedEdits) -> rusqlite::Result<bool> {
     let row = params![picture, edits.svg, edits.fingerprint];
-    let added =
+    let added_count =
         conn.execute("INSERT OR IGNORE INTO edits (picture, svg, fingerprint) VALUES (?1, ?2, ?3)", row)?;
-    Ok(added > 0
+    Ok(added_count > 0
         || conn
             .prepare("SELECT 1 FROM edits WHERE picture = ?1 AND svg = ?2 AND fingerprint = ?3")?
             .exists(row)?)
 }
 
-/// The library's album at the same place, made if need be with those around it (and counted).
-fn album_for(conn: &Connection, a: &Album, made: &mut usize) -> rusqlite::Result<Option<i64>> {
-    if a.inside.is_none() {
-        if let Called::One { id, .. } = super::album_called(conn, &a.name)? {
+/// The library's album with the same full name. If there is none, it is made, and so are the missing albums
+/// that contain it; `made_count` goes up by one for each.
+fn find_or_make_album(
+    conn: &Connection,
+    album: &ExportedAlbum,
+    made_count: &mut usize,
+) -> rusqlite::Result<Option<i64>> {
+    if album.outer_albums.is_none() {
+        if let AlbumMatch::Single { id, .. } = super::find_album_by_name(conn, &album.name)? {
             return Ok(Some(id));
         }
     }
-    let mut at = None;
-    for name in a.inside.iter().flatten().chain([&a.name]) {
-        at = match super::album_at(conn, name, at)? {
-            Some(there) => Some(there),
+    let mut parent = None;
+    for name in album.outer_albums.iter().flatten().chain([&album.name]) {
+        parent = match super::album_in_parent(conn, name, parent)? {
+            Some(existing) => Some(existing),
             None => {
-                let new = super::create_album_in(conn, name, at)?;
-                *made += usize::from(new.is_some());
-                new
+                let new_album = super::create_album_in(conn, name, parent)?;
+                *made_count += usize::from(new_album.is_some());
+                new_album
             }
         };
-        if at.is_none() {
+        if parent.is_none() {
             break; // no name
         }
     }
-    Ok(at)
+    Ok(parent)
 }
 
 /// Adds the marks in `from` to the library.
-pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
-    let file: File = toml::from_str(&std::fs::read_to_string(from)?)?;
-    if file.apertiph_export > VERSION {
-        return Err(Error::Newer(file.apertiph_export));
+pub fn import(conn: &mut Connection, from: &Path) -> Result<ImportCounts, Error> {
+    let export_file: ExportFile = toml::from_str(&std::fs::read_to_string(from)?)?;
+    if export_file.version > EXPORT_VERSION {
+        return Err(Error::NewerVersion(export_file.version));
     }
-    let (tx, wanted) = make_entries(conn, &file)?;
-    let mut done = Imported::default();
+    let (tx, needed_paths) = make_needed_entries(conn, &export_file)?;
+    let mut counts = ImportCounts::default();
     // The library's picture for each path in the file.
-    let mut ids: HashMap<String, i64> = HashMap::new();
+    let mut ids_by_path: HashMap<String, i64> = HashMap::new();
     {
         let mut by_path = tx.prepare("SELECT id FROM pictures WHERE path = ?1")?;
-        let mut by_fp = tx.prepare(
+        let mut by_fingerprint = tx.prepare(
             "SELECT id FROM pictures WHERE fingerprint = ?1 AND fingerprint != ''
              ORDER BY missing_since IS NOT NULL LIMIT 1",
         )?;
-        for p in &file.pictures {
-            let id = match by_path.query_row([&p.path], |r| r.get::<_, i64>(0)).optional()? {
+        for picture in &export_file.pictures {
+            let id = match by_path.query_row([&picture.path], |row| row.get::<_, i64>(0)).optional()? {
                 Some(id) => Some(id),
-                None if !p.fingerprint.is_empty() => {
-                    let id = by_fp.query_row([&p.fingerprint], |r| r.get::<_, i64>(0)).optional()?;
-                    done.moved += id.is_some() as usize;
+                None if !picture.fingerprint.is_empty() => {
+                    let id = by_fingerprint
+                        .query_row([&picture.fingerprint], |row| row.get::<_, i64>(0))
+                        .optional()?;
+                    counts.moved += id.is_some() as usize;
                     id
                 }
                 None => None,
             };
             let id = match id {
                 Some(id) => {
-                    done.found += 1;
+                    counts.found += 1;
                     id
                 }
                 None => {
-                    done.missing += 1;
-                    if !wanted.contains(p.path.as_str()) {
+                    counts.missing += 1;
+                    if !needed_paths.contains(picture.path.as_str()) {
                         continue;
                     }
-                    add_missing(&tx, p)?
+                    add_missing_picture(&tx, picture)?
                 }
             };
-            ids.insert(p.path.clone(), id);
-            if p.rating > 0 {
-                tx.execute("UPDATE pictures SET rating = ?2 WHERE id = ?1", params![id, p.rating.min(5)])?;
+            ids_by_path.insert(picture.path.clone(), id);
+            if picture.rating > 0 {
+                tx.execute(
+                    "UPDATE pictures SET rating = ?2 WHERE id = ?1",
+                    params![id, picture.rating.min(5)],
+                )?;
             }
-            if p.favourite {
+            if picture.favourite {
                 tx.execute("UPDATE pictures SET favourite = 1 WHERE id = ?1", [id])?;
             }
-            if let Some(edits) = p.edits.as_ref().filter(|e| !e.svg.is_empty()) {
-                done.kept_edits += usize::from(!add_edits(&tx, id, edits)?);
+            if let Some(edits) = picture.edits.as_ref().filter(|edits| !edits.svg.is_empty()) {
+                counts.kept_edits += usize::from(!add_edits(&tx, id, edits)?);
             }
-            for t in p.tags.iter().filter_map(|t| clean_name(t)) {
-                tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&t])?;
+            for tag in picture.tags.iter().filter_map(|tag| clean_name(tag)) {
+                tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&tag])?;
                 tx.execute(
                     "INSERT OR IGNORE INTO picture_tags (picture, tag)
                      VALUES (?1, (SELECT id FROM tags WHERE name = ?2))",
-                    params![id, t],
+                    params![id, tag],
                 )?;
             }
         }
     }
-    for a in &file.albums {
-        let Some(album) = album_for(&tx, a, &mut done.albums_made)? else { continue };
-        for path in &a.pictures {
-            let id = match ids.get(path) {
+    for exported_album in &export_file.albums {
+        let Some(album_id) = find_or_make_album(&tx, exported_album, &mut counts.albums_made)? else {
+            continue;
+        };
+        for path in &exported_album.pictures {
+            let id = match ids_by_path.get(path) {
                 Some(id) => Some(*id),
                 None => tx
-                    .query_row("SELECT id FROM pictures WHERE path = ?1", [path], |r| r.get(0))
+                    .query_row("SELECT id FROM pictures WHERE path = ?1", [path], |row| row.get(0))
                     .optional()?,
             };
             if let Some(id) = id {
-                tx.execute(super::marks::APPEND_TO_ALBUM, params![album, id])?;
+                tx.execute(super::marks::APPEND_TO_ALBUM_SQL, params![album_id, id])?;
             }
         }
     }
     tx.commit()?;
-    Ok(done)
+    Ok(counts)
 }

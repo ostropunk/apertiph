@@ -10,74 +10,79 @@ use std::time::{Duration, Instant};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{KEEP_MISSING_SECS, REWRITE_SECS, begin, marks, mtime_of, now, text};
+use super::{KEEP_MISSING_SECS, MAX_REWRITE_GAP_SECS, begin, marks, mtime_of, now, path_as_text};
 use crate::folder;
 
 pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
-    let mut st = conn.prepare("SELECT path FROM roots ORDER BY path")?;
-    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-    rows.map(|r| r.map(PathBuf::from)).collect()
+    let mut statement = conn.prepare("SELECT path FROM roots ORDER BY path")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    rows.map(|root| root.map(PathBuf::from)).collect()
 }
 
-/// `path` as the library spells it, if it is in one of `roots`: a library folder may be a link, or
-/// be reached through one (moved to a bigger disk, a link left in its place), and the file named
-/// by another way. None: outside, or gone.
-pub fn path_in(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
-    // A link to a picture is a picture of the folder it is in; else the file it leads to counts.
-    let itself = (!path.is_dir())
+/// `path` as the library has it, if it is in one of `roots`. The two can differ: a library folder may be a
+/// link, or be reached through one (it was moved to a bigger disk, and a link left in its place). None: the
+/// file is outside the library, or doesn't exist.
+pub fn path_in_library(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    // A link to a picture counts as a picture in the link's own folder. If that isn't in the library, the
+    // file that the link leads to counts.
+    let path_in_real_folder = (!path.is_dir())
         .then(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
         .flatten()
-        .filter(|p| p.exists());
-    let leads_to = path.canonicalize().ok();
-    let spelled_so = roots.iter().filter(|r| path.starts_with(r));
-    let roots: Vec<(&PathBuf, PathBuf)> = spelled_so
-        .chain(roots.iter().filter(|r| !path.starts_with(r)))
-        .filter_map(|r| Some((r, r.canonicalize().ok()?)))
+        .filter(|candidate| candidate.exists());
+    let real_path = path.canonicalize().ok();
+    let roots_with_path = roots.iter().filter(|root| path.starts_with(root));
+    let real_roots: Vec<(&PathBuf, PathBuf)> = roots_with_path
+        .chain(roots.iter().filter(|root| !path.starts_with(root)))
+        .filter_map(|root| Some((root, root.canonicalize().ok()?)))
         .collect();
-    [itself, leads_to].into_iter().flatten().find_map(|p| {
-        roots.iter().find_map(|(root, real)| {
-            let rest = p.strip_prefix(real).ok()?;
-            Some(if rest.as_os_str().is_empty() { root.to_path_buf() } else { root.join(rest) })
+    [path_in_real_folder, real_path].into_iter().flatten().find_map(|candidate| {
+        real_roots.iter().find_map(|(root, real_root)| {
+            let path_in_root = candidate.strip_prefix(real_root).ok()?;
+            Some(if path_in_root.as_os_str().is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(path_in_root)
+            })
         })
     })
 }
 
 pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
-    if let Some(p) = text(path) {
-        conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [p])?;
+    if let Some(path_text) = path_as_text(path) {
+        conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [path_text])?;
     }
     Ok(())
 }
 
-/// Stops keeping track of a folder. Its pictures count as missing (so what only the library knows
-/// about them survives a while), unless another folder in the library still holds them, or an album has
-/// them.
+/// Stops keeping track of a folder. Its pictures count as missing, so their marks are kept. The exceptions:
+/// pictures that are also in another of the library's folders stay as they are, and those in an album stay as
+/// pictures outside the library's folders.
 pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
-    let Some(p) = text(path) else { return Ok(()) };
+    let Some(path_text) = path_as_text(path) else { return Ok(()) };
     let tx = begin(conn)?;
     let conn = &tx;
-    conn.execute("DELETE FROM roots WHERE path = ?1", [p])?;
-    let others = roots(conn)?;
-    let still_held = |f: &Path| others.iter().any(|r| f.starts_with(r));
+    conn.execute("DELETE FROM roots WHERE path = ?1", [path_text])?;
+    let other_roots = roots(conn)?;
+    let is_in_other_root = |folder: &Path| other_roots.iter().any(|root| folder.starts_with(root));
     // Those in albums stay, as pictures outside the library's folders.
-    let in_albums: Vec<String> = conn
+    let paths_in_albums: Vec<String> = conn
         .prepare("SELECT path FROM pictures WHERE id IN (SELECT picture FROM album_pictures)")?
-        .query_map([], |r| r.get(0))?
+        .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    for picture in in_albums.iter().filter(|p| Path::new(p).is_absolute()) {
-        if !super::is_scanned(&others, Path::new(picture)) {
-            conn.execute("UPDATE pictures SET outside = 1 WHERE path = ?1", [picture])?;
+    for picture_path in paths_in_albums.iter().filter(|path| Path::new(path).is_absolute()) {
+        if !super::is_in_scanned_folder(&other_roots, Path::new(picture_path)) {
+            conn.execute("UPDATE pictures SET outside = 1 WHERE path = ?1", [picture_path])?;
         }
     }
-    let mut st = conn.prepare("SELECT path FROM folders")?;
-    let folders: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    for f in folders {
-        let fp = Path::new(&f);
-        if fp.starts_with(path) && !still_held(fp) {
-            forget_folder(conn, &f)?;
+    let mut statement = conn.prepare("SELECT path FROM folders")?;
+    let folders: Vec<String> = statement.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    for folder in folders {
+        let folder_path = Path::new(&folder);
+        if folder_path.starts_with(path) && !is_in_other_root(folder_path) {
+            forget_folder(conn, &folder)?;
         }
     }
-    drop(st);
+    drop(statement);
     tx.commit()
 }
 
@@ -99,475 +104,531 @@ pub struct ScanReport {
     pub updated: usize,
     pub moved: usize,
     pub missing: usize,
-    /// New pictures whose names lack the ending their contents call for (`folder::repaired_name`).
+    /// New pictures whose names lack the ending that fits their contents (`folder::repaired_path`).
     pub misnamed: Vec<PathBuf>,
 }
 
 impl ScanReport {
-    pub fn changed(&self) -> bool {
+    pub fn has_changes(&self) -> bool {
         self.added + self.updated + self.moved + self.missing > 0
     }
 
-    fn add(&mut self, more: ScanReport) {
-        self.added += more.added;
-        self.updated += more.updated;
-        self.moved += more.moved;
-        self.missing += more.missing;
-        self.misnamed.extend(more.misnamed);
+    fn add(&mut self, other: ScanReport) {
+        self.added += other.added;
+        self.updated += other.updated;
+        self.moved += other.moved;
+        self.missing += other.missing;
+        self.misnamed.extend(other.misnamed);
     }
 }
 
 /// A fingerprint that finds a picture again after a move or rename: its size and a hash of its
 /// first and last 64 KiB.
 pub fn fingerprint(path: &Path, size: u64) -> std::io::Result<String> {
-    const PART: u64 = 64 * 1024;
-    let mut f = File::open(path)?;
-    let mut h = Md5::new();
-    h.update(size.to_le_bytes());
-    let mut buf = vec![0; PART.min(size) as usize];
-    f.read_exact(&mut buf)?;
-    h.update(&buf);
-    if size > PART {
-        let start = size.saturating_sub(PART).max(PART);
-        f.seek(SeekFrom::Start(start))?;
-        let mut tail = vec![0; (size - start) as usize];
-        f.read_exact(&mut tail)?;
-        h.update(&tail);
+    const PART_BYTES: u64 = 64 * 1024;
+    let mut file = File::open(path)?;
+    let mut hasher = Md5::new();
+    hasher.update(size.to_le_bytes());
+    let mut first_part = vec![0; PART_BYTES.min(size) as usize];
+    file.read_exact(&mut first_part)?;
+    hasher.update(&first_part);
+    if size > PART_BYTES {
+        let last_part_start = size.saturating_sub(PART_BYTES).max(PART_BYTES);
+        file.seek(SeekFrom::Start(last_part_start))?;
+        let mut last_part = vec![0; (size - last_part_start) as usize];
+        file.read_exact(&mut last_part)?;
+        hasher.update(&last_part);
     }
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// The fingerprint of the file as it is now ("" if it can't be read).
 #[cfg(any(test, feature = "testing"))]
 pub fn fingerprint_now(path: &Path) -> String {
-    std::fs::metadata(path).and_then(|m| fingerprint(path, m.len())).unwrap_or_default()
+    std::fs::metadata(path).and_then(|metadata| fingerprint(path, metadata.len())).unwrap_or_default()
 }
 
-/// The fingerprint of the file as it is now with a hash of all its contents after it ("" if it can't be
-/// read), for what may not be put on another picture (see
-/// `SavedEdits::are_made_on`). Reads the whole file.
-pub fn whole_fingerprint_now(path: &Path) -> String {
-    let whole = || -> std::io::Result<String> {
+/// The fingerprint of the file, then `+` and a hash of the whole file ("" if it can't be read). For what
+/// must never be put on another picture (see `SavedEdits::were_made_on`). Reads the whole file.
+pub fn whole_file_fingerprint(path: &Path) -> String {
+    let read_and_hash = || -> std::io::Result<String> {
         let mut file = File::open(path)?;
-        let ends = fingerprint(path, file.metadata()?.len())?;
-        let mut h = Md5::new();
-        let mut buf = vec![0; 1024 * 1024];
+        let short_fingerprint = fingerprint(path, file.metadata()?.len())?;
+        let mut hasher = Md5::new();
+        let mut buffer = vec![0; 1024 * 1024];
         loop {
-            match file.read(&mut buf)? {
+            match file.read(&mut buffer)? {
                 0 => break,
-                n => h.update(&buf[..n]),
+                byte_count => hasher.update(&buffer[..byte_count]),
             }
         }
-        let all: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        Ok(format!("{ends}{WHOLE}{all}"))
+        let whole_hash: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(format!("{short_fingerprint}{WHOLE_HASH_SEPARATOR}{whole_hash}"))
     };
-    whole().unwrap_or_default()
+    read_and_hash().unwrap_or_default()
 }
 
-/// Between a file's `fingerprint` and the hash of all of it.
-pub(super) const WHOLE: char = '+';
+/// Stands between a file's `fingerprint` and the hash of the whole file.
+pub(super) const WHOLE_HASH_SEPARATOR: char = '+';
 
 /// When the picture was taken, by its EXIF, as Unix seconds (camera time read as local time).
-pub fn taken(path: &Path) -> Option<i64> {
-    crate::info::shot(path).taken
+pub fn date_taken(path: &Path) -> Option<i64> {
+    crate::info::camera_facts(path).taken_at
 }
 
-/// A picture's file that is new to the library, or not as it knows it.
-pub(super) struct Found {
+/// A picture file that is new to the library, or that differs from its entry there.
+pub(super) struct FoundFile {
     pub path: PathBuf,
     folder: String,
     pub size: u64,
     pub mtime: i64,
-    arrived: i64,
+    arrived_at: i64,
     /// Outside the library's folders (see `outside`).
-    outside: bool,
+    is_outside: bool,
 }
 
-impl Found {
+impl FoundFile {
     /// None: no file is there.
-    pub fn at(path: PathBuf, outside: bool) -> Option<Found> {
-        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-        Some(Found {
-            folder: text(path.parent()?)?.to_string(),
-            size: meta.len(),
-            mtime: mtime_of(&meta),
-            arrived: super::arrived_of(&meta),
+    pub fn at(path: PathBuf, is_outside: bool) -> Option<FoundFile> {
+        let metadata = std::fs::metadata(&path).ok().filter(|metadata| metadata.is_file())?;
+        Some(FoundFile {
+            folder: path_as_text(path.parent()?)?.to_string(),
+            size: metadata.len(),
+            mtime: mtime_of(&metadata),
+            arrived_at: super::arrived_of(&metadata),
             path,
-            outside,
+            is_outside,
         })
     }
 }
 
-/// What its contents say: read without the library's lock, as it can take a while.
-pub(super) struct Contents {
-    file: Found,
+/// A file, with what was read from its contents. Reading can take a while, so it is done before the library
+/// is locked.
+pub(super) struct ReadPicture {
+    file: FoundFile,
     fingerprint: String,
-    taken: Option<i64>,
-    misnamed: bool,
+    date_taken: Option<i64>,
+    is_misnamed: bool,
 }
 
-impl Contents {
+impl ReadPicture {
     /// None: it can't be read now.
-    pub fn read(file: Found) -> Option<Contents> {
+    pub fn read(file: FoundFile) -> Option<ReadPicture> {
         let fingerprint = fingerprint(&file.path, file.size).ok()?;
-        let taken = taken(&file.path);
-        let misnamed = folder::repaired_name(&file.path).is_some();
-        Some(Contents { file, fingerprint, taken, misnamed })
+        let date_taken = date_taken(&file.path);
+        let is_misnamed = folder::repaired_path(&file.path).is_some();
+        Some(ReadPicture { file, fingerprint, date_taken, is_misnamed })
     }
 }
 
-/// A folder that was looked into.
-struct Looked {
-    path: String,
+/// A folder that a scan looked into, and what differs there from the library.
+struct FolderChanges {
+    folder: String,
     mtime: i64,
-    /// Pictures the library has here that aren't.
-    gone: Vec<String>,
+    /// Pictures that the library has here, but whose files aren't there.
+    gone_paths: Vec<String>,
     /// Back where they were, the same file.
-    back: Vec<String>,
+    returned_paths: Vec<String>,
     /// New or changed.
-    found: Vec<Found>,
+    found: Vec<FoundFile>,
 }
 
 /// Brings the library up to date with the folders. Only folders whose own date changed are
-/// looked into (a file added, removed or renamed changes it), unless `full`.
+/// looked into (a file added, removed or renamed changes it), unless `is_full`.
 #[cfg(any(test, feature = "testing"))]
-pub fn scan(conn: &mut Connection, full: bool) -> rusqlite::Result<ScanReport> {
-    scan_with(conn, full, &HashSet::new())
+pub fn scan(conn: &mut Connection, is_full: bool) -> rusqlite::Result<ScanReport> {
+    scan_with(conn, is_full, &HashSet::new())
 }
 
-/// Files read before they are written to the library together, and the longest they wait.
+/// Files that were read are written to the library together: this many, or as many as were read in this time.
 const BATCH_FILES: usize = 200;
 const BATCH_TIME: Duration = Duration::from_secs(1);
 
-/// Like [`scan`], also looking into the folders in `force` (where a file may have changed
-/// without the folder's date changing).
+/// Like [`scan`], and also looks into the folders in `forced_folders` (where a file may have changed without
+/// the folder's date changing).
 ///
-/// The library is locked only while something is written, a moment at a time; what was seen before
-/// is looked at again just before (see `lock_after`), as Apertiph itself may have moved a file
-/// meanwhile. A folder counts as seen when all of it is written: a scan that is stopped goes on from
-/// there the next time.
-pub fn scan_with(conn: &Connection, full: bool, force: &HashSet<PathBuf>) -> rusqlite::Result<ScanReport> {
+/// The library is locked only for short moments, while something is written. Just before each write, the
+/// files are checked again (see `look_then_lock`), as Apertiph itself may have moved one meanwhile. A
+/// folder's date is saved only when all its pictures are written, so after a scan that was stopped, the next
+/// one goes on from there.
+pub fn scan_with(
+    conn: &Connection,
+    is_full: bool,
+    forced_folders: &HashSet<PathBuf>,
+) -> rusqlite::Result<ScanReport> {
     let mut report = ScanReport::default();
-    scan_telling(conn, full, force, &mut report)?;
+    scan_into_report(conn, is_full, forced_folders, &mut report)?;
     Ok(report)
 }
 
-/// The same; `report` has what is in the library now, also after an error: the next scan finds that
-/// known already, and says nothing of it.
-pub fn scan_telling(
+/// The same, but puts what it changed into `report` step by step. So `report` is right also after an error,
+/// and that matters: the next scan finds those changes already in the library and doesn't report them.
+pub fn scan_into_report(
     conn: &Connection,
-    full: bool,
-    force: &HashSet<PathBuf>,
+    is_full: bool,
+    forced_folders: &HashSet<PathBuf>,
     report: &mut ScanReport,
 ) -> rusqlite::Result<()> {
     let known_folders: HashMap<String, i64> = {
-        let mut st = conn.prepare("SELECT path, mtime FROM folders")?;
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+        let mut statement = conn.prepare("SELECT path, mtime FROM folders")?;
+        statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?
     };
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut looked = vec![];
+    let mut seen_folders: HashSet<String> = HashSet::new();
+    let mut folder_changes = vec![];
     for root in roots(conn)? {
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            let Some(dir_s) = text(&dir).map(str::to_string) else { continue };
-            // One that can't be read now (its disk unplugged) is gone for now, like its pictures.
-            let Ok(meta) = std::fs::metadata(&dir) else { continue };
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            if !seen.insert(dir_s.clone()) {
+        let mut folders_to_visit = vec![root];
+        while let Some(folder) = folders_to_visit.pop() {
+            let Some(folder_text) = path_as_text(&folder).map(str::to_string) else { continue };
+            // A folder that can't be read now (its disk is unplugged) counts as gone, and so do its pictures.
+            let Ok(metadata) = std::fs::metadata(&folder) else { continue };
+            let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+            if !seen_folders.insert(folder_text.clone()) {
                 continue;
             }
-            let mtime = mtime_of(&meta);
-            let changed = full || force.contains(&dir) || known_folders.get(&dir_s) != Some(&mtime);
+            let mtime = mtime_of(&metadata);
+            let must_look_into = is_full
+                || forced_folders.contains(&folder)
+                || known_folders.get(&folder_text) != Some(&mtime);
             let mut files = vec![];
-            for e in entries.flatten() {
-                if e.file_name().to_string_lossy().starts_with('.') {
-                    crate::fsx::remove_if_left_over(&e.path());
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    crate::fsx::remove_if_left_over(&entry.path());
                     continue;
                 }
-                let Ok(ft) = e.file_type() else { continue };
-                let p = e.path();
-                if ft.is_dir() {
-                    stack.push(p);
-                } else if changed && (ft.is_file() || p.is_file()) && folder::is_picture(&p) {
-                    files.push(p);
+                let Ok(file_type) = entry.file_type() else { continue };
+                let path = entry.path();
+                if file_type.is_dir() {
+                    folders_to_visit.push(path);
+                } else if must_look_into
+                    && (file_type.is_file() || path.is_file())
+                    && folder::is_picture(&path)
+                {
+                    files.push(path);
                 }
             }
-            if changed {
-                looked.push(look(conn, dir_s, mtime, files)?);
+            if must_look_into {
+                folder_changes.push(compare_folder(conn, folder_text, mtime, files)?);
             }
         }
     }
-    let outside = super::outside::look_outside(conn)?;
-    // What is gone first, so that a picture moved from any folder to any other is found as moved.
-    let gone: Vec<&String> = known_folders.keys().filter(|f| !seen.contains(*f)).collect();
-    let any_outside = !outside.gone.is_empty() || !outside.back.is_empty();
-    if any_outside || !gone.is_empty() || looked.iter().any(|l| !l.gone.is_empty() || !l.back.is_empty()) {
-        let mut new = ScanReport::default();
-        let (tx, (still_gone, still_back)) = lock_after(conn, || {
-            let is_there = |p: &&String| Path::new(p).exists();
-            let gone = looked.iter().flat_map(|l| &l.gone).chain(&outside.gone);
-            let back = looked.iter().flat_map(|l| &l.back).chain(&outside.back);
-            Ok((gone.filter(|p| !is_there(p)).collect::<Vec<_>>(), back.filter(is_there).collect::<Vec<_>>()))
+    let outside_changes = super::outside::find_outside_changes(conn)?;
+    // First what is gone, so that a picture that was moved between any two folders is recognised as moved.
+    let gone_folders: Vec<&String> =
+        known_folders.keys().filter(|folder| !seen_folders.contains(*folder)).collect();
+    let has_outside_changes =
+        !outside_changes.gone_paths.is_empty() || !outside_changes.returned_paths.is_empty();
+    if has_outside_changes
+        || !gone_folders.is_empty()
+        || folder_changes
+            .iter()
+            .any(|changes| !changes.gone_paths.is_empty() || !changes.returned_paths.is_empty())
+    {
+        let mut new_report = ScanReport::default();
+        let (tx, (still_gone, still_back)) = look_then_lock(conn, || {
+            let is_there = |path: &&String| Path::new(path).exists();
+            let gone_pictures = folder_changes
+                .iter()
+                .flat_map(|changes| &changes.gone_paths)
+                .chain(&outside_changes.gone_paths);
+            let back_pictures = folder_changes
+                .iter()
+                .flat_map(|changes| &changes.returned_paths)
+                .chain(&outside_changes.returned_paths);
+            Ok((
+                gone_pictures.filter(|path| !is_there(path)).collect::<Vec<_>>(),
+                back_pictures.filter(is_there).collect::<Vec<_>>(),
+            ))
         })?;
-        for f in gone {
-            new.missing += tx.execute(
+        for folder in gone_folders {
+            new_report.missing += tx.execute(
                 "UPDATE pictures SET missing_since = ?2
                  WHERE folder = ?1 AND missing_since IS NULL AND NOT outside",
-                params![f, now()],
+                params![folder, now()],
             )?;
-            tx.execute("DELETE FROM folders WHERE path = ?1", [f])?;
+            tx.execute("DELETE FROM folders WHERE path = ?1", [folder])?;
         }
-        for p in still_gone {
-            new.missing += tx.execute(
+        for path in still_gone {
+            new_report.missing += tx.execute(
                 "UPDATE pictures SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
-                params![p, now()],
+                params![path, now()],
             )?;
         }
-        for p in still_back {
-            new.added += tx.execute(
+        for path in still_back {
+            new_report.added += tx.execute(
                 "UPDATE pictures SET missing_since = NULL, trashed = 0
                  WHERE path = ?1 AND missing_since IS NOT NULL",
-                [p],
+                [path],
             )?;
         }
         tx.commit()?;
-        report.add(new);
+        report.add(new_report);
     }
-    // Then the new and changed ones, some at a time, and each folder after its last.
+    // Then the new and changed files, some at a time. Each folder is finished after its last file.
     let mut batch = Batch::default();
-    let mut since = Instant::now();
-    let folders = looked.into_iter().map(|l| (l.found, Some((l.path, l.mtime))));
-    for (found, folder) in folders.chain([(outside.found, None)]) {
-        for file in found {
+    let mut batch_start = Instant::now();
+    let found_by_folder =
+        folder_changes.into_iter().map(|changes| (changes.found, Some((changes.folder, changes.mtime))));
+    for (found_files, finished_folder) in found_by_folder.chain([(outside_changes.found, None)]) {
+        for file in found_files {
             debug_assert!(conn.is_autocommit(), "no lock on the library while a file is read");
             let folder = file.folder.clone();
-            match Contents::read(file) {
-                Some(read) => batch.read.push(read),
+            match ReadPicture::read(file) {
+                Some(picture) => batch.pictures.push(picture),
                 // It can't be read now: every scan tries again.
                 None => {
-                    batch.unsettled.insert(folder);
+                    batch.unsettled_folders.insert(folder);
                 }
             }
-            if batch.read.len() >= BATCH_FILES || since.elapsed() > BATCH_TIME {
+            if batch.pictures.len() >= BATCH_FILES || batch_start.elapsed() > BATCH_TIME {
                 batch.write(conn, report)?;
-                since = Instant::now();
+                batch_start = Instant::now();
             }
         }
-        batch.whole.extend(folder);
+        batch.finished_folders.extend(finished_folder);
     }
     batch.write(conn, report)?;
-    report.moved += super::outside::take_places_back(conn)?;
-    report.moved += super::outside::follow_copies(conn)?;
+    report.moved += super::outside::put_originals_back_in_albums(conn)?;
+    report.moved += super::outside::let_copies_stand_in(conn)?;
     forget_long_gone(conn)
 }
 
-/// Pictures that were read outside the library's folders, into the library.
-/// They are in it once the caller ends the transaction.
-pub(super) fn write_new(
+/// Writes pictures outside the library's folders, which have been read, to the library. The caller commits the
+/// transaction.
+pub(super) fn write_outside_pictures(
     conn: &Connection,
-    read: Vec<Contents>,
+    pictures: Vec<ReadPicture>,
 ) -> rusqlite::Result<rusqlite::Transaction<'_>> {
-    Ok(Batch { read, ..Batch::default() }.begin_write(conn)?.0)
+    Ok(Batch { pictures, ..Batch::default() }.begin_write(conn)?.0)
 }
 
-/// Looks at the disk with `look`, then locks the library to write what that saw. Not the other way
-/// round: a slow disk (a network folder) would keep everything else from writing. If something else
-/// wrote in between, or the lock was long in coming, it is looked at again: Apertiph may have moved a
-/// file, or another program saved one.
-fn lock_after<T>(
+/// Checks files on the disk with `look`, then locks the library, so that what was seen can be written. It isn't
+/// done the other way round, because a slow disk (a network folder) would then keep everything else from
+/// writing. If something else wrote to the library meanwhile, or the lock took long to get, `look` runs
+/// again: Apertiph may have moved a file, or another program may have saved one.
+fn look_then_lock<T>(
     conn: &Connection,
     mut look: impl FnMut() -> rusqlite::Result<T>,
 ) -> rusqlite::Result<(rusqlite::Transaction<'_>, T)> {
-    /// After so many it is written all the same: what is wrong then, the next scan finds.
-    const MOST_LOOKS: usize = 5;
-    const LONG: Duration = Duration::from_millis(50);
-    // It changes when another connection writes.
-    let version = || conn.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
-    let mut looks = 0;
+    /// After this many tries it is written all the same. If something is wrong then, the next scan corrects it.
+    const MAX_LOOKS: usize = 5;
+    const MAX_LOCK_WAIT: Duration = Duration::from_millis(50);
+    // This number changes when another connection has written.
+    let data_version = || conn.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0));
+    let mut look_count = 0;
     loop {
-        let before = version()?;
-        let seen = look()?;
-        looks += 1;
-        let asked = Instant::now();
+        let version_before = data_version()?;
+        let look_result = look()?;
+        look_count += 1;
+        let lock_asked_at = Instant::now();
         let tx = begin(conn)?;
-        let is_fresh = asked.elapsed() < LONG && version()? == before;
-        if is_fresh || looks == MOST_LOOKS {
-            return Ok((tx, seen));
+        let is_fresh = lock_asked_at.elapsed() < MAX_LOCK_WAIT && data_version()? == version_before;
+        if is_fresh || look_count == MAX_LOOKS {
+            return Ok((tx, look_result));
         }
     }
 }
 
 /// Compares a folder's pictures with what the library has there.
-fn look(conn: &Connection, path: String, mtime: i64, files: Vec<PathBuf>) -> rusqlite::Result<Looked> {
-    /// Its size, date, whether it is missing, and whether it was outside the library's folders.
-    type Known = (i64, i64, bool, bool);
-    let mut st = conn.prepare_cached(
+fn compare_folder(
+    conn: &Connection,
+    folder: String,
+    mtime: i64,
+    files: Vec<PathBuf>,
+) -> rusqlite::Result<FolderChanges> {
+    /// Its size, its date, whether it is missing, and whether it is outside the library's folders.
+    type KnownFile = (i64, i64, bool, bool);
+    let mut statement = conn.prepare_cached(
         "SELECT path, size, mtime, missing_since IS NOT NULL, outside FROM pictures WHERE folder = ?1",
     )?;
-    let mut known: HashMap<String, Known> = st
-        .query_map([&path], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+    let mut known_files: HashMap<String, KnownFile> = statement
+        .query_map([&folder], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))))?
         .collect::<Result<_, _>>()?;
-    let mut l = Looked { path, mtime, gone: vec![], back: vec![], found: vec![] };
-    for p in files {
-        let Some(ps) = text(&p) else { continue };
-        let Some(file) = Found::at(p.clone(), false) else { continue };
-        match known.remove(ps) {
-            Some((size, mtime, missing, false)) if (size, mtime) == (file.size as i64, file.mtime) => {
-                if missing {
-                    l.back.push(ps.to_string());
+    let mut changes =
+        FolderChanges { folder, mtime, gone_paths: vec![], returned_paths: vec![], found: vec![] };
+    for path in files {
+        let Some(path_text) = path_as_text(&path) else { continue };
+        let Some(file) = FoundFile::at(path.clone(), false) else { continue };
+        match known_files.remove(path_text) {
+            Some((size, mtime, is_missing, false)) if (size, mtime) == (file.size as i64, file.mtime) => {
+                if is_missing {
+                    changes.returned_paths.push(path_text.to_string());
                 }
             }
-            _ => l.found.push(file),
+            _ => changes.found.push(file),
         }
     }
-    l.gone = known.into_iter().filter(|(_, (_, _, missing, _))| !missing).map(|(p, _)| p).collect();
-    Ok(l)
+    changes.gone_paths = known_files
+        .into_iter()
+        .filter(|(_, (_, _, is_missing, _))| !is_missing)
+        .map(|(path, _)| path)
+        .collect();
+    Ok(changes)
 }
 
 /// What is to be written to the library at once.
 #[derive(Default)]
 struct Batch {
-    read: Vec<Contents>,
-    /// Folders with all their pictures written, and their dates.
-    whole: Vec<(String, i64)>,
-    /// Folders with a file that changed since it was looked at, or couldn't be read: not seen yet,
-    /// whatever their date.
-    unsettled: HashSet<String>,
+    pictures: Vec<ReadPicture>,
+    /// Folders whose pictures are all read, and the folders' dates.
+    finished_folders: Vec<(String, i64)>,
+    /// Folders with a file that changed after it was read, or couldn't be read. The next scan looks into
+    /// them again, whatever their date.
+    unsettled_folders: HashSet<String>,
 }
 
 impl Batch {
     fn write(&mut self, conn: &Connection, report: &mut ScanReport) -> rusqlite::Result<()> {
-        if self.read.is_empty() && self.whole.is_empty() {
+        if self.pictures.is_empty() && self.finished_folders.is_empty() {
             return Ok(());
         }
-        let (tx, new) = self.begin_write(conn)?;
+        let (tx, new_report) = self.begin_write(conn)?;
         tx.commit()?;
-        report.add(new);
+        report.add(new_report);
         Ok(())
     }
 
-    /// The same, for the caller to end; and what is new with it.
+    /// The same, but the caller commits the transaction. Also returns what it changed.
     fn begin_write<'c>(
         &mut self,
         conn: &'c Connection,
     ) -> rusqlite::Result<(rusqlite::Transaction<'c>, ScanReport)> {
-        let mut new = ScanReport::default();
-        let (tx, (as_they_were, back)) = lock_after(conn, || {
-            let is_as_it_was = |r: &Contents| {
-                std::fs::metadata(&r.file.path)
-                    .is_ok_and(|m| m.len() == r.file.size && mtime_of(&m) == r.file.mtime)
+        let mut new_report = ScanReport::default();
+        let (tx, (are_unchanged, maybe_existing_paths)) = look_then_lock(conn, || {
+            let is_unchanged = |picture: &ReadPicture| {
+                std::fs::metadata(&picture.file.path).is_ok_and(|metadata| {
+                    metadata.len() == picture.file.size && mtime_of(&metadata) == picture.file.mtime
+                })
             };
-            let as_they_were: Vec<bool> = self.read.iter().map(is_as_it_was).collect();
-            Ok((as_they_were, may_be_back(conn, &self.read)?))
+            let are_unchanged: Vec<bool> = self.pictures.iter().map(is_unchanged).collect();
+            Ok((are_unchanged, find_maybe_existing_paths(conn, &self.pictures)?))
         })?;
-        for (r, as_it_was) in self.read.drain(..).zip(as_they_were) {
-            // Moved, or changed again, since it was read: the next scan has it.
-            if as_it_was {
-                write_picture(&tx, r, &back, &mut new)?;
+        for (picture, is_unchanged) in self.pictures.drain(..).zip(are_unchanged) {
+            // If the file was moved or changed after it was read, the next scan takes it.
+            if is_unchanged {
+                write_picture(&tx, picture, &maybe_existing_paths, &mut new_report)?;
             } else {
-                self.unsettled.insert(r.file.folder);
+                self.unsettled_folders.insert(picture.file.folder);
             }
         }
-        for (path, mtime) in self.whole.drain(..) {
-            let mtime = if self.unsettled.contains(&path) { 0 } else { mtime };
+        for (folder, mtime) in self.finished_folders.drain(..) {
+            let mtime = if self.unsettled_folders.contains(&folder) { 0 } else { mtime };
             tx.execute(
                 "INSERT INTO folders (path, mtime) VALUES (?1, ?2)
                  ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime",
-                params![path, mtime],
+                params![folder, mtime],
             )?;
         }
-        Ok((tx, new))
+        Ok((tx, new_report))
     }
 }
 
-/// The record of a picture that is missing.
-struct Gone {
+/// The library's entry for a missing picture.
+struct MissingPicture {
     id: i64,
     has_marks: bool,
-    /// Its file may be where it was, though it isn't seen now.
-    may_be_back: bool,
+    /// Its file may still be at its path, though it can't be seen now (its disk may be unplugged).
+    may_still_exist: bool,
 }
 
-/// The missing picture that the file at `path`, with this fingerprint, most likely is or is a copy of
-/// (rules 2 and 4).
-fn gone_picture(
+/// The missing picture that the file at `path` most likely is, or is a copy of: one with this fingerprint
+/// (rules 2 and 4 in docs/design.md, "Whose marks a file gets").
+fn find_missing_picture(
     conn: &Connection,
     path: &Path,
     fingerprint: &str,
-    back: &HashSet<String>,
-) -> rusqlite::Result<Option<Gone>> {
-    let mut st = conn.prepare_cached(&format!(
+    maybe_existing_paths: &HashSet<String>,
+) -> rusqlite::Result<Option<MissingPicture>> {
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT id, path, {} FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL
          ORDER BY missing_since DESC, id DESC",
-        marks::has_marks("pictures")
+        marks::has_marks_sql("pictures")
     ))?;
-    let latest_first: Vec<(i64, String, bool)> =
-        st.query_map([fingerprint], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-    let candidates = latest_first.into_iter().map(|(id, old_path, has_marks)| {
-        let may_be_back = back.contains(&old_path);
+    let missing_entries: Vec<(i64, String, bool)> = statement
+        .query_map([fingerprint], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let candidates = missing_entries.into_iter().map(|(id, old_path, has_marks)| {
+        let may_still_exist = maybe_existing_paths.contains(&old_path);
         // A whole folder renamed: each picture is found by its name in it.
-        let is_namesake = may_be_back && Path::new(&old_path).file_name() == path.file_name();
-        ((may_be_back, !is_namesake, !is_namesake && !has_marks), Gone { id, has_marks, may_be_back })
+        let is_namesake = may_still_exist && Path::new(&old_path).file_name() == path.file_name();
+        (
+            (may_still_exist, !is_namesake, !is_namesake && !has_marks),
+            MissingPicture { id, has_marks, may_still_exist },
+        )
     });
-    Ok(candidates.min_by_key(|(rank, _)| *rank).map(|(_, gone)| gone))
+    Ok(candidates.min_by_key(|(rank, _)| *rank).map(|(_, picture)| picture))
 }
 
-/// Of the missing pictures with the contents of these files, the paths where the file may be: it is there
-/// (its folder was taken out of the library), or its folder isn't, or is empty: its disk may be away.
-fn may_be_back(conn: &Connection, read: &[Contents]) -> rusqlite::Result<HashSet<String>> {
-    let mut st = conn
+/// Of the missing pictures with the same contents as these files, the paths where the original file may still
+/// be: the file is there (its folder was taken out of the library), or its folder is gone or empty (its disk
+/// may be unplugged).
+fn find_maybe_existing_paths(
+    conn: &Connection,
+    pictures: &[ReadPicture],
+) -> rusqlite::Result<HashSet<String>> {
+    let mut statement = conn
         .prepare_cached("SELECT path FROM pictures WHERE fingerprint = ?1 AND missing_since IS NOT NULL")?;
-    let mut back = HashSet::new();
-    for r in read {
-        for path in st.query_map([&r.fingerprint], |r| r.get::<_, String>(0))? {
+    let mut maybe_existing_paths = HashSet::new();
+    for picture in pictures {
+        for path in statement.query_map([&picture.fingerprint], |row| row.get::<_, String>(0))? {
             let path = path?;
-            let p = Path::new(&path);
-            // (A relative path is no place: another picture has that now, see `give_up_path`.)
-            if p.is_absolute() && (p.exists() || p.parent().is_some_and(super::is_away)) {
-                back.insert(path);
+            let file_path = Path::new(&path);
+            // (A path that isn't absolute was given up, as another picture has it now: see `release_path`.)
+            if file_path.is_absolute()
+                && (file_path.exists() || file_path.parent().is_some_and(super::is_away))
+            {
+                maybe_existing_paths.insert(path);
             }
         }
     }
-    Ok(back)
+    Ok(maybe_existing_paths)
 }
 
 fn write_picture(
     tx: &Connection,
-    r: Contents,
-    back: &HashSet<String>,
+    picture: ReadPicture,
+    maybe_existing_paths: &HashSet<String>,
     report: &mut ScanReport,
 ) -> rusqlite::Result<()> {
-    let Contents { file, fingerprint, taken, misnamed } = r;
-    let Some(path) = text(&file.path) else { return Ok(()) };
+    let ReadPicture { file, fingerprint, date_taken, is_misnamed } = picture;
+    let Some(path) = path_as_text(&file.path) else { return Ok(()) };
     // Whose marks it gets: the rules are in docs/design.md ("Whose marks a file gets").
-    let here: Option<(i64, String, Option<i64>)> = tx
+    let entry_here: Option<(i64, String, Option<i64>)> = tx
         .prepare_cached("SELECT id, fingerprint, missing_since FROM pictures WHERE path = ?1")?
-        .query_row([path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row([path], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?;
-    let is_same_file = here.as_ref().is_some_and(|(_, known, _)| *known == fingerprint);
-    // Saved again under its name, with new contents.
-    let rewritten = here
+    let is_same_file =
+        entry_here.as_ref().is_some_and(|(_, known_fingerprint, _)| *known_fingerprint == fingerprint);
+    // The file was saved again with new contents, under the same name.
+    let rewritten_id = entry_here
         .as_ref()
-        .filter(|(_, _, missing_since)| missing_since.is_none_or(|t| t >= now() - REWRITE_SECS))
+        .filter(|(_, _, missing_since)| {
+            missing_since.is_none_or(|since| since >= now() - MAX_REWRITE_GAP_SECS)
+        })
         .map(|(id, ..)| *id);
-    let gone = if is_same_file { None } else { gone_picture(tx, &file.path, &fingerprint, back)? };
-    let has_moved = gone.as_ref().is_some_and(|g| !g.may_be_back && (g.has_marks || rewritten.is_none()));
-    let (record, marks_from) = match (&here, gone) {
-        (Some((id, ..)), _) if is_same_file => (Some(*id), None),
-        (_, Some(gone)) if has_moved => (Some(gone.id), None),
-        _ if rewritten.is_some() => (rewritten, None),
-        (_, gone) => (None, gone.map(|g| g.id)),
+    let missing_picture = if is_same_file {
+        None
+    } else {
+        find_missing_picture(tx, &file.path, &fingerprint, maybe_existing_paths)?
     };
-    if let Some((id, ..)) = here {
-        if record == Some(id) {
+    let has_moved = missing_picture
+        .as_ref()
+        .is_some_and(|picture| !picture.may_still_exist && (picture.has_marks || rewritten_id.is_none()));
+    let (entry_id, marks_source_id) = match (&entry_here, missing_picture) {
+        (Some((id, ..)), _) if is_same_file => (Some(*id), None),
+        (_, Some(missing_picture)) if has_moved => (Some(missing_picture.id), None),
+        _ if rewritten_id.is_some() => (rewritten_id, None),
+        (_, missing_picture) => (None, missing_picture.map(|picture| picture.id)),
+    };
+    if let Some((id, ..)) = entry_here {
+        if entry_id == Some(id) {
             report.updated += 1;
         } else {
-            marks::give_up_path(tx, path)?;
+            marks::release_path(tx, path)?;
         }
     }
     report.moved += has_moved as usize;
     let (size, mtime) = (file.size as i64, file.mtime);
-    match record {
+    match entry_id {
         Some(id) => {
             tx.prepare_cached(
                 "UPDATE pictures SET path = ?2, folder = ?3, size = ?4, mtime = ?5, taken = ?6,
@@ -579,9 +640,9 @@ fn write_picture(
                 file.folder,
                 size,
                 mtime,
-                taken,
+                date_taken,
                 fingerprint,
-                file.outside
+                file.is_outside
             ])?;
         }
         None => {
@@ -594,16 +655,16 @@ fn write_picture(
                 file.folder,
                 size,
                 mtime,
-                taken,
+                date_taken,
                 fingerprint,
-                file.arrived,
-                file.outside
+                file.arrived_at,
+                file.is_outside
             ])?;
-            if let Some(original) = marks_from {
-                marks::copy_marks(tx, original, tx.last_insert_rowid())?;
+            if let Some(original_id) = marks_source_id {
+                marks::copy_marks(tx, original_id, tx.last_insert_rowid())?;
             }
             report.added += 1;
-            if misnamed && !file.outside {
+            if is_misnamed && !file.is_outside {
                 report.misnamed.push(file.path);
             }
         }
@@ -611,14 +672,14 @@ fn write_picture(
     Ok(())
 }
 
-/// Forgets the pictures gone for long, if nothing only the library knows would go with them.
-/// (Whether one was deleted, or its disk is in a drawer, can't be told: a marked one is kept for as
-/// long as it takes.)
+/// Forgets the pictures that have been missing for long, but not those that have marks: whether a picture was
+/// deleted or its disk lies in a drawer can't be known, so those are kept without a time limit.
 fn forget_long_gone(conn: &Connection) -> rusqlite::Result<()> {
-    let them = format!("FROM pictures WHERE missing_since < ?1 AND NOT {}", marks::has_marks("pictures"));
-    let before = now() - KEEP_MISSING_SECS;
-    if conn.prepare(&format!("SELECT 1 {them} LIMIT 1"))?.exists([before])? {
-        conn.execute(&format!("DELETE {them}"), [before])?;
+    let long_gone_sql =
+        format!("FROM pictures WHERE missing_since < ?1 AND NOT {}", marks::has_marks_sql("pictures"));
+    let missing_before = now() - KEEP_MISSING_SECS;
+    if conn.prepare(&format!("SELECT 1 {long_gone_sql} LIMIT 1"))?.exists([missing_before])? {
+        conn.execute(&format!("DELETE {long_gone_sql}"), [missing_before])?;
     }
     Ok(())
 }
@@ -631,23 +692,23 @@ mod tests {
     /// The disk is looked at without the lock, and again if something was written meanwhile.
     #[test]
     fn the_lock_comes_after_the_look() {
-        let d = TempDir::new("lock-after");
-        let db = d.path().join("lib/library.db");
-        let conn = super::super::open(&db).unwrap();
-        let other = super::super::open(&db).unwrap();
-        other.pragma_update(None, "busy_timeout", 0).unwrap();
-        let write = || other.execute("INSERT INTO tags (name) VALUES (hex(randomblob(8)))", []);
-        for (writes, looks_wanted) in [(0, 1), (2, 3), (99, 5)] {
-            let mut looks = 0;
-            let (tx, seen) = lock_after(&conn, || {
-                looks += 1;
-                if looks <= writes {
+        let temp_dir = TempDir::new("lock-after");
+        let library_file = temp_dir.path().join("lib/library.db");
+        let conn = super::super::open(&library_file).unwrap();
+        let other_conn = super::super::open(&library_file).unwrap();
+        other_conn.pragma_update(None, "busy_timeout", 0).unwrap();
+        let write = || other_conn.execute("INSERT INTO tags (name) VALUES (hex(randomblob(8)))", []);
+        for (writes, expected_looks) in [(0, 1), (2, 3), (99, 5)] {
+            let mut look_count = 0;
+            let (tx, looks_seen) = look_then_lock(&conn, || {
+                look_count += 1;
+                if look_count <= writes {
                     write().expect("not locked while the disk is looked at");
                 }
-                Ok(looks)
+                Ok(look_count)
             })
             .unwrap();
-            assert_eq!(seen, looks_wanted);
+            assert_eq!(looks_seen, expected_looks);
             assert!(write().is_err(), "locked now");
             tx.commit().unwrap();
             write().unwrap();

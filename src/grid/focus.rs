@@ -1,22 +1,24 @@
-//! The focus and the choice in the grid, and the page's layout, which moves the focus too. What
-//! GTK does of itself (cells are used again for other pictures, a closed menu gives the focus back to
-//! its cell) is told apart here from what the user does, so that `target`, which has the rule, only
-//! hears of the latter; and what the rule says is done here.
+//! GTK's side of the focus and the choice in the grid; and the focus when the page's layout changes, which
+//! moves it too. The rule for them is in `focus_and_choice`, which must hear only of what the user does.
+//! GTK moves the focus on its own too: it uses cells again for other pictures, and a menu that closes gives
+//! the focus back to its cell. This file tells the two apart, and carries out what the rule decides.
 
-use super::target::{ActionFor, Choice, InGrid, Listed};
+use super::focus_and_choice::{ActionDecision, Choice, GridState, ListedItem};
 use super::*;
 use apertiph_core::fsx::name_of;
 
-/// GTK may move the focus until this many frames have begun after a change of the list.
-const FRAMES_TO_SETTLE: u32 = 3;
+/// After a change of the list, GTK may still move the focus during this many frames.
+const FRAMES_UNTIL_SETTLED: u32 = 3;
 
-/// A new layout is waited for no longer than this.
-const MOST_FRAMES: u32 = 30;
-const TIMES_PUT_BACK: u32 = 4;
+/// How many frames to wait, at most, until a new layout is on the screen.
+const MAX_LAYOUT_FRAMES: u32 = 30;
+/// How many times (once a frame) the focus is put back after a change of the layout: the side that comes up
+/// takes the focus itself, some frames later.
+const FOCUS_RESTORE_COUNT: u32 = 4;
 
 /// A part of the page that can have the focus.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Side {
+enum PageSide {
     Sidebar,
     #[default]
     Content,
@@ -24,315 +26,361 @@ enum Side {
 
 /// What has happened to the focus, the choice and the layout.
 #[derive(Default)]
-pub(super) struct Watch {
+pub(super) struct FocusTracking {
     /// The grid's list is changing: GTK moves the focus and the choice, not the user.
     is_list_changing: Cell<bool>,
-    /// How many frames it still takes to settle.
+    /// In how many more frames GTK may still move the focus after a change of the list.
     frames_to_settle: Cell<u32>,
-    /// The next list is of another place.
-    is_place_new: Cell<bool>,
-    /// The user changed the choice, or the focus came to where it may not belong: `settle` sees
-    /// to it, once GTK is done.
+    /// The user has gone to another view: the next list is that one's.
+    is_view_new: Cell<bool>,
+    /// The user changed the choice; or the focus may be in the wrong place. `sync_choice_and_focus` deals with
+    /// both once GTK is done, and `is_sync_scheduled` says that it is about to run.
     has_choice_changed: Cell<bool>,
-    is_focus_doubted: Cell<bool>,
-    will_settle: Cell<bool>,
-    /// The focus was last in a menu, a dialog or a message, which give it back when they close.
-    is_focus_away: Cell<bool>,
+    must_check_focus: Cell<bool>,
+    is_sync_scheduled: Cell<bool>,
+    /// The focus was last in a menu, a dialog or a toast, which gives it back when it closes.
+    is_focus_in_menu_or_dialog: Cell<bool>,
     is_focus_in_grid: Cell<bool>,
-    /// Where in the page the focus was when the layout last stood still, and whether it does.
-    side: Cell<Side>,
-    widget: glib::WeakRef<gtk::Widget>,
+    /// The side and the widget that had the focus before the layout began to change, and whether it is
+    /// changing now.
+    focused_side: Cell<PageSide>,
+    focused_widget: glib::WeakRef<gtk::Widget>,
     is_layout_changing: Cell<bool>,
 }
 
-fn listed(list: &[Shown]) -> Vec<Listed<'_>> {
-    list.iter().map(|s| Listed { path: s.path(), is_tile: matches!(s, Shown::Tile(_)) }).collect()
+fn to_listed_items(grid_items: &[GridItem]) -> Vec<ListedItem<'_>> {
+    grid_items
+        .iter()
+        .map(|item| ListedItem { path: item.path(), is_tile: matches!(item, GridItem::Tile(_)) })
+        .collect()
 }
 
 fn is_in_menu(widget: &gtk::Widget) -> bool {
     widget.ancestor(gtk::Popover::static_type()).is_some()
 }
 
-impl LibraryView {
+impl LibraryPage {
     pub(super) fn connect_focus(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.grid_sel.connect_selection_changed(move |sel, _, _| {
-            let Some(v) = weak.upgrade().filter(|v| !v.watch.is_list_changing.get()) else { return };
-            // Sub-folders' tiles are never chosen (Ctrl+A and the rubber band take them in).
-            let tiles = v.tile_count();
-            if (0..tiles).any(|i| sel.is_selected(i)) {
-                sel.unselect_range(0, tiles);
+        self.grid_selection.connect_selection_changed(move |selection, _, _| {
+            let Some(library_page) =
+                weak.upgrade().filter(|library_page| !library_page.focus_tracking.is_list_changing.get())
+            else {
+                return;
+            };
+            // Sub-folders' tiles can't be chosen, but Ctrl+A and the rubber band do it: undo that.
+            let tile_count = library_page.tile_count();
+            if (0..tile_count).any(|i| selection.is_selected(i)) {
+                selection.unselect_range(0, tile_count);
                 return;
             }
-            v.watch.has_choice_changed.set(true);
-            v.settle_soon();
-            v.update_controls();
+            library_page.focus_tracking.has_choice_changed.set(true);
+            library_page.sync_choice_and_focus_soon();
+            library_page.update_controls();
         });
         let weak = Rc::downgrade(self);
         self.window.connect_focus_widget_notify(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.focus_changed();
-                v.note_side_soon();
+            if let Some(library_page) = weak.upgrade() {
+                library_page.note_focus_change();
+                library_page.note_focused_side_soon();
             }
         });
-        // What is shown in the grid's place, or a button there, changed: the focus follows, once it
-        // is on screen (a widget that isn't can't take it).
+        // Another page shows in the grid's place, or a button there came or went: the focus may have to move.
+        // That waits until the page is on the screen: a widget that isn't can't take the focus.
         let weak = Rc::downgrade(self);
-        let changed = move || {
+        let keep_focus_usable_soon = move || {
             let weak = weak.clone();
             glib::idle_add_local_once(move || {
-                if let Some(v) = weak.upgrade() {
-                    v.keep_focus();
+                if let Some(library_page) = weak.upgrade() {
+                    library_page.keep_focus_usable();
                 }
             });
         };
-        let c = changed.clone();
-        self.stack.connect_visible_child_notify(move |_| c());
-        self.new_album.connect_visible_notify(move |_| changed());
+        let on_stack_change = keep_focus_usable_soon.clone();
+        self.content_stack.connect_visible_child_notify(move |_| on_stack_change());
+        self.new_album_button.connect_visible_notify(move |_| keep_focus_usable_soon());
         let weak = Rc::downgrade(self);
-        self.split.connect_collapsed_notify(move |_| {
-            let Some(v) = weak.upgrade() else { return };
-            v.watch.is_layout_changing.set(true);
-            // Once the sides are on screen in their new places (what isn't can't have the focus), and
-            // for some frames more: the page that comes up takes the focus itself.
-            let (weak, frames, put_back) = (Rc::downgrade(&v), Cell::new(0), Cell::new(0));
-            v.page.add_tick_callback(move |_, _| {
-                let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
-                frames.set(frames.get() + 1);
-                if !v.are_sides_mapped() && frames.get() < MOST_FRAMES {
+        self.split_view.connect_collapsed_notify(move |_| {
+            let Some(library_page) = weak.upgrade() else { return };
+            library_page.focus_tracking.is_layout_changing.set(true);
+            // Put the focus back once the sides are on the screen in the new layout (a widget that isn't can't
+            // take it), and again in the next few frames: the page that comes up takes the focus itself.
+            let (weak, frame_count, restore_count) =
+                (Rc::downgrade(&library_page), Cell::new(0), Cell::new(0));
+            library_page.page.add_tick_callback(move |_, _| {
+                let Some(library_page) = weak.upgrade() else { return glib::ControlFlow::Break };
+                frame_count.set(frame_count.get() + 1);
+                if !library_page.are_sides_mapped() && frame_count.get() < MAX_LAYOUT_FRAMES {
                     return glib::ControlFlow::Continue;
                 }
-                v.put_focus_back();
-                put_back.set(put_back.get() + 1);
-                if put_back.get() < TIMES_PUT_BACK {
+                library_page.restore_focus();
+                restore_count.set(restore_count.get() + 1);
+                if restore_count.get() < FOCUS_RESTORE_COUNT {
                     return glib::ControlFlow::Continue;
                 }
-                v.watch.is_layout_changing.set(false);
-                v.note_side_soon();
+                library_page.focus_tracking.is_layout_changing.set(false);
+                library_page.note_focused_side_soon();
                 glib::ControlFlow::Break
             });
         });
-        // Between the sidebar and the grid, when only one of them shows: the focus goes along.
+        // When only one side shows and the user goes from one to the other, the focus goes along.
         let weak = Rc::downgrade(self);
-        self.split.connect_show_content_notify(move |split| {
-            let Some(v) = weak.upgrade().filter(|_| split.is_collapsed()) else { return };
-            glib::idle_add_local_once(move || v.focus_grid());
+        self.split_view.connect_show_content_notify(move |split_view| {
+            let Some(library_page) = weak.upgrade().filter(|_| split_view.is_collapsed()) else { return };
+            glib::idle_add_local_once(move || library_page.focus_grid());
         });
     }
 
-    // --- the place -----------------------------------------------------------------------
+    // --- the view ------------------------------------------------------------------------
 
-    /// The user goes to `view` (named `label`): the next list is that place's.
-    pub(super) fn go_to_place(&self, view: View, label: String) {
-        if self.current.borrow().0 != view {
-            self.leave_place();
+    /// Makes `view` (named `label`) the view shown: the next list is that one's.
+    pub(super) fn set_shown_view(&self, view: View, label: String) {
+        if self.shown_view.borrow().0 != view {
+            self.leave_view();
         }
-        *self.current.borrow_mut() = (view, label);
+        *self.shown_view.borrow_mut() = (view, label);
     }
 
-    /// The user leaves the place shown: what is chosen there isn't any more.
-    pub(super) fn leave_place(&self) {
-        self.watch.is_place_new.set(true);
-        self.watch.is_list_changing.set(true);
-        self.grid_sel.unselect_all();
-        self.watch.is_list_changing.set(false);
-        self.watch.has_choice_changed.set(false);
-        self.target.borrow_mut().place_changes();
+    /// Leaves the view shown: nothing in it stays chosen.
+    pub(super) fn leave_view(&self) {
+        self.focus_tracking.is_view_new.set(true);
+        self.focus_tracking.is_list_changing.set(true);
+        self.grid_selection.unselect_all();
+        self.focus_tracking.is_list_changing.set(false);
+        self.focus_tracking.has_choice_changed.set(false);
+        self.focus_and_choice.borrow_mut().user_left_view();
         self.update_controls();
     }
 
     // --- the list ------------------------------------------------------------------------
 
-    /// The grid shows `items`: another place's from the top; the same place's where it is
-    /// scrolled to (only what differs changes), with the choice and the focus the rule gives.
-    pub(super) fn set_items(&self, items: Vec<Shown>) {
-        self.settle();
-        let is_place_new = self.watch.is_place_new.take();
-        let old: Vec<Shown> = (0..self.pictures.n_items())
-            .filter_map(|i| self.pictures.item(i))
-            .filter_map(|o| Shown::of(&o))
+    /// Shows `new_items` in the grid. Those of another view show from the top. In the same view only what
+    /// differs changes, so the grid stays scrolled to where it is, and the rule (`focus_and_choice`) decides
+    /// what is chosen and where the focus is.
+    pub(super) fn show_items(&self, new_items: Vec<GridItem>) {
+        self.sync_choice_and_focus();
+        let is_view_new = self.focus_tracking.is_view_new.take();
+        let old_items: Vec<GridItem> = (0..self.grid_items.n_items())
+            .filter_map(|i| self.grid_items.item(i))
+            .filter_map(|item| GridItem::from_model_item(&item))
             .collect();
-        if old == items && !is_place_new && !self.target.borrow().is_waiting_for_list() {
+        if old_items == new_items && !is_view_new && !self.focus_and_choice.borrow().is_waiting_for_list() {
             return;
         }
-        let paths: Vec<&Path> = items.iter().map(Shown::path).collect();
-        let before: Vec<&Path> = old.iter().map(Shown::path).collect();
-        let chosen = if is_place_new { vec![] } else { self.selected_paths() };
-        self.watch.is_list_changing.set(true);
-        let changes = if is_place_new {
-            // (Also what the user did with the old list meanwhile.)
-            self.target.borrow_mut().place_changes();
-            vec![list_change::Replace { at: 0, removed: old.len(), added: 0..items.len() }]
+        let new_paths: Vec<&Path> = new_items.iter().map(GridItem::path).collect();
+        let old_paths: Vec<&Path> = old_items.iter().map(GridItem::path).collect();
+        let chosen_paths = if is_view_new { vec![] } else { self.chosen_paths() };
+        self.focus_tracking.is_list_changing.set(true);
+        let changes = if is_view_new {
+            // (Again, as in `leave_view`: the user may have done something in the old list since.)
+            self.focus_and_choice.borrow_mut().user_left_view();
+            vec![list_change::ListChange {
+                position: 0,
+                removed_count: old_items.len(),
+                added_range: 0..new_items.len(),
+            }]
         } else {
-            list_change::changes(&before, &paths)
+            list_change::changes_between(&old_paths, &new_paths)
         };
-        // The picture with the focus is taken out and put in again (another order): GTK loses it.
-        let had_focus = self.target.borrow().focus().and_then(|f| before.iter().position(|p| *p == f));
-        let is_focus_lost = had_focus.is_some_and(|i| {
-            changes.iter().any(|c| (c.at..c.at + c.removed).contains(&i)) && paths.contains(&before[i])
+        // In another order, the picture with the focus is taken out of the list and put in again: GTK
+        // loses the focus then.
+        let old_focus_index = self
+            .focus_and_choice
+            .borrow()
+            .focus()
+            .and_then(|focused_path| old_paths.iter().position(|path| *path == focused_path));
+        let is_focus_lost = old_focus_index.is_some_and(|i| {
+            changes
+                .iter()
+                .any(|change| (change.position..change.position + change.removed_count).contains(&i))
+                && new_paths.contains(&old_paths[i])
         });
-        let was_in_grid = self.focused_item().is_some();
+        let was_focus_in_grid = self.focused_list_item().is_some();
         for change in changes {
-            let added: Vec<glib::BoxedAnyObject> =
-                items[change.added].iter().cloned().map(Shown::object).collect();
-            self.pictures.splice(change.at as u32, change.removed as u32, &added);
+            let added_items: Vec<glib::BoxedAnyObject> =
+                new_items[change.added_range].iter().cloned().map(GridItem::into_model_item).collect();
+            self.grid_items.splice(change.position as u32, change.removed_count as u32, &added_items);
         }
-        // Those that stay, with other marks or previews.
-        for (i, new) in items.iter().enumerate() {
+        // Items that stay, but whose marks or previews have changed.
+        for (i, new_item) in new_items.iter().enumerate() {
             let i = i as u32;
-            let Some(item) = self.pictures.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-            match new {
-                _ if Shown::of(item.upcast_ref()).as_ref() == Some(new) => {}
-                // In its item, without telling the list: that costs the more, the more there are
-                // (seconds for 5,000 pictures).
-                Shown::Picture(p) => drop(item.replace(p.clone())),
-                Shown::Tile(_) => self.pictures.splice(i, 1, &[new.clone().object()]),
+            let Some(model_item) = self.grid_items.item(i).and_downcast::<glib::BoxedAnyObject>() else {
+                continue;
+            };
+            match new_item {
+                _ if GridItem::from_model_item(model_item.upcast_ref()).as_ref() == Some(new_item) => {}
+                // Changed inside its item, without telling the list: telling it takes longer the more pictures
+                // change (seconds for 5,000). `refresh_marks` updates the cells.
+                GridItem::Picture(picture) => drop(model_item.replace(picture.clone())),
+                GridItem::Tile(_) => self.grid_items.splice(i, 1, &[new_item.clone().into_model_item()]),
             }
         }
-        let Choice { paths: choose, is_focus_moved } = self.target.borrow_mut().list_changes(
-            &listed(if is_place_new { &[] } else { &old }),
-            chosen,
-            &listed(&items),
-        );
-        let positions = gtk::Bitset::new_empty();
-        for (i, path) in paths.iter().enumerate() {
-            if choose.contains(*path) {
-                positions.add(i as u32);
+        let Choice { paths: paths_to_choose, is_focus_moved } =
+            self.focus_and_choice.borrow_mut().update_for_new_list(
+                &to_listed_items(if is_view_new { &[] } else { &old_items }),
+                chosen_paths,
+                &to_listed_items(&new_items),
+            );
+        let chosen_positions = gtk::Bitset::new_empty();
+        for (i, path) in new_paths.iter().enumerate() {
+            if paths_to_choose.contains(*path) {
+                chosen_positions.add(i as u32);
             }
         }
-        if !self.grid_sel.selection().equals(&positions) {
-            self.grid_sel.set_selection(&positions, &gtk::Bitset::new_range(0, paths.len() as u32));
+        if !self.grid_selection.selection().equals(&chosen_positions) {
+            self.grid_selection
+                .set_selection(&chosen_positions, &gtk::Bitset::new_range(0, new_paths.len() as u32));
         }
-        // (While the focus is elsewhere, a picture that only comes in place of another isn't scrolled
-        // to.)
-        let is_choice_moved = is_focus_moved && !choose.is_empty();
-        if was_in_grid || self.focused_item().is_some() || is_place_new || is_choice_moved || is_focus_lost {
-            self.focus_target();
+        // (If the focus is outside the grid, and only passes to a neighbour because its picture went, the
+        // grid isn't scrolled to that one.)
+        let is_choice_moved = is_focus_moved && !paths_to_choose.is_empty();
+        if was_focus_in_grid
+            || self.focused_list_item().is_some()
+            || is_view_new
+            || is_choice_moved
+            || is_focus_lost
+        {
+            self.move_focus_to_its_picture();
         }
         // While a window over this one has the keyboard, GTK leaves the focus on the cell that is gone,
         // and then takes it to the start of the page.
-        if was_in_grid && self.focused_item().is_none() && !items.is_empty() {
+        if was_focus_in_grid && self.focused_list_item().is_none() && !new_items.is_empty() {
             self.grid.grab_focus();
         }
-        self.wait_for_list_to_settle();
-        self.watch.is_list_changing.set(false);
+        self.count_frames_until_settled();
+        self.focus_tracking.is_list_changing.set(false);
         self.refresh_marks();
         self.update_controls();
     }
 
-    fn wait_for_list_to_settle(&self) {
-        if self.watch.frames_to_settle.replace(FRAMES_TO_SETTLE) > 0 {
+    fn count_frames_until_settled(&self) {
+        if self.focus_tracking.frames_to_settle.replace(FRAMES_UNTIL_SETTLED) > 0 {
             return;
         }
-        let weak = self.itself.clone();
+        let weak = self.weak_self.clone();
         self.window.add_tick_callback(move |_, _| {
-            let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let left = v.watch.frames_to_settle.get() - 1;
-            v.watch.frames_to_settle.set(left);
-            if left > 0 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+            let Some(library_page) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let frames_left = library_page.focus_tracking.frames_to_settle.get() - 1;
+            library_page.focus_tracking.frames_to_settle.set(frames_left);
+            if frames_left > 0 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
         });
     }
 
-    /// GTK may be moving the focus after a change of the list.
+    /// Whether the list changed so recently that GTK may still be moving the focus because of it.
     pub(super) fn has_list_just_changed(&self) -> bool {
-        self.watch.frames_to_settle.get() > 0
+        self.focus_tracking.frames_to_settle.get() > 0
     }
 
     // --- the focus -----------------------------------------------------------------------
 
-    /// The focus went elsewhere in the window: the user moved it, unless a menu or a dialog gave it
-    /// back or the list just changed; or it came into the grid from elsewhere, where a single
-    /// chosen picture is to have it.
-    fn focus_changed(&self) {
-        let watch = &self.watch;
-        if watch.is_list_changing.get() {
+    /// Called when the focus moves in the window. If it is on a picture now, the user moved it there, with
+    /// these exceptions, where `sync_choice_and_focus` checks where it belongs: a menu or a dialog gave the
+    /// focus back; the list has just changed; or the focus came into the grid from outside while one picture
+    /// is chosen, which is then the one to have it.
+    fn note_focus_change(&self) {
+        let focus_tracking = &self.focus_tracking;
+        if focus_tracking.is_list_changing.get() {
             return;
         }
         let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) else { return };
         let Some(path) = self.focused_path() else {
-            watch.is_focus_away.set(is_in_menu(&focus) || !focus.is_ancestor(&self.page));
-            watch.is_focus_in_grid.set(focus == self.grid || focus.is_ancestor(&self.grid));
+            focus_tracking
+                .is_focus_in_menu_or_dialog
+                .set(is_in_menu(&focus) || !focus.is_ancestor(&self.page));
+            focus_tracking.is_focus_in_grid.set(focus == self.grid || focus.is_ancestor(&self.grid));
             return;
         };
-        let was_away = watch.is_focus_away.replace(false);
-        let was_in_grid = watch.is_focus_in_grid.replace(true);
-        let is_single = self.chosen_pictures() == 1;
-        if was_away || self.has_list_just_changed() || !was_in_grid && is_single {
-            watch.is_focus_doubted.set(true);
-            self.settle_soon();
-        } else if !watch.has_choice_changed.get() {
-            self.target.borrow_mut().user_focused(&path, self.chosen_pictures() > 0);
+        let was_in_menu_or_dialog = focus_tracking.is_focus_in_menu_or_dialog.replace(false);
+        let was_in_grid = focus_tracking.is_focus_in_grid.replace(true);
+        let is_one_chosen = self.chosen_count() == 1;
+        if was_in_menu_or_dialog || self.has_list_just_changed() || !was_in_grid && is_one_chosen {
+            focus_tracking.must_check_focus.set(true);
+            self.sync_choice_and_focus_soon();
+        } else if !focus_tracking.has_choice_changed.get() {
+            self.focus_and_choice.borrow_mut().user_focused(&path, self.chosen_count() > 0);
         }
     }
 
-    fn settle_soon(&self) {
-        if self.watch.will_settle.replace(true) {
+    fn sync_choice_and_focus_soon(&self) {
+        if self.focus_tracking.is_sync_scheduled.replace(true) {
             return;
         }
-        let weak = self.itself.clone();
+        let weak = self.weak_self.clone();
         glib::idle_add_local_full(glib::Priority::DEFAULT, move || {
-            if let Some(v) = weak.upgrade() {
-                v.settle();
+            if let Some(library_page) = weak.upgrade() {
+                library_page.sync_choice_and_focus();
             }
             glib::ControlFlow::Break
         });
     }
 
-    /// Tells `target` of the choice the user made, and brings the focus to where it belongs.
-    pub(super) fn settle(&self) {
-        self.watch.will_settle.set(false);
-        let is_doubted = self.watch.is_focus_doubted.take();
-        if self.watch.has_choice_changed.take() {
-            let single =
-                if self.chosen_pictures() == 1 { self.first_chosen(1).pop().map(|p| p.path) } else { None };
-            self.target.borrow_mut().user_chose(single.as_deref(), self.focused_path().as_deref());
-            if single.is_some() {
-                self.focus_target();
+    /// Tells the rule (`focus_and_choice`) of the choice the user made, and moves the focus to where it
+    /// belongs.
+    pub(super) fn sync_choice_and_focus(&self) {
+        self.focus_tracking.is_sync_scheduled.set(false);
+        let must_check_focus = self.focus_tracking.must_check_focus.take();
+        if self.focus_tracking.has_choice_changed.take() {
+            let only_chosen_path = if self.chosen_count() == 1 {
+                self.first_chosen_pictures(1).pop().map(|picture| picture.path)
+            } else {
+                None
+            };
+            self.focus_and_choice
+                .borrow_mut()
+                .user_chose(only_chosen_path.as_deref(), self.focused_path().as_deref());
+            if only_chosen_path.is_some() {
+                self.move_focus_to_its_picture();
             }
-        } else if is_doubted {
-            self.focus_target();
+        } else if must_check_focus {
+            self.move_focus_to_its_picture();
         }
     }
 
-    /// The grid's focus to the picture it belongs to (GTK moves it only if the grid has it; else it
-    /// is there when the grid gets it).
-    fn focus_target(&self) {
+    /// Moves the grid's focus to the picture it belongs to. (If the focus is outside the grid, it stays there,
+    /// and is on that picture when it comes into the grid.)
+    fn move_focus_to_its_picture(&self) {
         // A menu in the grid gives it back when it closes.
         let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
-        if focus.is_some_and(|f| f.is_ancestor(&self.grid) && is_in_menu(&f)) {
+        if focus.is_some_and(|widget| widget.is_ancestor(&self.grid) && is_in_menu(&widget)) {
             return;
         }
-        let wanted = self.target.borrow().focus().map(Path::to_path_buf);
-        if let Some(wanted) = wanted {
-            // (Also when it seems to be there: GTK may go on from another place at the next key.)
-            if let Some(place) = self.place_in_grid(&wanted) {
-                self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
+        let path_to_focus = self.focus_and_choice.borrow().focus().map(Path::to_path_buf);
+        if let Some(path_to_focus) = path_to_focus {
+            // (Also when it seems to be there already: at the next arrow key, GTK might else go on from
+            // another position.)
+            if let Some(position) = self.position_in_grid(&path_to_focus) {
+                self.grid.scroll_to(position, gtk::ListScrollFlags::FOCUS, None);
             }
-        } else if let Some(focused) = self.focused_path() {
-            self.target.borrow_mut().user_focused(&focused, false);
+        } else if let Some(focused_path) = self.focused_path() {
+            self.focus_and_choice.borrow_mut().user_focused(&focused_path, false);
         }
     }
 
-    /// The grid's picture (or folder) with the focus.
-    pub(super) fn focused_item(&self) -> Option<gtk::ListItem> {
+    /// The list item of the cell with the focus: a picture or a sub-folder's tile.
+    pub(super) fn focused_list_item(&self) -> Option<gtk::ListItem> {
         let focus = gtk::prelude::GtkWindowExt::focus(&self.window)?;
-        let holds = |item: &gtk::ListItem| {
-            item.child().is_some_and(|c| c.is_ancestor(&focus) || c == focus || focus.is_ancestor(&c))
+        let has_focus = |list_item: &gtk::ListItem| {
+            list_item
+                .child()
+                .is_some_and(|cell| cell.is_ancestor(&focus) || cell == focus || focus.is_ancestor(&cell))
         };
-        let found = self.cells.borrow().iter().filter_map(|c| c.upgrade()).find(holds);
-        found.filter(|_| focus.is_ancestor(&self.grid))
+        let focused_list_item =
+            self.list_items.borrow().iter().filter_map(|weak_item| weak_item.upgrade()).find(has_focus);
+        focused_list_item.filter(|_| focus.is_ancestor(&self.grid))
     }
 
-    /// The path of the picture or folder with the focus.
+    /// The path of the picture or folder in the grid that has the focus.
     pub(super) fn focused_path(&self) -> Option<PathBuf> {
-        let shown = Shown::of(&self.focused_item()?.item()?)?;
-        Some(shown.path().to_path_buf())
+        let focused_item = GridItem::from_model_item(&self.focused_list_item()?.item()?)?;
+        Some(focused_item.path().to_path_buf())
     }
 
-    /// Where in the grid a picture or folder is.
-    pub(super) fn place_in_grid(&self, path: &Path) -> Option<u32> {
-        let is_it = |o: glib::Object| Shown::of(&o).is_some_and(|s| s.path() == path);
-        (0..self.pictures.n_items()).find(|&i| self.pictures.item(i).is_some_and(is_it))
+    /// The position of a picture or folder in the grid's list.
+    pub(super) fn position_in_grid(&self, path: &Path) -> Option<u32> {
+        let has_path = |item: glib::Object| {
+            GridItem::from_model_item(&item).is_some_and(|grid_item| grid_item.path() == path)
+        };
+        (0..self.grid_items.n_items()).find(|&i| self.grid_items.item(i).is_some_and(has_path))
     }
 
     /// The pictures of which at least half can be seen (or as much as the grid has room for).
@@ -342,192 +390,223 @@ impl LibraryView {
             let Some(bounds) = cell.compute_bounds(&self.grid).filter(|_| cell.is_mapped()) else {
                 return false;
             };
-            let seen = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
-            seen >= bounds.height().min(height) / 2.0
+            let visible_height = (bounds.y() + bounds.height()).min(height) - bounds.y().max(0.0);
+            visible_height >= bounds.height().min(height) / 2.0
         };
-        let cells = self.cells.borrow();
-        let in_sight =
-            cells.iter().filter_map(|c| c.upgrade()).filter(|i| i.child().is_some_and(is_in_sight));
-        in_sight.filter_map(|i| i.item()).filter_map(|o| picture_of(&o)).map(|p| p.path).collect()
+        let list_items = self.list_items.borrow();
+        let list_items_in_sight = list_items
+            .iter()
+            .filter_map(|weak_item| weak_item.upgrade())
+            .filter(|list_item| list_item.child().is_some_and(is_in_sight));
+        list_items_in_sight
+            .filter_map(|list_item| list_item.item())
+            .filter_map(|item| picture_of(&item))
+            .map(|picture| picture.path)
+            .collect()
     }
 
     // --- actions -------------------------------------------------------------------------
 
-    /// The pictures an action is for, by the rule (see `target`). Err: what to say instead of doing
-    /// it.
-    pub(super) fn target_paths(&self) -> Result<Vec<PathBuf>, String> {
-        self.settle();
-        let chosen = self.selected_paths();
-        let is_any_chosen = !chosen.is_empty();
-        let focused = self.focused_item().and_then(|i| i.item()).and_then(|o| Shown::of(&o));
-        let action = self.target.borrow_mut().action_for(InGrid {
-            chosen,
-            focused: focused.as_ref().map(Shown::path),
-            is_tile_focused: matches!(focused, Some(Shown::Tile(_))),
-            in_sight: &self.pictures_in_sight(),
+    /// The pictures an action is for, by the rule in `focus_and_choice`. Err: the action isn't to be done, and
+    /// this is what to tell the user. (A picture out of sight is scrolled to.)
+    pub(super) fn paths_for_action(&self) -> Result<Vec<PathBuf>, String> {
+        self.sync_choice_and_focus();
+        let chosen_paths = self.chosen_paths();
+        let is_any_chosen = !chosen_paths.is_empty();
+        let focused_item = self
+            .focused_list_item()
+            .and_then(|list_item| list_item.item())
+            .and_then(|item| GridItem::from_model_item(&item));
+        let action_decision = self.focus_and_choice.borrow_mut().decide_action(GridState {
+            chosen_paths,
+            focused_path: focused_item.as_ref().map(GridItem::path),
+            is_tile_focused: matches!(focused_item, Some(GridItem::Tile(_))),
+            paths_in_sight: &self.pictures_in_sight(),
         });
-        match action {
-            ActionFor::These(paths) => {
+        match action_decision {
+            ActionDecision::ActOn(paths) => {
                 if !is_any_chosen {
                     // Its frame shows which one it is, also after a click (which hides the frame).
                     self.window.set_focus_visible(true);
                 }
                 Ok(paths)
             }
-            ActionFor::ScrollTo { path, count } => {
-                self.bring_into_sight(&path);
-                Err(match count {
+            ActionDecision::ScrollTo { path, picture_count } => {
+                self.scroll_to_and_focus(&path);
+                Err(match picture_count {
                     1 => t!("marks.wasnt_in_sight", name = name_of(&path)),
-                    _ => tn!("marks.none_in_sight", count),
+                    _ => tn!("marks.none_in_sight", picture_count),
                 })
             }
-            ActionFor::PartLeft { left, chosen, scroll_to } => {
+            ActionDecision::PartOfChoiceLeft { left_count, chosen_count, scroll_to } => {
                 if let Some(path) = scroll_to {
-                    self.bring_into_sight(&path);
+                    self.scroll_to_and_focus(&path);
                 }
-                Err(tn!("marks.part_left", left, chosen = chosen))
+                Err(tn!("marks.part_left", left_count, chosen = chosen_count))
             }
-            ActionFor::FocusElsewhere { chosen, focused } => {
-                Err(t!("marks.focus_elsewhere", chosen = name_of(&chosen), focused = name_of(&focused)))
-            }
-            ActionFor::Nothing => Err(t!("marks.choose_first")),
+            ActionDecision::FocusElsewhere { chosen_path, focused_path } => Err(t!(
+                "marks.focus_elsewhere",
+                chosen = name_of(&chosen_path),
+                focused = name_of(&focused_path)
+            )),
+            ActionDecision::Nothing => Err(t!("marks.choose_first")),
         }
     }
 
-    /// Scrolls to a picture, which gets the focus; the sidebar gives way if it covers the grid.
-    fn bring_into_sight(&self, path: &Path) {
-        self.split.set_show_content(true);
-        if let Some(place) = self.place_in_grid(path) {
+    /// Scrolls to a picture and gives it the focus. If only the sidebar shows, the grid shows instead.
+    fn scroll_to_and_focus(&self, path: &Path) {
+        self.split_view.set_show_content(true);
+        if let Some(position) = self.position_in_grid(path) {
             self.grid.grab_focus();
-            self.grid.scroll_to(place, gtk::ListScrollFlags::FOCUS, None);
+            self.grid.scroll_to(position, gtk::ListScrollFlags::FOCUS, None);
         }
         self.window.set_focus_visible(true);
     }
 
     // --- the page ------------------------------------------------------------------------
 
-    /// After the window is shown: the focus to where the user starts.
-    pub fn take_focus(&self) {
-        self.grid_focused.set(self.pictures.n_items() > 0);
+    /// Puts the focus where the user starts. For when the window has just been shown.
+    pub fn focus_at_start(&self) {
+        self.has_grid_had_focus.set(self.grid_items.n_items() > 0);
         self.focus_grid();
-        self.focus_target();
+        self.move_focus_to_its_picture();
     }
 
     /// Whether the sidebar shows alone, in the grid's place.
-    fn is_grid_covered(&self) -> bool {
-        self.split.is_collapsed() && !self.split.shows_content()
+    fn is_only_sidebar_shown(&self) -> bool {
+        self.split_view.is_collapsed() && !self.split_view.shows_content()
     }
 
-    /// The focus to the grid; without pictures, to what can be used instead: the page's own
-    /// button, the sidebar, or the tabs.
+    /// Gives the grid the focus. If there is no grid to see: the sidebar if it covers the grid, else the button
+    /// on the page in the grid's place, the sidebar, or the tabs.
     pub fn focus_grid(&self) {
-        match self.stack.visible_child_name().as_deref() {
-            _ if self.is_grid_covered() => self.sidebar_list.grab_focus(),
+        match self.content_stack.visible_child_name().as_deref() {
+            _ if self.is_only_sidebar_shown() => self.sidebar_list.grab_focus(),
             Some("grid") => self.grid.grab_focus(),
             Some("welcome") => self.welcome_button.grab_focus(),
-            _ if self.new_album.get_visible() => self.new_album.grab_focus(),
-            _ if self.sidebar_sel.n_items() > 0 && !self.split.is_collapsed() => {
+            _ if self.new_album_button.get_visible() => self.new_album_button.grab_focus(),
+            _ if self.sidebar_selection.n_items() > 0 && !self.split_view.is_collapsed() => {
                 self.sidebar_list.grab_focus()
             }
             _ => {
                 let forward = gtk::DirectionType::TabForward;
-                self.switcher.child_focus(forward) || self.tab_bar.child_focus(forward)
+                self.tab_switcher.child_focus(forward) || self.bottom_tab_bar.child_focus(forward)
             }
         };
     }
 
-    /// From the viewer: to the picture shown last, if the grid shows it, as if the user had moved
-    /// there. (With several chosen they stay so, and only the focus goes there.)
-    pub fn come_back_to(&self, last: Option<&Path>) {
-        self.catch_up();
-        self.settle();
-        let is_grid_shown = self.stack.visible_child_name().as_deref() == Some("grid");
-        let place = last.and_then(|last| self.place_in_grid(last)).filter(|_| is_grid_shown);
-        let (Some(last), Some(place)) = (last, place) else { return self.focus_grid() };
-        let mut how = gtk::ListScrollFlags::FOCUS;
-        match self.chosen_pictures() {
-            0 => self.target.borrow_mut().user_chose(None, Some(last)),
-            1 => how |= gtk::ListScrollFlags::SELECT,
-            _ => self.target.borrow_mut().user_focused(last, true),
+    /// When the viewer closes: moves the focus to the picture it showed last, if that is in the grid, as if
+    /// the user had moved there. If one picture is chosen, the choice moves along; if several are, they stay
+    /// chosen.
+    pub fn return_from_viewer(&self, last_shown: Option<&Path>) {
+        self.refresh_if_outdated();
+        self.sync_choice_and_focus();
+        let is_grid_shown = self.content_stack.visible_child_name().as_deref() == Some("grid");
+        let position =
+            last_shown.and_then(|last_shown| self.position_in_grid(last_shown)).filter(|_| is_grid_shown);
+        let (Some(last_shown), Some(position)) = (last_shown, position) else { return self.focus_grid() };
+        let mut scroll_flags = gtk::ListScrollFlags::FOCUS;
+        match self.chosen_count() {
+            0 => self.focus_and_choice.borrow_mut().user_chose(None, Some(last_shown)),
+            1 => scroll_flags |= gtk::ListScrollFlags::SELECT,
+            _ => self.focus_and_choice.borrow_mut().user_focused(last_shown, true),
         }
         self.grid.grab_focus(); // (scroll_to alone moves it only once the page is up)
-        self.grid.scroll_to(place, how, None);
-        self.settle();
+        self.grid.scroll_to(position, scroll_flags, None);
+        self.sync_choice_and_focus();
     }
 
-    /// The grid gave way to the page in its place, or came back: where the focus was may be hidden
-    /// now, or hold nothing any more. With the focus nowhere no key works, not even those for the
-    /// tabs: it goes to `focus_grid`'s place.
-    fn keep_focus(&self) {
+    /// Moves the focus (`focus_grid`) if it is on something that is hidden or empty now. For when the grid gave
+    /// way to another page, or came back. Without a focus no key works, not even those for the tabs.
+    fn keep_focus_usable(&self) {
         if !self.page.is_mapped() {
             return;
         }
-        let is_usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|f| {
-            let is_in_sidebar = f == self.sidebar_list || f.is_ancestor(&self.sidebar_list);
-            let is_nothing_there = is_in_sidebar && self.sidebar_sel.n_items() == 0
+        let is_usable = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|widget| {
+            let is_in_sidebar = widget == self.sidebar_list || widget.is_ancestor(&self.sidebar_list);
+            let is_place_empty = is_in_sidebar && self.sidebar_selection.n_items() == 0
                 // (An empty page's scrolled window takes the focus, without a name.)
-                || !self.grid.is_mapped() && f.is_ancestor(&self.stack);
+                || !self.grid.is_mapped() && widget.is_ancestor(&self.content_stack);
             // (When the grid hides, GTK may have moved it on to a toast.)
-            let is_in_toast =
-                f.ancestor(adw::ToastOverlay::static_type()).is_some() && !f.is_ancestor(&self.page);
-            f.is_mapped() && !is_nothing_there && !is_in_toast
+            let is_in_toast = widget.ancestor(adw::ToastOverlay::static_type()).is_some()
+                && !widget.is_ancestor(&self.page);
+            widget.is_mapped() && !is_place_empty && !is_in_toast
         });
         if !is_usable {
             self.focus_grid();
         }
     }
 
-    /// Notes which side of the page the focus is on, once the layout stands still. That side shows
-    /// if there comes to be room for one only.
-    fn note_side_soon(self: &Rc<Self>) {
+    /// Notes which side of the page the focus is on, soon, and only if the layout isn't changing. It is that
+    /// side that shows if the window gets too narrow for both.
+    fn note_focused_side_soon(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         glib::idle_add_local_full(glib::Priority::LOW, move || {
-            let Some(v) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let focus = gtk::prelude::GtkWindowExt::focus(&v.window).filter(|f| f.is_ancestor(&v.page));
-            let Some(focus) = focus.filter(|_| !v.watch.is_layout_changing.get()) else {
+            let Some(library_page) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let focus = gtk::prelude::GtkWindowExt::focus(&library_page.window)
+                .filter(|widget| widget.is_ancestor(&library_page.page));
+            let Some(focus) = focus.filter(|_| !library_page.focus_tracking.is_layout_changing.get()) else {
                 return glib::ControlFlow::Break;
             };
-            let side = if focus.is_ancestor(&v.side_page) { Side::Sidebar } else { Side::Content };
-            v.watch.side.set(side);
-            v.watch.widget.set(Some(&focus));
-            if !v.split.is_collapsed() {
-                v.split.set_show_content(side == Side::Content || v.sidebar_sel.n_items() == 0);
+            let side = if focus.is_ancestor(&library_page.sidebar_page) {
+                PageSide::Sidebar
+            } else {
+                PageSide::Content
+            };
+            library_page.focus_tracking.focused_side.set(side);
+            library_page.focus_tracking.focused_widget.set(Some(&focus));
+            if !library_page.split_view.is_collapsed() {
+                library_page.split_view.set_show_content(
+                    side == PageSide::Content || library_page.sidebar_selection.n_items() == 0,
+                );
             }
             glib::ControlFlow::Break
         });
     }
 
-    /// Whether the sidebar and the grid (or the one that shows alone) are on screen.
+    /// Whether both the sidebar and the grid are on the screen; or, if there is room for one only, one of them.
     fn are_sides_mapped(&self) -> bool {
-        let (sidebar, content) = (self.sidebar_list.is_mapped(), self.stack.is_mapped());
-        if self.split.is_collapsed() { sidebar || content } else { sidebar && content }
+        let (is_sidebar_mapped, is_content_mapped) =
+            (self.sidebar_list.is_mapped(), self.content_stack.is_mapped());
+        if self.split_view.is_collapsed() {
+            is_sidebar_mapped || is_content_mapped
+        } else {
+            is_sidebar_mapped && is_content_mapped
+        }
     }
 
-    /// The sidebar and the grid went beside each other, or the other way: the focus stays where it
-    /// was. (GTK gives it to whatever comes first, such as a rotate button.)
-    fn put_focus_back(&self) {
+    /// Puts the focus back where it was, after the layout changed between side by side and one at a time.
+    /// (GTK gives it to whatever comes first, such as a rotate button.)
+    fn restore_focus(&self) {
         let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
-        // In a dialog, a menu, a message, the viewer.
-        if !self.page.is_mapped() || focus.is_some_and(|f| is_in_menu(&f) || !f.is_ancestor(&self.page)) {
+        // The focus is in a dialog, a menu, a toast or the viewer: it stays there.
+        if !self.page.is_mapped()
+            || focus.is_some_and(|widget| is_in_menu(&widget) || !widget.is_ancestor(&self.page))
+        {
             return;
         }
-        let was = self.watch.widget.upgrade().filter(|w| w.is_mapped() && !w.is_ancestor(&self.grid));
-        if was.is_some_and(|w| w.grab_focus()) {
+        let previous_widget = self
+            .focus_tracking
+            .focused_widget
+            .upgrade()
+            .filter(|widget| widget.is_mapped() && !widget.is_ancestor(&self.grid));
+        if previous_widget.is_some_and(|widget| widget.grab_focus()) {
             return;
         }
-        if self.watch.side.get() == Side::Sidebar && self.sidebar_list.is_mapped() {
+        if self.focus_tracking.focused_side.get() == PageSide::Sidebar && self.sidebar_list.is_mapped() {
             self.sidebar_list.grab_focus();
         } else {
             self.focus_grid();
         }
     }
 
-    /// The sidebar doesn't show alone with nothing in it.
-    pub(super) fn keep_sidebar_of_use(&self) {
-        let has_places = self.sidebar_sel.n_items() > 0;
-        self.content_page.set_can_pop(has_places);
-        if !has_places {
-            self.split.set_show_content(true);
+    /// Shows the grid's side if the sidebar is empty, and then lets the user not go back to it: an empty
+    /// sidebar isn't shown alone.
+    pub(super) fn hide_empty_sidebar(&self) {
+        let has_sidebar_entries = self.sidebar_selection.n_items() > 0;
+        self.content_page.set_can_pop(has_sidebar_entries);
+        if !has_sidebar_entries {
+            self.split_view.set_show_content(true);
         }
     }
 }

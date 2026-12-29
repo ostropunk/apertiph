@@ -1,7 +1,7 @@
 //! The library: which folders Apertiph keeps track of, and what it knows about the pictures in them.
 //!
-//! One SQLite file. Everything in it except what only the library knows (tags, ratings,
-//! favourites, albums) can be rebuilt from the folders, so a scan is always safe to run.
+//! One SQLite file. A scan is always safe to run: everything in the file can be rebuilt from the folders,
+//! except what only the library knows (tags, ratings, favourites, albums, quick edits).
 //!
 //! - [`schema`]: the tables, and bringing an older file up to date
 //! - [`scan`]: the library's folders, and finding what is in them
@@ -10,8 +10,8 @@
 //! - [`albums`]: albums in albums
 //! - [`outside`]: pictures outside the library's folders, which have entries of their own
 //! - [`add_to_album`]: putting pictures into an album by name
-//! - [`backup`] and [`Writer`], from the package `tiph`: copies of the library file, and the window's writes, off its
-//!   thread
+//! - [`backup`] and [`Writer`], from the package `tiph`: copies of the library file, and the thread that
+//!   makes the window's changes to it
 //!
 //! All of them work on a [`Connection`] and know nothing of GTK; callers use them as
 //! `library::…` (everything public is re-exported here).
@@ -46,17 +46,18 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-/// How long a picture that disappeared is remembered, if it has no rating, tag, album or quick edits and
-/// is no favourite. One that has is remembered until it comes back.
+/// How long a missing picture is remembered, if nobody has given it anything: no rating, tag, album or
+/// quick edits, and not a favourite. A picture that has any of these is remembered until it comes back.
 pub const KEEP_MISSING_SECS: i64 = 30 * 24 * 3600;
 
-/// A file gone for less than this, and there again with other contents, is the same picture: some
-/// programs save by deleting the old file first. After it, it is another with the same name.
-pub const REWRITE_SECS: i64 = 60;
+/// If a file is gone for less than this and then there again with other contents, it counts as the same
+/// picture: some programs save by deleting the old file first. After longer, it counts as another picture
+/// with the same name.
+pub const MAX_REWRITE_GAP_SECS: i64 = 60;
 
 /// The tables of Apertiph's library, for all that opens it, makes backups of it or goes back to one.
 pub static TABLES: tiph::library::Tables =
-    tiph::library::Tables { version: schema::VERSION, upgrade: schema::upgrade };
+    tiph::library::Tables { version: schema::SCHEMA_VERSION, upgrade: schema::upgrade };
 
 /// Opens (and if needed creates) the library file.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -68,6 +69,6 @@ pub fn default_path() -> PathBuf {
     glib::user_data_dir().join("apertiph").join("library.db")
 }
 
-pub(crate) fn text(p: &Path) -> Option<&str> {
-    p.to_str()
+pub(crate) fn path_as_text(path: &Path) -> Option<&str> {
+    path.to_str()
 }

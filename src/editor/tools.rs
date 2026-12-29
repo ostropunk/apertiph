@@ -14,16 +14,16 @@ pub(super) enum Tool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Form {
+pub(super) enum ShapeKind {
     Box,
     Ellipse,
     Line,
 }
 
-/// A choice's name in the actions, and what it is.
-type Named<T> = (&'static str, T);
+/// A choice: its name in the actions, and its value.
+type NamedChoice<T> = (&'static str, T);
 
-pub(super) const TOOLS: [Named<Tool>; 7] = [
+pub(super) const TOOLS: [NamedChoice<Tool>; 7] = [
     ("select", Tool::Select),
     ("text", Tool::Text),
     ("hide", Tool::Hide),
@@ -32,163 +32,178 @@ pub(super) const TOOLS: [Named<Tool>; 7] = [
     ("shape", Tool::Shape),
     ("crop", Tool::Crop),
 ];
-pub(super) const COVERS: [Named<bool>; 2] = [("blur", false), ("solid", true)];
-pub(super) const FORMS: [Named<Form>; 3] =
-    [("box", Form::Box), ("ellipse", Form::Ellipse), ("line", Form::Line)];
-pub(super) const COLOURS: [Named<Colour>; 4] =
+pub(super) const COVER_KINDS: [NamedChoice<bool>; 2] = [("blur", false), ("solid", true)];
+pub(super) const SHAPE_KINDS: [NamedChoice<ShapeKind>; 3] =
+    [("box", ShapeKind::Box), ("ellipse", ShapeKind::Ellipse), ("line", ShapeKind::Line)];
+pub(super) const COLOURS: [NamedChoice<Colour>; 4] =
     [("amber", Colour::AMBER), ("blue", Colour::BLUE), ("white", Colour::WHITE), ("black", Colour::BLACK)];
-pub(super) const CROP_SHAPES: [Named<CropShape>; 6] = [
+pub(super) const CROP_SHAPES: [NamedChoice<CropShape>; 6] = [
     ("free", CropShape::Free),
     ("original", CropShape::Original),
-    ("1:1", CropShape::Sides(1, 1)),
-    ("4:3", CropShape::Sides(4, 3)),
-    ("3:2", CropShape::Sides(3, 2)),
-    ("16:9", CropShape::Sides(16, 9)),
+    ("1:1", CropShape::Ratio(1, 1)),
+    ("4:3", CropShape::Ratio(4, 3)),
+    ("3:2", CropShape::Ratio(3, 2)),
+    ("16:9", CropShape::Ratio(16, 9)),
 ];
-/// How much larger than small.
-pub(super) const SIZES: [Named<f64>; 3] = [("small", 1.0), ("medium", 2.0), ("large", 4.0)];
+/// How many times larger than small each size is.
+pub(super) const SIZE_FACTORS: [NamedChoice<f64>; 3] = [("small", 1.0), ("medium", 2.0), ("large", 4.0)];
 
-/// The name of `what` among the choices.
-fn name<T: PartialEq>(choices: &[Named<T>], what: &T) -> &'static str {
-    choices.iter().find(|(_, c)| c == what).map_or("", |(n, _)| n)
+/// The name of the choice with this value.
+fn choice_name<T: PartialEq>(choices: &[NamedChoice<T>], value: &T) -> &'static str {
+    choices.iter().find(|(_, choice)| choice == value).map_or("", |(name, _)| name)
 }
 
-pub(super) fn named<T: Copy>(choices: &[Named<T>], name: &str) -> Option<T> {
-    choices.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
+pub(super) fn choice_by_name<T: Copy>(choices: &[NamedChoice<T>], name: &str) -> Option<T> {
+    choices.iter().find(|(choice_name, _)| *choice_name == name).map(|(_, choice)| *choice)
 }
 
-/// The tool chosen, and how the next thing it makes will look.
+/// The chosen tool, and how the next item that it makes will look.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Style {
+pub(super) struct ToolOptions {
     pub tool: Tool,
-    /// Hide by covering, not blurring.
-    pub solid: bool,
-    pub form: Form,
+    /// Hidden areas get a solid cover, not a blur.
+    pub is_cover_solid: bool,
+    pub shape_kind: ShapeKind,
     pub colour: Colour,
-    /// One of `SIZES`.
-    pub size: f64,
+    /// One of `SIZE_FACTORS`.
+    pub size_factor: f64,
     pub crop_shape: CropShape,
 }
 
-impl Default for Style {
-    fn default() -> Style {
-        Style {
+impl Default for ToolOptions {
+    fn default() -> ToolOptions {
+        ToolOptions {
             tool: Tool::Hide,
-            solid: false,
-            form: Form::Box,
+            is_cover_solid: false,
+            shape_kind: ShapeKind::Box,
             colour: Colour::AMBER,
-            size: 2.0,
+            size_factor: 2.0,
             crop_shape: CropShape::Free,
         }
     }
 }
 
-/// Lines and text look the same on a small picture as on a large one: by its longer side.
-fn pen_width(size: f64, (w, h): (u32, u32)) -> f64 {
-    (f64::from(w.max(h)) / 400.0 * size).round().max(1.0)
+/// How thick a line is, in the picture's pixels. It grows with the picture's longer side, as the text size
+/// does, so that both look the same on a small picture as on a large one.
+fn pen_width(size_factor: f64, (w, h): (u32, u32)) -> f64 {
+    (f64::from(w.max(h)) / 400.0 * size_factor).round().max(1.0)
 }
 
-fn text_size(size: f64, (w, h): (u32, u32)) -> f64 {
-    (f64::from(w.max(h)) / 50.0 * size).round().max(6.0)
+fn text_size(size_factor: f64, (w, h): (u32, u32)) -> f64 {
+    (f64::from(w.max(h)) / 50.0 * size_factor).round().max(6.0)
 }
 
-impl Style {
-    /// Each choice's action, and the name of what is chosen.
-    pub fn names(&self) -> [(&'static str, &'static str); 6] {
+impl ToolOptions {
+    /// Each option's action, and the name of the choice made for it.
+    pub fn chosen_names(&self) -> [(&'static str, &'static str); 6] {
         [
-            ("tool", name(&TOOLS, &self.tool)),
-            ("cover", name(&COVERS, &self.solid)),
-            ("form", name(&FORMS, &self.form)),
-            ("colour", name(&COLOURS, &self.colour)),
-            ("size", name(&SIZES, &self.size)),
-            ("crop-shape", name(&CROP_SHAPES, &self.crop_shape)),
+            ("tool", choice_name(&TOOLS, &self.tool)),
+            ("cover", choice_name(&COVER_KINDS, &self.is_cover_solid)),
+            ("form", choice_name(&SHAPE_KINDS, &self.shape_kind)),
+            ("colour", choice_name(&COLOURS, &self.colour)),
+            ("size", choice_name(&SIZE_FACTORS, &self.size_factor)),
+            ("crop-shape", choice_name(&CROP_SHAPES, &self.crop_shape)),
         ]
     }
 
-    pub fn cover(&self, area: Rect) -> Cover {
-        if self.solid { Cover::Solid(Colour::BLACK) } else { Cover::blur_for(area) }
+    pub fn new_cover(&self, area: Rect) -> Cover {
+        if self.is_cover_solid { Cover::Solid(Colour::BLACK) } else { Cover::blur_for(area) }
     }
 
-    pub fn pen(&self, picture: (u32, u32)) -> Pen {
-        Pen { colour: self.colour, width: pen_width(self.size, picture) }
+    pub fn new_pen(&self, picture_size: (u32, u32)) -> Pen {
+        Pen { colour: self.colour, width: pen_width(self.size_factor, picture_size) }
     }
 
-    pub fn outline(&self, a: Point, b: Point) -> Outline {
-        match self.form {
-            Form::Box => Outline::Box(Rect::between(a, b)),
-            Form::Ellipse => Outline::Ellipse(Rect::between(a, b)),
-            Form::Line => Outline::Line(a, b),
+    pub fn new_outline(&self, start: Point, end: Point) -> Outline {
+        match self.shape_kind {
+            ShapeKind::Box => Outline::Box(Rect::between(start, end)),
+            ShapeKind::Ellipse => Outline::Ellipse(Rect::between(start, end)),
+            ShapeKind::Line => Outline::Line(start, end),
         }
     }
 
     /// What the tool makes between two points. None: it makes nothing that way.
-    pub fn item(&self, a: Point, b: Point, picture: (u32, u32)) -> Option<Item> {
-        let pen = self.pen(picture);
+    pub fn new_item(&self, start: Point, end: Point, picture_size: (u32, u32)) -> Option<Item> {
+        let pen = self.new_pen(picture_size);
         Some(match self.tool {
             Tool::Hide => {
-                let area = Rect::between(a, b);
-                Item::Hide { area, cover: self.cover(area) }
+                let area = Rect::between(start, end);
+                Item::HiddenArea { area, cover: self.new_cover(area) }
             }
-            Tool::Arrow => Item::Arrow { from: a, to: b, pen },
-            Tool::Shape => Item::Shape { outline: self.outline(a, b), pen },
+            Tool::Arrow => Item::Arrow { from: start, to: end, pen },
+            Tool::Shape => Item::Shape { outline: self.new_outline(start, end), pen },
             Tool::Select | Tool::Text | Tool::Draw | Tool::Crop => return None,
         })
     }
 
-    /// Nothing written yet, with its middle at `middle` high.
-    pub fn text(&self, middle: Point, picture: (u32, u32)) -> Item {
-        let size = text_size(self.size, picture);
-        let at = Point::new(middle.x.round(), (middle.y + size * 0.35).round());
-        Item::Text { at, text: String::new(), size, colour: self.colour, turns: 0 }
+    /// An empty text. `left_middle` is the middle of its left edge.
+    pub fn new_text(&self, left_middle: Point, picture_size: (u32, u32)) -> Item {
+        let font_size = text_size(self.size_factor, picture_size);
+        let baseline_start = Point::new(left_middle.x.round(), (left_middle.y + font_size * 0.35).round());
+        Item::Text { baseline_start, text: String::new(), font_size, colour: self.colour, quarter_turns: 0 }
     }
 
-    /// The choices as `item` has them: the bar shows the chosen one's.
-    pub fn learn(&mut self, item: &Item, picture: (u32, u32)) {
-        let nearest = |width: f64, of: fn(f64, (u32, u32)) -> f64| {
-            let off = |size: f64| (of(size, picture) - width).abs();
-            SIZES.iter().map(|s| s.1).min_by(|a, b| off(*a).total_cmp(&off(*b))).expect("some")
+    /// Takes the choices from `item`, so that the bar shows how the chosen item looks.
+    pub fn copy_from(&mut self, item: &Item, picture_size: (u32, u32)) {
+        let nearest_factor = |length: f64, length_for: fn(f64, (u32, u32)) -> f64| {
+            let difference = |size_factor: f64| (length_for(size_factor, picture_size) - length).abs();
+            SIZE_FACTORS
+                .iter()
+                .map(|choice| choice.1)
+                .min_by(|a, b| difference(*a).total_cmp(&difference(*b)))
+                .expect("some")
         };
         match item {
-            Item::Hide { cover, .. } => self.solid = matches!(cover, Cover::Solid(_)),
-            Item::Text { size, colour, .. } => {
-                (self.colour, self.size) = (*colour, nearest(*size, text_size));
+            Item::HiddenArea { cover, .. } => self.is_cover_solid = matches!(cover, Cover::Solid(_)),
+            Item::Text { font_size, colour, .. } => {
+                (self.colour, self.size_factor) = (*colour, nearest_factor(*font_size, text_size));
             }
             _ => {}
         }
         if let Some(pen) = item.pen() {
-            (self.colour, self.size) = (pen.colour, nearest(pen.width, pen_width));
+            (self.colour, self.size_factor) = (pen.colour, nearest_factor(pen.width, pen_width));
         }
         if let Item::Shape { outline, .. } = item {
-            self.form = match outline {
-                Outline::Box(_) => Form::Box,
-                Outline::Ellipse(_) => Form::Ellipse,
-                Outline::Line(..) => Form::Line,
+            self.shape_kind = match outline {
+                Outline::Box(_) => ShapeKind::Box,
+                Outline::Ellipse(_) => ShapeKind::Ellipse,
+                Outline::Line(..) => ShapeKind::Line,
             };
         }
     }
 
-    /// The choice named `to` for `what`, made for `item` too.
-    pub fn set(&mut self, what: &str, to: &str, item: Option<&mut Item>, picture: (u32, u32)) {
-        match what {
-            "cover" => self.solid = named(&COVERS, to).unwrap_or(self.solid),
-            "form" => self.form = named(&FORMS, to).unwrap_or(self.form),
-            "colour" => self.colour = named(&COLOURS, to).unwrap_or(self.colour),
-            "size" => self.size = named(&SIZES, to).unwrap_or(self.size),
-            "crop-shape" => self.crop_shape = named(&CROP_SHAPES, to).unwrap_or(self.crop_shape),
+    /// Makes the choice with this name for `option`, and changes `item` to match.
+    pub fn set_option(
+        &mut self,
+        option: &str,
+        choice: &str,
+        item: Option<&mut Item>,
+        picture_size: (u32, u32),
+    ) {
+        match option {
+            "cover" => {
+                self.is_cover_solid = choice_by_name(&COVER_KINDS, choice).unwrap_or(self.is_cover_solid)
+            }
+            "form" => self.shape_kind = choice_by_name(&SHAPE_KINDS, choice).unwrap_or(self.shape_kind),
+            "colour" => self.colour = choice_by_name(&COLOURS, choice).unwrap_or(self.colour),
+            "size" => self.size_factor = choice_by_name(&SIZE_FACTORS, choice).unwrap_or(self.size_factor),
+            "crop-shape" => self.crop_shape = choice_by_name(&CROP_SHAPES, choice).unwrap_or(self.crop_shape),
             _ => {}
         }
-        match (what, item) {
-            ("cover", Some(Item::Hide { area, cover })) => *cover = self.cover(*area),
+        match (option, item) {
+            ("cover", Some(Item::HiddenArea { area, cover })) => *cover = self.new_cover(*area),
             ("form", Some(item @ Item::Shape { .. })) => {
                 let handles = item.handles();
-                if let (Some(a), Some(b), Item::Shape { outline, .. }) =
+                if let (Some(start), Some(end), Item::Shape { outline, .. }) =
                     (handles.first(), handles.last(), item)
                 {
-                    *outline = self.outline(*a, *b);
+                    *outline = self.new_outline(*start, *end);
                 }
             }
             ("colour", Some(Item::Text { colour, .. })) => *colour = self.colour,
-            ("size", Some(Item::Text { size, .. })) => *size = text_size(self.size, picture),
+            ("size", Some(Item::Text { font_size, .. })) => {
+                *font_size = text_size(self.size_factor, picture_size)
+            }
             ("colour", Some(item)) => {
                 if let Some(pen) = item.pen_mut() {
                     pen.colour = self.colour;
@@ -196,7 +211,7 @@ impl Style {
             }
             ("size", Some(item)) => {
                 if let Some(pen) = item.pen_mut() {
-                    pen.width = pen_width(self.size, picture);
+                    pen.width = pen_width(self.size_factor, picture_size);
                 }
             }
             _ => {}
@@ -207,12 +222,12 @@ impl Style {
 /// The tool that makes such an item.
 pub(super) fn tool_for(item: &Item) -> Tool {
     match item {
-        Item::Hide { .. } => Tool::Hide,
+        Item::HiddenArea { .. } => Tool::Hide,
         Item::Text { .. } => Tool::Text,
-        Item::Draw { .. } => Tool::Draw,
+        Item::Freehand { .. } => Tool::Draw,
         Item::Arrow { .. } => Tool::Arrow,
         Item::Shape { .. } => Tool::Shape,
-        Item::Other(_) => Tool::Select,
+        Item::ForeignSvg(_) => Tool::Select,
     }
 }
 
@@ -222,24 +237,28 @@ mod tests {
 
     #[test]
     fn a_choice_changes_only_that() {
-        let picture = (1000, 500);
-        let (a, b) = (Point::new(10.0, 40.0), Point::new(60.0, 20.0));
-        let mut s = Style { tool: Tool::Shape, ..Style::default() };
-        let mut item = s.item(a, b, picture).unwrap();
-        s.set("size", "large", Some(&mut item), picture);
-        assert_eq!(s.size, 4.0);
+        let picture_size = (1000, 500);
+        let (start, end) = (Point::new(10.0, 40.0), Point::new(60.0, 20.0));
+        let mut options = ToolOptions { tool: Tool::Shape, ..ToolOptions::default() };
+        let mut item = options.new_item(start, end, picture_size).unwrap();
+        options.set_option("size", "large", Some(&mut item), picture_size);
+        assert_eq!(options.size_factor, 4.0);
         let pen = Pen { colour: Colour::AMBER, width: 10.0 };
         let area = Rect { x: 10.0, y: 20.0, w: 50.0, h: 20.0 };
         assert_eq!(item, Item::Shape { outline: Outline::Box(area), pen });
-        s.set("form", "ellipse", Some(&mut item), picture);
-        s.set("cover", "solid", Some(&mut item), picture);
+        options.set_option("form", "ellipse", Some(&mut item), picture_size);
+        options.set_option("cover", "solid", Some(&mut item), picture_size);
         assert_eq!(item, Item::Shape { outline: Outline::Ellipse(area), pen });
-        // And another style learns it from the item, but for the cover.
-        let mut other = Style::default();
-        other.learn(&item, picture);
-        assert_eq!((other.form, other.size, other.solid), (Form::Ellipse, 4.0, false));
-        // A width from elsewhere (the picture was edited by others) is the nearest.
-        other.learn(&Item::Arrow { from: a, to: b, pen: Pen { width: 2.4, ..pen } }, picture);
-        assert_eq!(other.size, 1.0);
+        // Other options can be copied from the item, all but the cover.
+        let mut other_options = ToolOptions::default();
+        other_options.copy_from(&item, picture_size);
+        assert_eq!(
+            (other_options.shape_kind, other_options.size_factor, other_options.is_cover_solid),
+            (ShapeKind::Ellipse, 4.0, false)
+        );
+        // For a line width from another program, the nearest size is chosen.
+        other_options
+            .copy_from(&Item::Arrow { from: start, to: end, pen: Pen { width: 2.4, ..pen } }, picture_size);
+        assert_eq!(other_options.size_factor, 1.0);
     }
 }

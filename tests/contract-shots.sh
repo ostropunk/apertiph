@@ -6,125 +6,125 @@
 #   contract-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # Needs grim, wtype, gdbus, python3; types into the session, so run it in a test machine. Lines
 # starting with FAIL are failed checks.
-B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}
-mkdir -p "$O"; rm -f "$O"/apertiph-4*.png; : >"$O/apertiph.log"
-H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
-mkdir -p "$H/data" "$H/cache" "$H/config" "$H/Pictures/2024" "$H/Elsewhere"
-[ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$H/config/gtk-4.0"
-cp "$P"/01-* "$P"/02-* "$P"/03-* "$H/Pictures/2024/"
-cp "$P"/05-* "$H/Elsewhere/shot-a.jpg"; cp "$P"/07-* "$H/Elsewhere/shot-b.png" 2>/dev/null || cp "$P"/02-* "$H/Elsewhere/shot-b.png"
-cp "$P"/01-* "$H/Elsewhere/shot-c.jpg"
-DB="$H/data/apertiph/library.db"
-export LANGUAGE=en XDG_DATA_HOME="$H/data" XDG_CACHE_HOME="$H/cache" XDG_CONFIG_HOME="$H/config" G_MESSAGES_DEBUG=apertiph
+PROGRAM=$(realpath "${1:?binary}"); PICTURE_FOLDER=$(realpath "${2:?pictures}"); OUT_FOLDER=${3:?out}
+mkdir -p "$OUT_FOLDER"; rm -f "$OUT_FOLDER"/apertiph-4*.png; : >"$OUT_FOLDER/apertiph.log"
+TEST_HOME=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
+mkdir -p "$TEST_HOME/data" "$TEST_HOME/cache" "$TEST_HOME/config" "$TEST_HOME/Pictures/2024" "$TEST_HOME/Elsewhere"
+[ -d ~/.config/gtk-4.0 ] && ln -s ~/.config/gtk-4.0 "$TEST_HOME/config/gtk-4.0"
+cp "$PICTURE_FOLDER"/01-* "$PICTURE_FOLDER"/02-* "$PICTURE_FOLDER"/03-* "$TEST_HOME/Pictures/2024/"
+cp "$PICTURE_FOLDER"/05-* "$TEST_HOME/Elsewhere/shot-a.jpg"; cp "$PICTURE_FOLDER"/07-* "$TEST_HOME/Elsewhere/shot-b.png" 2>/dev/null || cp "$PICTURE_FOLDER"/02-* "$TEST_HOME/Elsewhere/shot-b.png"
+cp "$PICTURE_FOLDER"/01-* "$TEST_HOME/Elsewhere/shot-c.jpg"
+LIBRARY_FILE="$TEST_HOME/data/apertiph/library.db"
+export LANGUAGE=en XDG_DATA_HOME="$TEST_HOME/data" XDG_CACHE_HOME="$TEST_HOME/cache" XDG_CONFIG_HOME="$TEST_HOME/config" G_MESSAGES_DEBUG=apertiph
 pkill -x apertiph; sleep 0.5
-start() { setsid -f "$B" "$@" >>"$O/apertiph.log" 2>&1; }
-apertiph() { timeout 20 "$B" "$@" 2>&1; }
-shot() { sleep "${2:-1}"; grim "$O/apertiph-$1.png"; echo "shot $1"; }
+start_apertiph() { setsid -f "$PROGRAM" "$@" >>"$OUT_FOLDER/apertiph.log" 2>&1; }
+apertiph() { timeout 20 "$PROGRAM" "$@" 2>&1; }
+take_screenshot() { sleep "${2:-1}"; grim "$OUT_FOLDER/apertiph-$1.png"; echo "shot $1"; }
 fail() { echo "FAIL: $*"; }
-sql() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in c.execute(sys.argv[2])))" "$DB" "$1"; }
-want() { got=$(sql "$1"); [ "$got" = "$2" ] || fail "$3: got '$got', want '$2'"; }
-album() { sql "SELECT p.path FROM album_pictures ap JOIN pictures p ON p.id = ap.picture JOIN albums a ON a.id = ap.album WHERE a.name = '$1' ORDER BY ap.position" | sed "s|$H/||"; }
-files() { find "$H/Pictures" "$H/Elsewhere" -type f -exec md5sum {} + | sort -k2; }
-running() { pgrep -x apertiph >/dev/null; }
-k() { wtype "$@"; sleep 0.4; }
-call() { gdbus call --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph --method "io.github.ostropunk.Apertiph.$@" 2>&1; }
-current() { gdbus call --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph \
-    --method org.freedesktop.DBus.Properties.Get io.github.ostropunk.Apertiph Current 2>&1 | sed "s|$H/||"; }
+query_library() { python3 -c "import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]); print('\n'.join('|'.join(map(str,r)) for r in conn.execute(sys.argv[2])))" "$LIBRARY_FILE" "$1"; }
+expect_query() { got=$(query_library "$1"); [ "$got" = "$2" ] || fail "$3: got '$got', want '$2'"; }
+pictures_in_album() { query_library "SELECT p.path FROM album_pictures ap JOIN pictures p ON p.id = ap.picture JOIN albums a ON a.id = ap.album WHERE a.name = '$1' ORDER BY ap.position" | sed "s|$TEST_HOME/||"; }
+file_checksums() { find "$TEST_HOME/Pictures" "$TEST_HOME/Elsewhere" -type f -exec md5sum {} + | sort -k2; }
+is_running() { pgrep -x apertiph >/dev/null; }
+press_keys() { wtype "$@"; sleep 0.4; }
+call_dbus() { gdbus call --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph --method "io.github.ostropunk.Apertiph.$@" 2>&1; }
+current_picture() { gdbus call --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph \
+    --method org.freedesktop.DBus.Properties.Get io.github.ostropunk.Apertiph Current 2>&1 | sed "s|$TEST_HOME/||"; }
 
 # --- the command line, checked before anything starts ---
-out=$(apertiph --album A b.jpg); [ $? = 2 ] || fail "usage error: exit $?"
-echo "$out" | grep -q "cannot be used with" || fail "usage error says: $out"
+output=$(apertiph --album A b.jpg); [ $? = 2 ] || fail "usage error: exit $?"
+echo "$output" | grep -q "cannot be used with" || fail "usage error says: $output"
 apertiph --version | grep -q "^apertiph " || fail "--version"
-running && fail "a usage error started Apertiph"
+is_running && fail "a usage error started Apertiph"
 
 # --- add-to-album with no Apertiph running: no window ---
-mkdir -p "$H/data/apertiph"
-python3 - "$DB" "$H/Pictures" <<'EOF' || fail "seeding the library"
+mkdir -p "$TEST_HOME/data/apertiph"
+python3 - "$LIBRARY_FILE" "$TEST_HOME/Pictures" <<'EOF' || fail "seeding the library"
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE IF NOT EXISTS roots (path TEXT PRIMARY KEY)")
 c.execute("INSERT INTO roots VALUES (?)", (sys.argv[2],)); c.commit()
 EOF
-first=$(ls "$H"/Pictures/2024/01-*)
-out=$(apertiph add-to-album Trip "$first"); [ $? = 0 ] || fail "add-to-album, no window: $out"
-echo "$out" | grep -q "1 picture added to the album “Trip”" || fail "add-to-album says: $out"
-running && fail "add-to-album left Apertiph running"
-[ "$(album Trip)" = "Pictures/2024/$(basename "$first")" ] || fail "Trip holds: $(album Trip)"
-out=$(apertiph add-to-album trip "$first"); echo "$out" | grep -q "Already in" || fail "again says: $out"
-out=$(apertiph add-to-album Trip "$H/Elsewhere/nope.png"); [ $? = 1 ] || fail "a missing file: exit $?, $out"
+first_picture=$(ls "$TEST_HOME"/Pictures/2024/01-*)
+output=$(apertiph add-to-album Trip "$first_picture"); [ $? = 0 ] || fail "add-to-album, no window: $output"
+echo "$output" | grep -q "1 picture added to the album “Trip”" || fail "add-to-album says: $output"
+is_running && fail "add-to-album left Apertiph running"
+[ "$(pictures_in_album Trip)" = "Pictures/2024/$(basename "$first_picture")" ] || fail "Trip holds: $(pictures_in_album Trip)"
+output=$(apertiph add-to-album trip "$first_picture"); echo "$output" | grep -q "Already in" || fail "again says: $output"
+output=$(apertiph add-to-album Trip "$TEST_HOME/Elsewhere/nope.png"); [ $? = 1 ] || fail "a missing file: exit $?, $output"
 # From outside the library: only an entry; the file and the folder it is in stay as they are.
-before=$(files)
-out=$(apertiph add-to-album Shots "$H/Elsewhere/shot-a.jpg"); [ $? = 0 ] || fail "outside: $out"
-[ "$(album Shots)" = "Elsewhere/shot-a.jpg" ] || fail "Shots holds: $(album Shots)"
-want "SELECT COUNT(*) FROM pictures WHERE path LIKE '%/Elsewhere/%'" 1 "outside: only the one file"
-running && fail "outside: it left Apertiph running"
+checksums_before=$(file_checksums)
+output=$(apertiph add-to-album Shots "$TEST_HOME/Elsewhere/shot-a.jpg"); [ $? = 0 ] || fail "outside: $output"
+[ "$(pictures_in_album Shots)" = "Elsewhere/shot-a.jpg" ] || fail "Shots holds: $(pictures_in_album Shots)"
+expect_query "SELECT COUNT(*) FROM pictures WHERE path LIKE '%/Elsewhere/%'" 1 "outside: only the one file"
+is_running && fail "outside: it left Apertiph running"
 # What can't go in.
-for bad in "$H/Elsewhere" /dev/null; do
-    out=$(apertiph add-to-album New "$bad"); [ $? = 1 ] || fail "$bad: exit 0, $out"
+for bad_path in "$TEST_HOME/Elsewhere" /dev/null; do
+    output=$(apertiph add-to-album New "$bad_path"); [ $? = 1 ] || fail "$bad_path: exit 0, $output"
 done
-want "SELECT COUNT(*) FROM albums WHERE name = 'New'" 0 "refused: no album made"
+expect_query "SELECT COUNT(*) FROM albums WHERE name = 'New'" 0 "refused: no album made"
 
 # --- with the window: the command line goes to it ---
-start; sleep 3
-running || fail "Apertiph didn't start"
-# As the bar has asked since before albums only pointed to files: --move moves nothing.
-out=$(apertiph add-to-album Shots "$H/Elsewhere/shot-b.png" --move); [ $? = 0 ] || fail "with --move: $out"
+start_apertiph; sleep 3
+is_running || fail "Apertiph didn't start"
+# The ostrobar bar still gives --move, from when adding to an album could move the file. It moves nothing now.
+output=$(apertiph add-to-album Shots "$TEST_HOME/Elsewhere/shot-b.png" --move); [ $? = 0 ] || fail "with --move: $output"
 [ "$(pgrep -cx apertiph)" = 1 ] || fail "a second Apertiph process stayed"
-[ "$(files)" = "$before" ] || fail "an album touched a file"
+[ "$(file_checksums)" = "$checksums_before" ] || fail "an album touched a file"
 # One that won't last where it is: Apertiph asks. Cancelled, nothing goes in.
-mkdir -p "$H/cache/viewer"; cp "$P"/02-* "$H/cache/viewer/temporary.png"
-( apertiph add-to-album Shots "$H/cache/viewer/temporary.png" >"$O/ask.out"; echo $? >"$O/ask.status" ) &
-shot 41-ask 2; k -k Escape; sleep 2
-[ "$(cat "$O/ask.status" 2>/dev/null)" = 1 ] || fail "cancel: exit $(cat "$O/ask.status" 2>/dev/null)"
-grep -q Cancelled "$O/ask.out" || fail "cancel says: $(cat "$O/ask.out")"
-[ "$(album Shots | tr '\n' ' ')" = "Elsewhere/shot-a.jpg Elsewhere/shot-b.png " ] \
-    || fail "Shots holds: $(album Shots | tr '\n' ' ')"
+mkdir -p "$TEST_HOME/cache/viewer"; cp "$PICTURE_FOLDER"/02-* "$TEST_HOME/cache/viewer/temporary.png"
+( apertiph add-to-album Shots "$TEST_HOME/cache/viewer/temporary.png" >"$OUT_FOLDER/ask.out"; echo $? >"$OUT_FOLDER/ask.status" ) &
+take_screenshot 41-ask 2; press_keys -k Escape; sleep 2
+[ "$(cat "$OUT_FOLDER/ask.status" 2>/dev/null)" = 1 ] || fail "cancel: exit $(cat "$OUT_FOLDER/ask.status" 2>/dev/null)"
+grep -q Cancelled "$OUT_FOLDER/ask.out" || fail "cancel says: $(cat "$OUT_FOLDER/ask.out")"
+[ "$(pictures_in_album Shots | tr '\n' ' ')" = "Elsewhere/shot-a.jpg Elsewhere/shot-b.png " ] \
+    || fail "Shots holds: $(pictures_in_album Shots | tr '\n' ' ')"
 # The file renamed by another program: the album still has it.
-mv "$H/Elsewhere/shot-b.png" "$H/Elsewhere/renamed.png"; sleep 3
-[ "$(album Shots | tr '\n' ' ')" = "Elsewhere/shot-a.jpg Elsewhere/renamed.png " ] \
-    || fail "after a rename, Shots holds: $(album Shots | tr '\n' ' ')"
+mv "$TEST_HOME/Elsewhere/shot-b.png" "$TEST_HOME/Elsewhere/renamed.png"; sleep 3
+[ "$(pictures_in_album Shots | tr '\n' ' ')" = "Elsewhere/shot-a.jpg Elsewhere/renamed.png " ] \
+    || fail "after a rename, Shots holds: $(pictures_in_album Shots | tr '\n' ' ')"
 
 # --- --album, --folder ---
-out=$(apertiph --album Nope); [ $? = 1 ] && echo "$out" | grep -q "No album is called" || fail "--album Nope: $out"
+output=$(apertiph --album Nope); [ $? = 1 ] && echo "$output" | grep -q "No album is called" || fail "--album Nope: $output"
 apertiph --album Shots >/dev/null || fail "--album Shots"
-shot 42-album 1.5
-apertiph --folder "$H/Pictures/2024" >/dev/null || fail "--folder"
-shot 43-folder 1.5
+take_screenshot 42-album 1.5
+apertiph --folder "$TEST_HOME/Pictures/2024" >/dev/null || fail "--folder"
+take_screenshot 43-folder 1.5
 
 # --- D-Bus: Current and CurrentChanged ---
-gdbus monitor --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph >"$O/monitor.txt" 2>&1 &
-MON=$!
+gdbus monitor --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph >"$OUT_FOLDER/monitor.txt" 2>&1 &
+MONITOR_PID=$!
 sleep 0.5
-apertiph "$H/Elsewhere/shot-a.jpg" >/dev/null
+apertiph "$TEST_HOME/Elsewhere/shot-a.jpg" >/dev/null
 sleep 1.5
-case $(current) in *Elsewhere/shot-a.jpg*) ;; *) fail "Current: $(current)";; esac
-k -k Right; sleep 1
-case $(current) in *Elsewhere/shot-c.jpg*) ;; *) fail "Current after Right: $(current)";; esac
-call Open "['relative.png']" | grep -q "whole paths" || fail "D-Bus: a relative path isn't refused"
-r=$(call AddToAlbum Trip "['$H/Elsewhere/shot-a.jpg']"); [ "$r" = "(uint32 1,)" ] || fail "D-Bus AddToAlbum: $r"
+case $(current_picture) in *Elsewhere/shot-a.jpg*) ;; *) fail "Current: $(current_picture)";; esac
+press_keys -k Right; sleep 1
+case $(current_picture) in *Elsewhere/shot-c.jpg*) ;; *) fail "Current after Right: $(current_picture)";; esac
+call_dbus Open "['relative.png']" | grep -q "whole paths" || fail "D-Bus: a relative path isn't refused"
+reply=$(call_dbus AddToAlbum Trip "['$TEST_HOME/Elsewhere/shot-a.jpg']"); [ "$reply" = "(uint32 1,)" ] || fail "D-Bus AddToAlbum: $reply"
 
 # --- the slideshow ---
 apertiph slideshow --album Shots --interval 1 >/dev/null || fail "slideshow"
-sleep 0.3; a=$(current); sleep 1.4; b=$(current)
-[ "$a" != "$b" ] || fail "the slideshow didn't move on: $a"
-shot 44-slideshow 0.2
-k -k space; a=$(current); sleep 2; b=$(current)
-[ "$a" = "$b" ] || fail "paused, it moved on: $a → $b"
-k -k Escape; sleep 0.5; a=$(current); sleep 1.5
-[ "$a" = "$(current)" ] || fail "stopped, it moved on"
-shot 45-stopped 0.5
-kill $MON 2>/dev/null
-grep -q "CurrentChanged" "$O/monitor.txt" || fail "no CurrentChanged signal"
+sleep 0.3; picture_before=$(current_picture); sleep 1.4; picture_after=$(current_picture)
+[ "$picture_before" != "$picture_after" ] || fail "the slideshow didn't move on: $picture_before"
+take_screenshot 44-slideshow 0.2
+press_keys -k space; picture_before=$(current_picture); sleep 2; picture_after=$(current_picture)
+[ "$picture_before" = "$picture_after" ] || fail "paused, it moved on: $picture_before → $picture_after"
+press_keys -k Escape; sleep 0.5; picture_before=$(current_picture); sleep 1.5
+[ "$picture_before" = "$(current_picture)" ] || fail "stopped, it moved on"
+take_screenshot 45-stopped 0.5
+kill $MONITOR_PID 2>/dev/null
+grep -q "CurrentChanged" "$OUT_FOLDER/monitor.txt" || fail "no CurrentChanged signal"
 
 # --- the stylesheet, read again when it changes; a broken one is logged ---
-printf 'window.background { background-color: #a03030; }\n' >"$H/config/apertiph/style.css"
-shot 46-style 1.5
-printf 'window { colour: red; }\n' >"$H/config/apertiph/style.css"; sleep 1
-grep -q "style.css" "$O/apertiph.log" || fail "a broken stylesheet isn't logged"
-rm "$H/config/apertiph/style.css"
+printf 'window.background { background-color: #a03030; }\n' >"$TEST_HOME/config/apertiph/style.css"
+take_screenshot 46-style 1.5
+printf 'window { colour: red; }\n' >"$TEST_HOME/config/apertiph/style.css"; sleep 1
+grep -q "style.css" "$OUT_FOLDER/apertiph.log" || fail "a broken stylesheet isn't logged"
+rm "$TEST_HOME/config/apertiph/style.css"
 
 # --- the keys window (slideshow keys; arrows and space were blank once) ---
-k -k Escape; k -k Escape
-apertiph "$first" >/dev/null; sleep 1; k '?'; shot 47-shortcuts 2; k -k Escape
+press_keys -k Escape; press_keys -k Escape
+apertiph "$first_picture" >/dev/null; sleep 1; press_keys '?'; take_screenshot 47-shortcuts 2; press_keys -k Escape
 
 # --- started by a D-Bus call (needs the .service file: see README) ---
 pkill -x apertiph; sleep 1
@@ -133,12 +133,12 @@ if [ -f ~/.local/share/dbus-1/services/io.github.ostropunk.Apertiph.service ]; t
     gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
         --method org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1; sleep 0.5
     # (Started by the bus, Apertiph has the bus's home, not this test's: a call that needs no library.)
-    r=$(call AddToAlbum Loose "['$H/nothing.png']")
-    echo "$r" | grep -q "isn't a file" || fail "D-Bus started: $r"
+    reply=$(call_dbus AddToAlbum Loose "['$TEST_HOME/nothing.png']")
+    echo "$reply" | grep -q "isn't a file" || fail "D-Bus started: $reply"
 else
     echo "skipped: starting by D-Bus (no .service file in ~/.local/share/dbus-1/services)"
 fi
 pkill -x apertiph
-grep -i -e critical -e warning "$O/apertiph.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv -e "style.css"
-rm -rf "$H"
+grep -i -e critical -e warning "$OUT_FOLDER/apertiph.log" | grep -v -i -e vulkan -e vkEnum -e mesa -e radv -e "style.css"
+rm -rf "$TEST_HOME"
 echo done

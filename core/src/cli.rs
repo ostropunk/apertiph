@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
-use crate::library::add_to_album::{AlbumChoice, Plan};
+use crate::library::add_to_album::{AddToAlbumPlan, AlbumChoice};
 
 // Every help text is a key in the language files (cli.…).
 #[derive(Parser, Debug)]
@@ -23,11 +23,11 @@ pub struct Cli {
     #[arg(long, value_name = "PATH", conflicts_with = "paths", help = t!("cli.folder"))]
     pub folder: Option<PathBuf>,
     #[command(subcommand)]
-    pub command: Option<Command>,
+    pub command: Option<CliCommand>,
 }
 
 #[derive(Subcommand, Debug)]
-pub enum Command {
+pub enum CliCommand {
     #[command(about = t!("cli.add_to_album"), long_about = t!("cli.add_to_album_long"))]
     AddToAlbum {
         #[arg(help = t!("cli.add_to_album_name"))]
@@ -36,7 +36,7 @@ pub enum Command {
         files: Vec<PathBuf>,
         #[arg(long, help = t!("cli.add_to_album_choose"))]
         choose: bool,
-        /// What a bar made for an earlier Apertiph gives. Nothing is moved: it means nothing.
+        /// Accepted because a bar made for an earlier Apertiph sends it. It does nothing: no file is moved.
         #[arg(long = "move", hide = true)]
         _move: bool,
     },
@@ -70,9 +70,9 @@ pub enum Command {
 
 /// What to show in a slideshow.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Show {
-    /// What the window shows now (the grid's view, or the viewer's list), else all pictures.
-    Current,
+pub enum SlideshowSource {
+    /// What the window shows now (the grid's pictures, or the viewer's), or else all pictures.
+    CurrentView,
     Paths(Vec<PathBuf>),
     Album(String),
 }
@@ -81,13 +81,13 @@ pub enum Show {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Just bring the window up.
-    Present,
+    PresentWindow,
     Open(Vec<PathBuf>),
     ShowAlbum(String),
     ShowFolder(PathBuf),
-    AddToAlbum(Plan),
-    Slideshow(Show, Option<u32>),
-    /// Write the library's marks to a file / add a file's marks to the library.
+    AddToAlbum(AddToAlbumPlan),
+    Slideshow(SlideshowSource, Option<u32>),
+    /// Write the library's marks to a file. (`Import` adds a file's marks to the library.)
     Export(PathBuf),
     Import(PathBuf),
     ListBackups,
@@ -96,61 +96,70 @@ pub enum Request {
 }
 
 impl Request {
-    /// Whether it is about what a window shows, and not a command that only answers in the terminal.
+    /// Whether it is to show something in a window. The others only answer in the terminal.
     pub fn opens_window(&self) -> bool {
         use Request::*;
-        matches!(self, Present | Open(_) | ShowAlbum(_) | ShowFolder(_) | Slideshow(..))
+        matches!(self, PresentWindow | Open(_) | ShowAlbum(_) | ShowFolder(_) | Slideshow(..))
     }
 }
 
-fn absolute(cwd: &Path, p: &Path) -> PathBuf {
+fn absolute_path(cwd: &Path, path: &Path) -> PathBuf {
     // A file manager or .desktop launcher may hand over file:// links.
-    let p = match p.to_str().filter(|s| s.starts_with("file://")) {
-        Some(uri) => glib::filename_from_uri(uri).map(|(p, _)| p).unwrap_or_else(|_| p.to_path_buf()),
-        None => p.to_path_buf(),
+    let path = match path.to_str().filter(|text| text.starts_with("file://")) {
+        Some(uri) => {
+            glib::filename_from_uri(uri).map(|(path, _)| path).unwrap_or_else(|_| path.to_path_buf())
+        }
+        None => path.to_path_buf(),
     };
-    let p = if p.is_absolute() { p } else { cwd.join(p) };
+    let path = if path.is_absolute() { path } else { cwd.join(path) };
     // Tidy "." and ".." without touching links (the file may not exist; then it says so later).
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
+    let mut tidy_path = PathBuf::new();
+    for component in path.components() {
+        match component {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                out.pop();
+                tidy_path.pop();
             }
-            c => out.push(c),
+            component => tidy_path.push(component),
         }
     }
-    out
+    tidy_path
 }
 
 impl Cli {
     /// The request, with paths made absolute from `cwd` (where the command was typed).
-    pub fn request(self, cwd: &Path) -> Request {
-        let abs = |v: Vec<PathBuf>| v.iter().map(|p| absolute(cwd, p)).collect::<Vec<_>>();
+    pub fn into_request(self, cwd: &Path) -> Request {
+        let absolute_paths =
+            |paths: Vec<PathBuf>| paths.iter().map(|path| absolute_path(cwd, path)).collect::<Vec<_>>();
         match self.command {
-            Some(Command::AddToAlbum { name, files, choose, _move }) => Request::AddToAlbum(Plan {
-                // With --choose the first is a picture too, and the album is asked for.
-                album: if choose { AlbumChoice::Ask } else { (&*name.to_string_lossy()).into() },
-                files: abs(if choose { std::iter::once(name).chain(files).collect() } else { files }),
-            }),
-            Some(Command::Slideshow { paths, album, interval }) => {
-                let show = match (album, paths.is_empty()) {
-                    (Some(a), _) => Show::Album(a),
-                    (None, false) => Show::Paths(abs(paths)),
-                    (None, true) => Show::Current,
-                };
-                Request::Slideshow(show, interval)
+            Some(CliCommand::AddToAlbum { name, files, choose, _move }) => {
+                Request::AddToAlbum(AddToAlbumPlan {
+                    // With --choose the first is a picture too, and the album is asked for.
+                    album: if choose { AlbumChoice::AskUser } else { (&*name.to_string_lossy()).into() },
+                    files: absolute_paths(if choose {
+                        std::iter::once(name).chain(files).collect()
+                    } else {
+                        files
+                    }),
+                })
             }
-            Some(Command::Export { file }) => Request::Export(absolute(cwd, &file)),
-            Some(Command::Import { file }) => Request::Import(absolute(cwd, &file)),
-            Some(Command::Backups) => Request::ListBackups,
-            Some(Command::Restore { name }) => Request::Restore(name),
+            Some(CliCommand::Slideshow { paths, album, interval }) => {
+                let source = match (album, paths.is_empty()) {
+                    (Some(album), _) => SlideshowSource::Album(album),
+                    (None, false) => SlideshowSource::Paths(absolute_paths(paths)),
+                    (None, true) => SlideshowSource::CurrentView,
+                };
+                Request::Slideshow(source, interval)
+            }
+            Some(CliCommand::Export { file }) => Request::Export(absolute_path(cwd, &file)),
+            Some(CliCommand::Import { file }) => Request::Import(absolute_path(cwd, &file)),
+            Some(CliCommand::Backups) => Request::ListBackups,
+            Some(CliCommand::Restore { name }) => Request::Restore(name),
             None => match (self.album, self.folder) {
-                (Some(a), _) => Request::ShowAlbum(a),
-                (None, Some(f)) => Request::ShowFolder(absolute(cwd, &f)),
-                (None, None) if self.paths.is_empty() => Request::Present,
-                (None, None) => Request::Open(abs(self.paths)),
+                (Some(album), _) => Request::ShowAlbum(album),
+                (None, Some(folder)) => Request::ShowFolder(absolute_path(cwd, &folder)),
+                (None, None) if self.paths.is_empty() => Request::PresentWindow,
+                (None, None) => Request::Open(absolute_paths(self.paths)),
             },
         }
     }
@@ -158,82 +167,91 @@ impl Cli {
 
 /// Parses `args` (the first is the program). Err: clap's message (help and version too).
 pub fn parse(args: &[String], cwd: &Path) -> Result<Request, clap::Error> {
-    Cli::try_parse_from(args).map(|cli| cli.request(cwd))
+    Cli::try_parse_from(args).map(|cli| cli.into_request(cwd))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn req(line: &str) -> Request {
+    fn parse_line(line: &str) -> Request {
         let args: Vec<String> =
             std::iter::once("apertiph").chain(line.split_whitespace()).map(String::from).collect();
         parse(&args, Path::new("/home/u")).unwrap()
     }
 
-    fn fails(line: &str) -> bool {
+    fn fails_to_parse(line: &str) -> bool {
         let args: Vec<String> =
             std::iter::once("apertiph").chain(line.split_whitespace()).map(String::from).collect();
         parse(&args, Path::new("/home/u")).is_err()
     }
 
-    fn p(s: &str) -> PathBuf {
-        PathBuf::from(s)
+    fn path(text: &str) -> PathBuf {
+        PathBuf::from(text)
     }
 
     #[test]
     fn open_and_show() {
-        assert_eq!(req(""), Request::Present);
-        assert_eq!(req("a.jpg ../b /c"), Request::Open(vec![p("/home/u/a.jpg"), p("/home/b"), p("/c")]));
-        assert_eq!(req("file:///x/a%20b.png"), Request::Open(vec![p("/x/a b.png")]));
-        assert_eq!(req("--album Trip"), Request::ShowAlbum("Trip".into()));
-        assert_eq!(req("--folder ./Pics"), Request::ShowFolder(p("/home/u/Pics")));
-        assert!(fails("--album A b.jpg"));
-        assert!(fails("--album A --folder B"));
+        assert_eq!(parse_line(""), Request::PresentWindow);
+        assert_eq!(
+            parse_line("a.jpg ../b /c"),
+            Request::Open(vec![path("/home/u/a.jpg"), path("/home/b"), path("/c")])
+        );
+        assert_eq!(parse_line("file:///x/a%20b.png"), Request::Open(vec![path("/x/a b.png")]));
+        assert_eq!(parse_line("--album Trip"), Request::ShowAlbum("Trip".into()));
+        assert_eq!(parse_line("--folder ./Pics"), Request::ShowFolder(path("/home/u/Pics")));
+        assert!(fails_to_parse("--album A b.jpg"));
+        assert!(fails_to_parse("--album A --folder B"));
     }
 
     #[test]
     fn add_to_album() {
         assert_eq!(
-            req("add-to-album Shots s.png"),
-            Request::AddToAlbum(Plan { album: "Shots".into(), files: vec![p("/home/u/s.png")] })
+            parse_line("add-to-album Shots s.png"),
+            Request::AddToAlbum(AddToAlbumPlan { album: "Shots".into(), files: vec![path("/home/u/s.png")] })
         );
         assert_eq!(
-            req("add-to-album --choose s.png t.png"),
-            Request::AddToAlbum(Plan {
-                album: AlbumChoice::Ask,
-                files: vec![p("/home/u/s.png"), p("/home/u/t.png")],
+            parse_line("add-to-album --choose s.png t.png"),
+            Request::AddToAlbum(AddToAlbumPlan {
+                album: AlbumChoice::AskUser,
+                files: vec![path("/home/u/s.png"), path("/home/u/t.png")],
             })
         );
-        assert!(fails("add-to-album A"));
-        for gone in ["--copy", "--add-folder", "--to Pics"] {
-            assert!(fails(&format!("add-to-album A s.png {gone}")), "{gone}");
+        assert!(fails_to_parse("add-to-album A"));
+        for removed_option in ["--copy", "--add-folder", "--to Pics"] {
+            assert!(fails_to_parse(&format!("add-to-album A s.png {removed_option}")), "{removed_option}");
         }
         // As the bar sends it: the path after "--" (a name starting with "-" stays a path), and
         // --move, which means nothing any more.
         assert_eq!(
-            req("add-to-album --choose --move -- -odd.png"),
-            Request::AddToAlbum(Plan { album: AlbumChoice::Ask, files: vec![p("/home/u/-odd.png")] })
+            parse_line("add-to-album --choose --move -- -odd.png"),
+            Request::AddToAlbum(AddToAlbumPlan {
+                album: AlbumChoice::AskUser,
+                files: vec![path("/home/u/-odd.png")]
+            })
         );
-        assert!(fails("add-to-album --choose"));
+        assert!(fails_to_parse("add-to-album --choose"));
     }
 
     #[test]
     fn backups() {
-        assert_eq!(req("backups"), Request::ListBackups);
-        assert_eq!(req("restore latest"), Request::Restore("latest".into()));
-        assert!(fails("restore") && fails("restore a b") && fails("backups a"));
+        assert_eq!(parse_line("backups"), Request::ListBackups);
+        assert_eq!(parse_line("restore latest"), Request::Restore("latest".into()));
+        assert!(fails_to_parse("restore") && fails_to_parse("restore a b") && fails_to_parse("backups a"));
     }
 
     #[test]
     fn slideshow() {
-        assert_eq!(req("slideshow"), Request::Slideshow(Show::Current, None));
+        assert_eq!(parse_line("slideshow"), Request::Slideshow(SlideshowSource::CurrentView, None));
         assert_eq!(
-            req("slideshow Pics --interval 3"),
-            Request::Slideshow(Show::Paths(vec![p("/home/u/Pics")]), Some(3))
+            parse_line("slideshow Pics --interval 3"),
+            Request::Slideshow(SlideshowSource::Paths(vec![path("/home/u/Pics")]), Some(3))
         );
-        assert_eq!(req("slideshow --album Trip"), Request::Slideshow(Show::Album("Trip".into()), None));
-        assert!(fails("slideshow --interval 0"));
-        assert!(fails("slideshow Pics --album Trip"));
+        assert_eq!(
+            parse_line("slideshow --album Trip"),
+            Request::Slideshow(SlideshowSource::Album("Trip".into()), None)
+        );
+        assert!(fails_to_parse("slideshow --interval 0"));
+        assert!(fails_to_parse("slideshow Pics --album Trip"));
     }
 }

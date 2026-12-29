@@ -1,58 +1,62 @@
-//! The viewer's controls: one see-through bar along the bottom holding everything (stepping, the
-//! slideshow, rotating, zoom, full screen, information, the menu), so the header bar holds only
-//! the title. The bar shows when a picture opens, then fades; it comes back when the pointer goes
-//! to the bottom of the picture, or the focus goes into it (Tab). It fades by its opacity, so it
-//! stays in the focus chain for the keyboard. Also here: a click on the picture steps on, and the
-//! picture menu on a right click, a long press or the Menu key.
+//! The viewer's controls: one see-through bar along the bottom with everything (stepping, the
+//! slideshow, rotating, zoom, full screen, information, the menu). The header bar holds only the
+//! title. The bar shows when the viewer opens, then fades. It comes back when the pointer goes to the
+//! bottom of the picture, or when the focus goes into it (Tab). Only its opacity fades, so the
+//! keyboard still reaches it. Also here: a click on the picture steps on, and the picture menu opens
+//! on a right click, a long press or the Menu key.
 
 use super::slideshow::Slideshow;
 use super::*;
 
-/// How long the bar stays when a picture opens, and after the pointer leaves it.
-const SHOWN_FOR: Duration = Duration::from_millis(2500);
-const LEAVE_AFTER: Duration = Duration::from_millis(900);
-/// How near the bar (pixels) the pointer brings it up.
-const NEAR: f32 = 48.0;
+/// How long the bar stays when the viewer opens.
+const FIRST_SHOWN_FOR: Duration = Duration::from_millis(2500);
+/// How long it stays after the pointer or the focus leaves it.
+const HIDE_DELAY: Duration = Duration::from_millis(900);
+/// The bar shows when the pointer is this near it (pixels).
+const NEAR_DISTANCE_PX: f32 = 48.0;
 
 /// The bar's widgets and its state.
 pub(super) struct Controls {
     pub bar: adw::WrapBox,
-    pub play: gtk::Button,
-    pub stop: gtk::Button,
-    /// Stepping (previous, next) and rotating: only when they can.
-    steps: [gtk::Button; 2],
-    rotate: [gtk::Button; 2],
+    pub play_button: gtk::Button,
+    pub stop_button: gtk::Button,
+    /// Stepping (previous, next) and rotating (left, right): shown only when they can do something.
+    step_buttons: [gtk::Button; 2],
+    turn_buttons: [gtk::Button; 2],
     /// Pauses or plays an animated picture.
-    animation: gtk::Button,
+    animation_button: gtk::Button,
     /// The fade in and out.
     fade: adw::TimedAnimation,
-    shown: Cell<bool>,
-    /// Anything on the bar can be done now.
-    any: Cell<bool>,
-    /// The bar shows once, when the next picture is up (a viewer just opened).
-    greet: Cell<bool>,
-    /// When it last did.
-    greeted: Cell<Option<Instant>>,
-    /// Hides the bar (None: no hiding pending).
-    timer: RefCell<Option<glib::SourceId>>,
-    /// The focus is in the bar, or its menu is open: it stays.
-    focused: Cell<bool>,
-    menu_open: Cell<bool>,
-    /// The picture menu is open.
-    /// The one over the picture, while it is open.
+    is_shown: Cell<bool>,
+    /// Whether the bar has anything that can be done now.
+    has_usable_controls: Cell<bool>,
+    /// The bar shows once when the next picture is on screen (the viewer has just opened).
+    shows_with_next_picture: Cell<bool>,
+    /// When the bar showed because the viewer had just opened.
+    first_shown_at: Cell<Option<Instant>>,
+    /// Hides the bar when it runs out (None: the bar isn't about to hide).
+    hide_timer: RefCell<Option<glib::SourceId>>,
+    /// The focus is in the bar, or the ☰ menu is open: the bar stays.
+    is_focused: Cell<bool>,
+    is_main_menu_open: Cell<bool>,
+    /// The picture menu, while it is open.
     picture_menu: RefCell<Option<gtk::PopoverMenu>>,
     /// Where the pointer is over the picture (None: not over it).
-    pointer: Cell<Option<(f64, f64)>>,
-    /// A toast is up (on top of the picture: the pointer on it hasn't left).
-    toast_up: Cell<bool>,
-    /// A single click waiting to step on (a second click makes it a double click: zoom).
-    click: RefCell<Option<glib::SourceId>>,
+    pointer_position: Cell<Option<(f64, f64)>>,
+    /// A toast shows. It lies over the picture, so a pointer that moves onto it is still over the picture.
+    is_toast_shown: Cell<bool>,
+    /// Runs after a single click, then steps on. (A second click before that makes it a double click,
+    /// which zooms.)
+    click_timer: RefCell<Option<glib::SourceId>>,
 }
 
-/// Builds the bar over `content`, with `more` (zoom, full screen, information, the menu) after
-/// stepping and rotating. Gives the overlay the page shows.
-pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (gtk::Overlay, Controls) {
-    // In a narrow window its buttons go on in a second row.
+/// Builds the bar over `content`, with `more_widgets` (zoom, full screen, information, the menu) after
+/// stepping and rotating. Gives the overlay that the page shows, and the controls.
+pub(super) fn build(
+    content: &impl IsA<gtk::Widget>,
+    more_widgets: &[gtk::Widget],
+) -> (gtk::Overlay, Controls) {
+    // In a narrow window the buttons continue on a second row.
     let bar = adw::WrapBox::builder()
         .child_spacing(4)
         .line_spacing(4)
@@ -70,32 +74,32 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     bar.upcast_ref::<gtk::Widget>()
         .update_property(&[gtk::accessible::Property::Label(&t!("viewer.controls"))]);
     let button = ui::icon_button;
-    let play = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
-    let stop = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
-    stop.set_visible(false);
-    let previous = button("go-previous-symbolic", &t!("viewer.previous"), "viewer.previous");
-    let next = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
-    let left = button("apertiph-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
-    let right = button("apertiph-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
-    let animation =
+    let play_button = button("media-playback-start-symbolic", &t!("slideshow.start"), "viewer.play-pause");
+    let stop_button = button("media-playback-stop-symbolic", &t!("slideshow.stop"), "viewer.stop-slideshow");
+    stop_button.set_visible(false);
+    let previous_button = button("go-previous-symbolic", &t!("viewer.previous"), "viewer.previous");
+    let next_button = button("go-next-symbolic", &t!("viewer.next"), "viewer.next");
+    let left_button = button("apertiph-turn-left-symbolic", &t!("rotate.left_button"), "pic.turn-left");
+    let right_button = button("apertiph-turn-right-symbolic", &t!("rotate.right_button"), "pic.turn-right");
+    let animation_button =
         button("apertiph-animation-play-symbolic", &t!("animation.play"), "viewer.play-animation");
-    animation.set_visible(false);
-    let line = || gtk::Separator::new(gtk::Orientation::Vertical);
-    bar.append(&previous);
-    bar.append(&play);
-    bar.append(&stop);
-    bar.append(&next);
-    bar.append(&line());
-    bar.append(&left);
-    bar.append(&right);
-    bar.append(&line());
-    bar.append(&animation);
-    for (i, w) in more.iter().enumerate() {
+    animation_button.set_visible(false);
+    let new_separator = || gtk::Separator::new(gtk::Orientation::Vertical);
+    bar.append(&previous_button);
+    bar.append(&play_button);
+    bar.append(&stop_button);
+    bar.append(&next_button);
+    bar.append(&new_separator());
+    bar.append(&left_button);
+    bar.append(&right_button);
+    bar.append(&new_separator());
+    bar.append(&animation_button);
+    for (i, widget) in more_widgets.iter().enumerate() {
         // A line before zoom, and before the rest.
         if i <= 1 {
-            bar.append(&line());
+            bar.append(&new_separator());
         }
-        bar.append(w);
+        bar.append(widget);
     }
     let fade =
         adw::TimedAnimation::new(&bar, 0.0, 1.0, 200, adw::PropertyAnimationTarget::new(&bar, "opacity"));
@@ -103,23 +107,23 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
     overlay.add_overlay(&bar);
     let controls = Controls {
         bar,
-        play,
-        stop,
-        steps: [previous, next],
-        rotate: [left, right],
-        animation,
+        play_button,
+        stop_button,
+        step_buttons: [previous_button, next_button],
+        turn_buttons: [left_button, right_button],
+        animation_button,
         fade,
-        shown: Cell::new(false),
-        any: Cell::new(false),
-        greet: Cell::new(false),
-        greeted: Cell::new(None),
-        timer: RefCell::default(),
-        focused: Cell::new(false),
-        menu_open: Cell::new(false),
+        is_shown: Cell::new(false),
+        has_usable_controls: Cell::new(false),
+        shows_with_next_picture: Cell::new(false),
+        first_shown_at: Cell::new(None),
+        hide_timer: RefCell::default(),
+        is_focused: Cell::new(false),
+        is_main_menu_open: Cell::new(false),
         picture_menu: RefCell::default(),
-        pointer: Cell::new(None),
-        toast_up: Cell::new(false),
-        click: RefCell::default(),
+        pointer_position: Cell::new(None),
+        is_toast_shown: Cell::new(false),
+        click_timer: RefCell::default(),
     };
     (overlay, controls)
 }
@@ -127,24 +131,24 @@ pub(super) fn build(content: &impl IsA<gtk::Widget>, more: &[gtk::Widget]) -> (g
 impl Controls {
     /// The focus is on the bar.
     pub(super) fn has_focus(&self) -> bool {
-        self.focused.get()
+        self.is_focused.get()
     }
 
-    pub(super) fn show_animation_button(&self, on: bool, icon: &str, label: &str) {
-        let b = &self.animation;
-        b.set_icon_name(icon);
-        b.set_tooltip_text(Some(label));
-        b.update_property(&[gtk::accessible::Property::Label(label)]);
-        b.set_visible(on);
-        tidy_lines(&self.bar);
+    pub(super) fn update_animation_button(&self, is_visible: bool, icon: &str, label: &str) {
+        let button = &self.animation_button;
+        button.set_icon_name(icon);
+        button.set_tooltip_text(Some(label));
+        button.update_property(&[gtk::accessible::Property::Label(label)]);
+        button.set_visible(is_visible);
+        update_separators(&self.bar);
     }
 
     /// The bar's menu or the picture menu is open.
     pub(super) fn is_menu_open(&self) -> bool {
-        self.menu_open.get() || self.picture_menu.borrow().is_some()
+        self.is_main_menu_open.get() || self.picture_menu.borrow().is_some()
     }
 
-    /// Another picture came on screen: the menu was for the one before.
+    /// Another picture is about to show: the menu was for the one before.
     pub(super) fn close_picture_menu(&self) {
         let menu = self.picture_menu.take();
         if let Some(menu) = menu {
@@ -155,64 +159,65 @@ impl Controls {
 
 impl Viewer {
     pub(super) fn connect_controls(self: &Rc<Self>) {
-        self.actions.add_action(&ui::action("play-pause", self, |v| v.play_pause()));
-        self.actions.add_action(&ui::action("play-animation", self, |v| v.toggle_animation()));
-        self.actions.add_action(&ui::action("stop-slideshow", self, |v| v.stop_slideshow()));
+        self.actions
+            .add_action(&ui::new_action("play-pause", self, |viewer| viewer.start_or_pause_slideshow()));
+        self.actions.add_action(&ui::new_action("play-animation", self, |viewer| viewer.toggle_animation()));
+        self.actions.add_action(&ui::new_action("stop-slideshow", self, |viewer| viewer.stop_slideshow()));
 
         // The pointer near the bar brings it; away from it, the bar goes after a moment.
-        let motion = gtk::EventControllerMotion::new();
+        let motion_controller = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
-        motion.connect_motion(move |_, x, y| {
-            let Some(v) = weak.upgrade() else { return };
-            v.controls.pointer.set(Some((x, y)));
-            if v.near_bar(x, y) {
-                v.show_controls();
-                v.cancel_hide();
-            } else if v.controls.shown.get() && v.controls.timer.borrow().is_none() {
-                v.hide_controls_in(LEAVE_AFTER);
+        motion_controller.connect_motion(move |_, x, y| {
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.controls.pointer_position.set(Some((x, y)));
+            if viewer.is_near_bar(x, y) {
+                viewer.show_controls();
+                viewer.cancel_hiding();
+            } else if viewer.controls.is_shown.get() && viewer.controls.hide_timer.borrow().is_none() {
+                viewer.hide_controls_after(HIDE_DELAY);
             }
         });
         let weak = Rc::downgrade(self);
-        motion.connect_leave(move |_| {
-            let Some(v) = weak.upgrade() else { return };
-            // Onto a toast, it's still over the picture: its last place counts.
-            if !v.controls.toast_up.get() {
-                v.controls.pointer.set(None);
+        motion_controller.connect_leave(move |_| {
+            let Some(viewer) = weak.upgrade() else { return };
+            // The pointer went onto a toast: it is still over the picture, at its last position.
+            if !viewer.controls.is_toast_shown.get() {
+                viewer.controls.pointer_position.set(None);
             }
-            if v.controls.shown.get() {
-                v.hide_controls_in(LEAVE_AFTER);
+            if viewer.controls.is_shown.get() {
+                viewer.hide_controls_after(HIDE_DELAY);
             }
         });
-        self.overlay.add_controller(motion);
+        self.overlay.add_controller(motion_controller);
 
         // The focus in the bar (Tab from the picture): it shows, and stays.
-        let focus = gtk::EventControllerFocus::new();
+        let focus_controller = gtk::EventControllerFocus::new();
         let weak = Rc::downgrade(self);
-        focus.connect_enter(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.controls.focused.set(true);
-                v.show_controls();
-                v.cancel_hide();
+        focus_controller.connect_enter(move |_| {
+            if let Some(viewer) = weak.upgrade() {
+                viewer.controls.is_focused.set(true);
+                viewer.show_controls();
+                viewer.cancel_hiding();
             }
         });
         let weak = Rc::downgrade(self);
-        focus.connect_leave(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.controls.focused.set(false);
-                v.hide_controls_in(LEAVE_AFTER);
+        focus_controller.connect_leave(move |_| {
+            if let Some(viewer) = weak.upgrade() {
+                viewer.controls.is_focused.set(false);
+                viewer.hide_controls_after(HIDE_DELAY);
             }
         });
-        self.controls.bar.add_controller(focus);
-        // Its menu open (F10 too): it stays.
+        self.controls.bar.add_controller(focus_controller);
+        // While the ☰ menu is open (F10 too), the bar stays.
         let weak = Rc::downgrade(self);
-        self.header.menu.connect_active_notify(move |m| {
-            let Some(v) = weak.upgrade() else { return };
-            v.controls.menu_open.set(m.is_active());
-            if m.is_active() {
-                v.show_controls();
-                v.cancel_hide();
+        self.optional_controls.menu_button.connect_active_notify(move |menu_button| {
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.controls.is_main_menu_open.set(menu_button.is_active());
+            if menu_button.is_active() {
+                viewer.show_controls();
+                viewer.cancel_hiding();
             } else {
-                v.hide_controls_in(LEAVE_AFTER);
+                viewer.hide_controls_after(HIDE_DELAY);
             }
         });
 
@@ -220,219 +225,231 @@ impl Viewer {
         // not when it's the first of a double click, which zooms).
         let click = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
         let weak = Rc::downgrade(self);
-        click.connect_released(move |g, n, _, _| {
-            let Some(v) = weak.upgrade() else { return };
-            if let Some(t) = v.controls.click.take() {
-                t.remove();
+        click.connect_released(move |gesture, press_count, _, _| {
+            let Some(viewer) = weak.upgrade() else { return };
+            if let Some(timer) = viewer.controls.click_timer.take() {
+                timer.remove();
             }
-            if n != 1 || v.zoomed() || v.files.borrow().len() < 2 {
+            if press_count != 1 || viewer.is_zoomed() || viewer.files.borrow().len() < 2 {
                 return;
             }
-            let wait = g
+            let wait_ms = gesture
                 .widget()
-                .and_then(|w| w.settings().property::<i32>("gtk-double-click-time").try_into().ok())
+                .and_then(|widget| widget.settings().property::<i32>("gtk-double-click-time").try_into().ok())
                 .unwrap_or(400u64);
-            let weak = Rc::downgrade(&v);
-            let id = glib::timeout_add_local_once(Duration::from_millis(wait), move || {
-                let Some(v) = weak.upgrade() else { return };
+            let weak = Rc::downgrade(&viewer);
+            let timer = glib::timeout_add_local_once(Duration::from_millis(wait_ms), move || {
+                let Some(viewer) = weak.upgrade() else { return };
                 let weak = weak.clone();
-                // Not before what came in meanwhile: with Apertiph busy that long, the second click may
-                // be there, still to be read.
-                let id = glib::idle_add_local_once(move || {
-                    if let Some(v) = weak.upgrade() {
-                        v.controls.click.take();
-                        v.step(1);
+                // First handle the input that has come in meanwhile: if Apertiph was busy that long, the
+                // second click may still be waiting to be read.
+                let idle = glib::idle_add_local_once(move || {
+                    if let Some(viewer) = weak.upgrade() {
+                        viewer.controls.click_timer.take();
+                        viewer.step_by(1);
                     }
                 });
-                *v.controls.click.borrow_mut() = Some(id);
+                *viewer.controls.click_timer.borrow_mut() = Some(idle);
             });
-            *v.controls.click.borrow_mut() = Some(id);
+            *viewer.controls.click_timer.borrow_mut() = Some(timer);
         });
         self.scroller.add_controller(click);
 
         // The picture menu: right click, long press.
         let menu_click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         let weak = Rc::downgrade(self);
-        menu_click.connect_pressed(move |g, _, x, y| {
-            let Some(v) = weak.upgrade() else { return };
-            g.set_state(gtk::EventSequenceState::Claimed);
-            v.picture_menu_at(x, y);
+        menu_click.connect_pressed(move |gesture, _, x, y| {
+            let Some(viewer) = weak.upgrade() else { return };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            viewer.open_picture_menu_at(x, y);
         });
         self.overlay.add_controller(menu_click);
-        let press = gtk::GestureLongPress::builder().touch_only(true).build();
+        let long_press = gtk::GestureLongPress::builder().touch_only(true).build();
         let weak = Rc::downgrade(self);
-        press.connect_pressed(move |_, x, y| {
-            if let Some(v) = weak.upgrade() {
-                v.picture_menu_at(x, y);
+        long_press.connect_pressed(move |_, x, y| {
+            if let Some(viewer) = weak.upgrade() {
+                viewer.open_picture_menu_at(x, y);
             }
         });
-        self.overlay.add_controller(press);
-        // A toast comes up where the bar is: the bar goes up above it meanwhile.
+        self.overlay.add_controller(long_press);
+        // A toast shows where the bar is: the bar moves up above it meanwhile.
         let weak = Rc::downgrade(self);
-        self.organiser.connect_toasts(move |up| {
-            let Some(v) = weak.upgrade() else { return };
-            v.controls.toast_up.set(up);
-            v.controls.bar.set_margin_bottom(if up { 94 } else { 18 });
-            if !up && v.controls.shown.get() {
-                v.hide_controls_in(LEAVE_AFTER);
+        self.organiser.connect_toasts_changed(move |is_shown| {
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.controls.is_toast_shown.set(is_shown);
+            viewer.controls.bar.set_margin_bottom(if is_shown { 94 } else { 18 });
+            if !is_shown && viewer.controls.is_shown.get() {
+                viewer.hide_controls_after(HIDE_DELAY);
             }
         });
-        self.update_play();
+        self.update_play_button();
     }
 
-    /// The bar shows once the next picture is up, then fades (a viewer just opened).
-    pub(super) fn greet_controls(&self) {
-        self.controls.greet.set(true);
+    /// Lets the bar show once the next picture is on screen, then fade (the viewer has just opened).
+    pub(super) fn show_controls_with_next_picture(&self) {
+        self.controls.shows_with_next_picture.set(true);
     }
 
-    /// (x, y) in the overlay is on the bar, near it, or below it (where it was before a toast
-    /// lifted it).
-    fn near_bar(&self, x: f64, y: f64) -> bool {
-        let c = &self.controls;
-        c.bar.compute_bounds(&self.overlay).is_some_and(|r| {
+    /// Whether (x, y) in the overlay is on the bar, near it, or below it (where the bar was before a
+    /// toast moved it up).
+    fn is_near_bar(&self, x: f64, y: f64) -> bool {
+        let controls = &self.controls;
+        controls.bar.compute_bounds(&self.overlay).is_some_and(|bounds| {
             let (x, y) = (x as f32, y as f32);
-            x >= r.x() - NEAR && x <= r.x() + r.width() + NEAR && y >= r.y() - NEAR
+            x >= bounds.x() - NEAR_DISTANCE_PX
+                && x <= bounds.x() + bounds.width() + NEAR_DISTANCE_PX
+                && y >= bounds.y() - NEAR_DISTANCE_PX
         })
     }
 
-    /// The picture menu at a point of the picture (the middle, from the keyboard).
-    pub(super) fn picture_menu_at(self: &Rc<Self>, x: f64, y: f64) {
-        if self.current().is_none() {
+    /// Opens the picture menu at a point of the overlay.
+    pub(super) fn open_picture_menu_at(self: &Rc<Self>, x: f64, y: f64) {
+        if self.current_path().is_none() {
             return;
         }
-        let what = self.menu_state.get().menu_for();
-        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(what, &[]), x, y);
+        let menu_context = self.menu_state.get().picture_menu_context();
+        let menu = organise::open_popup_menu(&self.overlay, &organise::picture_menu(menu_context, &[]), x, y);
         self.controls.picture_menu.replace(Some(menu.clone()));
-        // Closed: the focus goes back where it was (`popup_menu`); if that was nowhere, to the
-        // picture, so that the keys work.
+        // When it closes, `open_popup_menu` gives the focus back to what had it. If nothing had it, the
+        // picture gets it, so that the keys work.
         let weak = Rc::downgrade(self);
-        menu.connect_closed(move |closed| {
-            let Some(v) = weak.upgrade() else { return };
-            v.controls.picture_menu.borrow_mut().take_if(|open| open == closed);
+        menu.connect_closed(move |closed_menu| {
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.controls.picture_menu.borrow_mut().take_if(|open_menu| open_menu == closed_menu);
             glib::idle_add_local_once(move || {
-                if !v.is_focus_on_screen() {
-                    v.focus_page();
+                if !viewer.is_focus_on_screen() {
+                    viewer.focus_page();
                 }
             });
         });
     }
 
-    pub(super) fn picture_menu_from_keys(self: &Rc<Self>) {
+    pub(super) fn open_picture_menu_from_keys(self: &Rc<Self>) {
         let (w, h) = (self.overlay.width() as f64, self.overlay.height() as f64);
-        self.picture_menu_at(w / 2.0, h / 2.0);
+        self.open_picture_menu_at(w / 2.0, h / 2.0);
     }
 
-    fn set_shown(&self, on: bool) {
-        let c = &self.controls;
-        if c.shown.replace(on) == on {
+    fn set_controls_shown(&self, is_shown: bool) {
+        let controls = &self.controls;
+        if controls.is_shown.replace(is_shown) == is_shown {
             return;
         }
-        glib::g_debug!("apertiph", "controls {}", if on { "shown" } else { "hidden" });
-        c.bar.set_can_target(on);
-        c.fade.set_value_from(c.bar.opacity());
-        c.fade.set_value_to(if on { 1.0 } else { 0.0 });
-        c.fade.play();
+        glib::g_debug!("apertiph", "controls {}", if is_shown { "shown" } else { "hidden" });
+        controls.bar.set_can_target(is_shown);
+        controls.fade.set_value_from(controls.bar.opacity());
+        controls.fade.set_value_to(if is_shown { 1.0 } else { 0.0 });
+        controls.fade.play();
     }
 
     fn show_controls(&self) {
-        if self.controls.any.get() {
-            self.set_shown(true);
+        if self.controls.has_usable_controls.get() {
+            self.set_controls_shown(true);
         }
     }
 
-    fn cancel_hide(&self) {
-        if let Some(t) = self.controls.timer.take() {
-            t.remove();
+    fn cancel_hiding(&self) {
+        if let Some(timer) = self.controls.hide_timer.take() {
+            timer.remove();
         }
     }
 
-    /// Hides the bar after a moment. What a page sliding in brings with it (the focus passing
-    /// through the bar, the pointer leaving) doesn't cut its first showing short.
-    fn hide_controls_in(self: &Rc<Self>, after: Duration) {
-        self.cancel_hide();
-        let greeting = self.controls.greeted.get().map(|t| SHOWN_FOR.saturating_sub(t.elapsed()));
-        let after = after.max(greeting.unwrap_or_default());
+    /// Hides the bar after `delay`, but never sooner than `SHOWN_FOR` after it first showed: when the page
+    /// slides in, the focus may pass through the bar and the pointer may leave it.
+    fn hide_controls_after(self: &Rc<Self>, delay: Duration) {
+        self.cancel_hiding();
+        let first_showing_time_left = self
+            .controls
+            .first_shown_at
+            .get()
+            .map(|first_shown_at| FIRST_SHOWN_FOR.saturating_sub(first_shown_at.elapsed()));
+        let delay = delay.max(first_showing_time_left.unwrap_or_default());
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local_once(after, move || {
-            let Some(v) = weak.upgrade() else { return };
-            // Run, so gone: not to be removed again.
-            v.controls.timer.take();
-            let c = &v.controls;
-            let pointer_near = c.pointer.get().is_some_and(|(x, y)| v.near_bar(x, y));
-            if !c.focused.get() && !c.menu_open.get() && !pointer_near {
-                v.set_shown(false);
+        let timer = glib::timeout_add_local_once(delay, move || {
+            let Some(viewer) = weak.upgrade() else { return };
+            // This timer has run, so it can't be removed: forget it.
+            viewer.controls.hide_timer.take();
+            let controls = &viewer.controls;
+            let is_pointer_near =
+                controls.pointer_position.get().is_some_and(|(x, y)| viewer.is_near_bar(x, y));
+            if !controls.is_focused.get() && !controls.is_main_menu_open.get() && !is_pointer_near {
+                viewer.set_controls_shown(false);
             }
         });
-        *self.controls.timer.borrow_mut() = Some(id);
+        *self.controls.hide_timer.borrow_mut() = Some(timer);
     }
 
-    /// The bar holds only what can be done: stepping and the slideshow with more than one
-    /// picture, rotating and zoom with one shown; full screen, information and the menu with one
-    /// open. Lines only between groups that show. Nothing to do: no bar.
-    pub(super) fn update_bar(self: &Rc<Self>, shown: bool, many: bool, file: bool) {
-        let c = &self.controls;
-        for b in &c.steps {
-            b.set_visible(many);
+    /// Shows only what can be done: stepping and the slideshow with more than one picture; rotating and
+    /// zoom with a picture on screen; full screen, information and the menu with one open. If nothing can
+    /// be done, the bar is hidden.
+    pub(super) fn update_bar(self: &Rc<Self>, is_picture_shown: bool, has_many: bool, has_picture: bool) {
+        let controls = &self.controls;
+        for button in &controls.step_buttons {
+            button.set_visible(has_many);
         }
-        c.play.set_visible(many);
-        for b in &c.rotate {
-            b.set_visible(shown);
+        controls.play_button.set_visible(has_many);
+        for button in &controls.turn_buttons {
+            button.set_visible(is_picture_shown);
         }
-        tidy_lines(&c.bar);
-        c.any.set(many || shown || file || self.slideshow_running());
-        c.bar.set_visible(c.any.get());
-        if !c.any.get() {
-            self.set_shown(false);
-        } else if c.greet.replace(false) {
-            c.greeted.set(Some(Instant::now()));
-            self.set_shown(true);
-            self.hide_controls_in(SHOWN_FOR);
+        update_separators(&controls.bar);
+        controls
+            .has_usable_controls
+            .set(has_many || is_picture_shown || has_picture || self.is_slideshow_on());
+        controls.bar.set_visible(controls.has_usable_controls.get());
+        if !controls.has_usable_controls.get() {
+            self.set_controls_shown(false);
+        } else if controls.shows_with_next_picture.replace(false) {
+            controls.first_shown_at.set(Some(Instant::now()));
+            self.set_controls_shown(true);
+            self.hide_controls_after(FIRST_SHOWN_FOR);
         }
     }
 
     /// The bar's play button: starts the slideshow, pauses it, or goes on.
-    fn play_pause(self: &Rc<Self>) {
-        if self.slideshow_running() {
+    fn start_or_pause_slideshow(self: &Rc<Self>) {
+        if self.is_slideshow_on() {
             self.toggle_pause();
         } else {
             let _ = WidgetExt::activate_action(&self.window, "win.slideshow", None);
         }
-        self.update_play();
+        self.update_play_button();
     }
 
-    /// The play button says what it does now; Stop only while a slideshow runs.
-    pub(super) fn update_play(&self) {
-        let running = self.slideshow_running();
+    /// Sets the play button to what it does now. Stop shows only while a slideshow runs or is paused.
+    pub(super) fn update_play_button(&self) {
+        let is_slideshow_on = self.is_slideshow_on();
         let (icon, label) = match *self.slideshow.borrow() {
             Slideshow::Running(..) => ("media-playback-pause-symbolic", t!("slideshow.pause")),
             Slideshow::Paused(_) => ("media-playback-start-symbolic", t!("slideshow.go_on")),
             Slideshow::Off => ("media-playback-start-symbolic", t!("slideshow.start")),
         };
-        let b = &self.controls.play;
-        b.set_icon_name(icon);
-        b.set_tooltip_text(Some(&label));
-        b.update_property(&[gtk::accessible::Property::Label(&label)]);
-        let stop = &self.controls.stop;
-        if !running && stop.has_focus() {
-            b.grab_focus(); // Stop goes: its focus to the button beside it.
+        let play_button = &self.controls.play_button;
+        play_button.set_icon_name(icon);
+        play_button.set_tooltip_text(Some(&label));
+        play_button.update_property(&[gtk::accessible::Property::Label(&label)]);
+        let stop_button = &self.controls.stop_button;
+        if !is_slideshow_on && stop_button.has_focus() {
+            play_button.grab_focus(); // Stop is about to hide: the button beside it takes the focus.
         }
-        stop.set_visible(running);
-        tidy_lines(&self.controls.bar);
+        stop_button.set_visible(is_slideshow_on);
+        update_separators(&self.controls.bar);
     }
 }
 
 /// A line shows only between two groups that each have something showing.
-fn tidy_lines(bar: &adw::WrapBox) {
+fn update_separators(bar: &adw::WrapBox) {
     let mut children = vec![];
-    let mut c = bar.first_child();
-    while let Some(w) = c {
-        c = w.next_sibling();
-        children.push(w);
+    let mut next_child = bar.first_child();
+    while let Some(widget) = next_child {
+        next_child = widget.next_sibling();
+        children.push(widget);
     }
-    let is_line = |w: &gtk::Widget| w.is::<gtk::Separator>();
-    for (i, w) in children.iter().enumerate().filter(|(_, w)| is_line(w)) {
-        let before = children[..i].iter().any(|w| !is_line(w) && w.is_visible());
-        let after = children[i + 1..].iter().take_while(|w| !is_line(w)).any(|w| w.is_visible());
-        w.set_visible(before && after);
+    let is_separator = |widget: &gtk::Widget| widget.is::<gtk::Separator>();
+    for (i, widget) in children.iter().enumerate().filter(|(_, widget)| is_separator(widget)) {
+        let has_before = children[..i].iter().any(|widget| !is_separator(widget) && widget.is_visible());
+        let has_after = children[i + 1..]
+            .iter()
+            .take_while(|widget| !is_separator(widget))
+            .any(|widget| widget.is_visible());
+        widget.set_visible(has_before && has_after);
     }
 }

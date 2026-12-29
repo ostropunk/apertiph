@@ -9,69 +9,85 @@ use std::rc::Rc;
 
 use gtk::{gdk, gio, glib, prelude::*};
 
-pub fn path() -> PathBuf {
+pub fn stylesheet_path() -> PathBuf {
     glib::user_config_dir().join("apertiph").join("style.css")
 }
 
-fn load(provider: &gtk::CssProvider) {
-    match std::fs::read_to_string(path()) {
+fn load_stylesheet(provider: &gtk::CssProvider) {
+    match std::fs::read_to_string(stylesheet_path()) {
         Ok(css) => provider.load_from_string(&css),
         Err(_) => provider.load_from_string(""),
     }
 }
 
-/// Watches the folder `dir` for changes to `file` (the folder, not the file: an editor that saves
-/// by renaming, or a file made later, is seen too).
-fn watch_folder(dir: &Path, file: PathBuf, changed: impl Fn() + 'static) -> Option<gio::FileMonitor> {
-    let monitor = gio::File::for_path(dir)
+/// Calls `on_change` when `file` changes. Watches its folder, `folder`, not the file itself, so that it also
+/// notices a file that is made later, or that an editor replaces when it saves.
+fn watch_file_in_folder(
+    folder: &Path,
+    file: PathBuf,
+    on_change: impl Fn() + 'static,
+) -> Option<gio::FileMonitor> {
+    let monitor = gio::File::for_path(folder)
         .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-        .inspect_err(|e| glib::g_debug!("apertiph", "not watching {}: {e}", dir.display()))
+        .inspect_err(|e| glib::g_debug!("apertiph", "not watching {}: {e}", folder.display()))
         .ok()?;
-    monitor.connect_changed(move |_, f, other, _| {
-        let ours = |f: Option<&gio::File>| f.and_then(|f| f.path()).is_some_and(|p| p == file);
-        if ours(Some(f)) || ours(other) {
-            changed();
+    monitor.connect_changed(move |_, changed_file, other_file, _| {
+        let is_watched_file = |candidate: Option<&gio::File>| {
+            candidate.and_then(|candidate| candidate.path()).is_some_and(|path| path == file)
+        };
+        if is_watched_file(Some(changed_file)) || is_watched_file(other_file) {
+            on_change();
         }
     });
     Some(monitor)
 }
 
-/// Where the link points, if `style.css` is one: the folder of the file it ends at, and the file.
+/// If `style.css` is a link: the file that it leads to in the end, and the folder of that file (the folder
+/// first).
 fn link_target() -> Option<(PathBuf, PathBuf)> {
-    let p = path();
-    p.symlink_metadata().ok().filter(|m| m.file_type().is_symlink())?;
-    let target = std::fs::canonicalize(&p).ok()?;
+    let link = stylesheet_path();
+    link.symlink_metadata().ok().filter(|metadata| metadata.file_type().is_symlink())?;
+    let target = std::fs::canonicalize(&link).ok()?;
     Some((target.parent()?.to_path_buf(), target))
 }
 
-/// Loads it for the whole display and keeps it up to date. Call once, at the start.
-pub fn watch() {
+/// Loads the user's stylesheet for the whole display, and loads it again when it changes. Call once, at the
+/// start.
+pub fn watch_stylesheet() {
     let Some(display) = gdk::Display::default() else { return };
     let provider = gtk::CssProvider::new();
     provider.connect_parsing_error(|_, section, error| {
-        glib::g_warning!("apertiph", "{}: {}: {}", path().display(), section.to_str(), error.message());
+        glib::g_warning!(
+            "apertiph",
+            "{}: {}: {}",
+            stylesheet_path().display(),
+            section.to_str(),
+            error.message()
+        );
     });
-    load(&provider);
+    load_stylesheet(&provider);
     gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER);
 
-    // The file a link points to: watched apart, and watched anew when the link changes.
-    let target: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::default();
-    let follow = {
-        let (provider, target) = (provider.clone(), target.clone());
+    // If the stylesheet is a link, the file it leads to has a monitor of its own, made again when the link
+    // changes.
+    let target_monitor: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::default();
+    let watch_link_target = {
+        let (provider, target_monitor) = (provider.clone(), target_monitor.clone());
         move || {
-            let p = provider.clone();
-            *target.borrow_mut() =
-                link_target().and_then(|(dir, file)| watch_folder(&dir, file, move || load(&p)));
+            let provider = provider.clone();
+            *target_monitor.borrow_mut() = link_target().and_then(|(folder, file)| {
+                watch_file_in_folder(&folder, file, move || load_stylesheet(&provider))
+            });
         }
     };
-    follow();
+    watch_link_target();
     let folder = glib::user_config_dir().join("apertiph");
     let _ = std::fs::create_dir_all(&folder);
-    let own = watch_folder(&folder, path(), move || {
-        load(&provider);
-        follow();
+    let folder_monitor = watch_file_in_folder(&folder, stylesheet_path(), move || {
+        load_stylesheet(&provider);
+        watch_link_target();
     });
     // Kept for as long as Apertiph runs.
-    std::mem::forget(own);
-    std::mem::forget(target);
+    std::mem::forget(folder_monitor);
+    std::mem::forget(target_monitor);
 }

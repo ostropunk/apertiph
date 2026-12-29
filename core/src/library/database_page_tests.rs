@@ -8,10 +8,10 @@ use crate::testutil::TempDir;
 
 const PAGE: &str = include_str!("../../../docs/database.md");
 
-/// The first words in `backticks` of the rows of the Markdown table that starts in `text`, with what
-/// the second cell says.
-fn rows(text: &str) -> Vec<(String, String)> {
-    let table = text.lines().skip_while(|l| !l.starts_with('|')).take_while(|l| l.starts_with('|'));
+/// The rows of the first Markdown table in `text`: the first cell without its backticks, and the second cell.
+fn table_rows(text: &str) -> Vec<(String, String)> {
+    let table =
+        text.lines().skip_while(|line| !line.starts_with('|')).take_while(|line| line.starts_with('|'));
     table
         .skip(2)
         .map(|row| {
@@ -21,76 +21,86 @@ fn rows(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The part of the page under a heading, up to the next of its kind or above.
-fn under<'a>(page: &'a str, heading: &str) -> &'a str {
+/// The part of the page under a heading, up to the next `##` heading.
+fn section<'a>(page: &'a str, heading: &str) -> &'a str {
     let start = page.find(&format!("\n{heading}\n")).unwrap_or_else(|| panic!("no “{heading}”"));
     let text = &page[start + heading.len() + 2..];
     &text[..text.find("\n## ").unwrap_or(text.len())]
 }
 
 /// "table.column TYPE" for each column, and "index NAME" for each index.
-fn named_on(page: &str) -> Vec<String> {
-    let mut all = vec![];
-    for part in under(page, "## The tables").split("\n### ").skip(1) {
+fn names_on_page(page: &str) -> Vec<String> {
+    let mut names = vec![];
+    for part in section(page, "## The tables").split("\n### ").skip(1) {
         let table = part.lines().next().unwrap().trim_matches('`');
-        all.extend(rows(part).into_iter().map(|(column, kind)| format!("{table}.{column} {kind}")));
+        names.extend(
+            table_rows(part)
+                .into_iter()
+                .map(|(column, column_type)| format!("{table}.{column} {column_type}")),
+        );
     }
-    all.extend(rows(under(page, "## Indexes")).into_iter().map(|(index, _)| format!("index {index}")));
-    all
+    names.extend(
+        table_rows(section(page, "## Indexes")).into_iter().map(|(index, _)| format!("index {index}")),
+    );
+    names
 }
 
-fn in_library(conn: &Connection) -> BTreeSet<String> {
-    let texts = |sql: &str| -> Vec<String> {
-        let mut st = conn.prepare(sql).unwrap();
-        st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+fn names_in_library(conn: &Connection) -> BTreeSet<String> {
+    let read_texts = |sql: &str| -> Vec<String> {
+        let mut statement = conn.prepare(sql).unwrap();
+        statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
     };
-    let mut all = texts(
+    let mut names = read_texts(
         "SELECT t.name || '.' || c.name || ' ' || c.type FROM sqlite_schema t, pragma_table_info(t.name) c
          WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%'",
     );
     // (SQLite's own, for keys, have no SQL.)
-    all.extend(texts("SELECT 'index ' || name FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL"));
-    all.into_iter().collect()
+    names.extend(read_texts(
+        "SELECT 'index ' || name FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL",
+    ));
+    names.into_iter().collect()
 }
 
 /// What the page and the library don't agree on.
 fn differences(page: &str, conn: &Connection) -> Vec<String> {
-    let (named, there) = (named_on(page), in_library(conn));
-    let on_page: BTreeSet<String> = named.iter().cloned().collect();
-    let mut wrong: Vec<String> =
-        there.difference(&on_page).map(|n| format!("not on the page: {n}")).collect();
-    wrong.extend(on_page.difference(&there).map(|n| format!("not in the library: {n}")));
-    if named.len() != on_page.len() {
-        wrong.push("named twice".into());
+    let (page_names, library_names) = (names_on_page(page), names_in_library(conn));
+    let unique_page_names: BTreeSet<String> = page_names.iter().cloned().collect();
+    let mut problems: Vec<String> =
+        library_names.difference(&unique_page_names).map(|name| format!("not on the page: {name}")).collect();
+    problems.extend(
+        unique_page_names.difference(&library_names).map(|name| format!("not in the library: {name}")),
+    );
+    if page_names.len() != unique_page_names.len() {
+        problems.push("named twice".into());
     }
     // In the text too: `table.column`.
-    let columns: BTreeSet<&str> = there.iter().filter_map(|n| n.split(' ').next()).collect();
-    let is_table = |name: &str| columns.iter().any(|c| c.split('.').next() == Some(name));
+    let columns: BTreeSet<&str> = library_names.iter().filter_map(|name| name.split(' ').next()).collect();
+    let is_table = |name: &str| columns.iter().any(|column| column.split('.').next() == Some(name));
     for word in page.split('`').skip(1).step_by(2) {
         if word.split_once('.').is_some_and(|(table, _)| is_table(table)) && !columns.contains(word) {
-            wrong.push(format!("not in the library: {word}"));
+            problems.push(format!("not in the library: {word}"));
         }
     }
-    wrong
+    problems
 }
 
 #[test]
 fn the_page_names_what_the_library_has() {
-    let d = TempDir::new("database-page");
-    let conn = open(&d.path().join("library.db")).unwrap();
+    let temp_dir = TempDir::new("database-page");
+    let conn = open(&temp_dir.path().join("library.db")).unwrap();
     assert_eq!(differences(PAGE, &conn), Vec::<String>::new());
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
     assert!(PAGE.contains(&format!("This page describes schema version {version} ")));
-    let last = rows(under(PAGE, "## Versions")).pop().unwrap().0;
-    assert_eq!(last, version.to_string(), "the last version's changes");
+    let last_version = table_rows(section(PAGE, "## Versions")).pop().unwrap().0;
+    assert_eq!(last_version, version.to_string(), "the last version's changes");
 }
 
 #[test]
 fn the_pages_examples_run() {
-    let d = TempDir::new("database-examples");
-    let db = d.path().join("library.db");
-    let conn = open(&db).unwrap();
-    let at = |name: &str| format!("/home/anna/Pictures/{name}");
+    let temp_dir = TempDir::new("database-examples");
+    let library_file = temp_dir.path().join("library.db");
+    let conn = open(&library_file).unwrap();
+    let picture_path = |name: &str| format!("/home/anna/Pictures/{name}");
     for (id, name, missing_since, trashed) in [
         (1, "beach.jpg", None, 0),
         (2, "sun.jpg", None, 0),
@@ -101,7 +111,7 @@ fn the_pages_examples_run() {
         conn.execute(
             "INSERT INTO pictures (id, path, folder, size, mtime, fingerprint, missing_since, trashed)
              VALUES (?1, ?2, '/home/anna/Pictures', 1, 1, '', ?3, ?4)",
-            rusqlite::params![id, at(name), missing_since, trashed],
+            rusqlite::params![id, picture_path(name), missing_since, trashed],
         )
         .unwrap();
     }
@@ -110,20 +120,22 @@ fn the_pages_examples_run() {
          INSERT INTO album_pictures (album, picture, position) VALUES (1, 2, 1), (1, 1, 2), (1, 4, 3), (2, 1, 1);",
     )
     .unwrap();
-    let want = [
-        vec![at("sun.jpg"), at("beach.jpg"), at("lost.jpg")],
+    let expected_results = [
+        vec![picture_path("sun.jpg"), picture_path("beach.jpg"), picture_path("lost.jpg")],
         vec!["Sea".to_string(), "Trip".to_string()],
-        vec![at("alone.jpg")],
-        vec![at("lost.jpg")],
+        vec![picture_path("alone.jpg")],
+        vec![picture_path("lost.jpg")],
     ];
     let examples: Vec<&str> =
         PAGE.split("```sql\n").skip(1).map(|rest| rest.split("```").next().unwrap()).collect();
-    assert_eq!(examples.len(), want.len());
+    assert_eq!(examples.len(), expected_results.len());
     // As the page says: read-only, while another has it open.
-    let reader = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    for (sql, want) in examples.iter().zip(want) {
-        let mut st = reader.prepare(sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
-        let got: Vec<String> = st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
-        assert_eq!(got, want, "{sql}");
+    let reader =
+        Connection::open_with_flags(&library_file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    for (sql, expected) in examples.iter().zip(expected_results) {
+        let mut statement = reader.prepare(sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+        let result: Vec<String> =
+            statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(result, expected, "{sql}");
     }
 }

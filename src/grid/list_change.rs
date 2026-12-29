@@ -1,96 +1,138 @@
-//! What changes in the grid's list, so that only that is given to GTK: what stays keeps its cell,
-//! its choice, the focus and its place on screen.
+//! Finds what differs between the grid's old list and its new one, so that GTK is told of nothing else. A
+//! picture that stays then keeps its cell, the choice, the focus and its position on the screen.
 
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::Range;
 
-/// More places than this are given as one: each costs GTK some time.
-const MOST_PLACES: usize = 16;
+/// If there are more changes than this, they are given as one: each costs GTK some time.
+const MAX_CHANGES: usize = 16;
 
-/// In place of `removed` items of the old list at `at`, the new list's `added`.
+/// `removed_count` items of the old list, from `position` on, give way to the items `added_range` of the new
+/// list.
 #[derive(Debug, PartialEq)]
-pub(super) struct Replace {
-    pub at: usize,
-    pub removed: usize,
-    pub added: Range<usize>,
+pub(super) struct ListChange {
+    pub position: usize,
+    pub removed_count: usize,
+    pub added_range: Range<usize>,
 }
 
-/// The changes that make the list `old` into `new`, the last place first (so each `at` holds while
-/// they are made in turn). No item is in a list twice.
-pub(super) fn changes<T: Eq + Hash>(old: &[T], new: &[T]) -> Vec<Replace> {
-    let (in_old, in_new): (HashSet<&T>, HashSet<&T>) = (old.iter().collect(), new.iter().collect());
-    let is_same_order =
-        old.iter().filter(|t| in_new.contains(t)).eq(new.iter().filter(|t| in_old.contains(t)));
+/// The changes that make `old_list` into `new_list`. The one furthest down the list comes first, so that each
+/// `position` is still right when they are made one after the other. No item may be in a list twice.
+pub(super) fn changes_between<Item: Eq + Hash>(old_list: &[Item], new_list: &[Item]) -> Vec<ListChange> {
+    let (old_item_set, new_item_set): (HashSet<&Item>, HashSet<&Item>) =
+        (old_list.iter().collect(), new_list.iter().collect());
+    let is_same_order = old_list
+        .iter()
+        .filter(|item| new_item_set.contains(item))
+        .eq(new_list.iter().filter(|item| old_item_set.contains(item)));
     if !is_same_order {
-        let before = old.iter().zip(new).take_while(|(o, n)| o == n).count();
-        let after =
-            old[before..].iter().rev().zip(new[before..].iter().rev()).take_while(|(o, n)| o == n).count();
-        let removed = old.len() - before - after;
-        return vec![Replace { at: before, removed, added: before..new.len() - after }];
+        let same_start_count =
+            old_list.iter().zip(new_list).take_while(|(old_item, new_item)| old_item == new_item).count();
+        let same_end_count = old_list[same_start_count..]
+            .iter()
+            .rev()
+            .zip(new_list[same_start_count..].iter().rev())
+            .take_while(|(old_item, new_item)| old_item == new_item)
+            .count();
+        let removed_count = old_list.len() - same_start_count - same_end_count;
+        return vec![ListChange {
+            position: same_start_count,
+            removed_count,
+            added_range: same_start_count..new_list.len() - same_end_count,
+        }];
     }
-    let mut found = vec![];
-    let (mut i, mut j) = (0, 0);
+    let mut changes = vec![];
+    let (mut old_index, mut new_index) = (0, 0);
     loop {
-        let (at, from) = (i, j);
-        while i < old.len() && !in_new.contains(&old[i]) {
-            i += 1;
+        let (old_start, new_start) = (old_index, new_index);
+        while old_index < old_list.len() && !new_item_set.contains(&old_list[old_index]) {
+            old_index += 1;
         }
-        while j < new.len() && !in_old.contains(&new[j]) {
-            j += 1;
+        while new_index < new_list.len() && !old_item_set.contains(&new_list[new_index]) {
+            new_index += 1;
         }
-        if (i, j) != (at, from) {
-            found.push(Replace { at, removed: i - at, added: from..j });
+        if (old_index, new_index) != (old_start, new_start) {
+            changes.push(ListChange {
+                position: old_start,
+                removed_count: old_index - old_start,
+                added_range: new_start..new_index,
+            });
         }
-        if i == old.len() && j == new.len() {
+        if old_index == old_list.len() && new_index == new_list.len() {
             break;
         }
-        (i, j) = (i + 1, j + 1);
+        (old_index, new_index) = (old_index + 1, new_index + 1);
     }
-    if found.len() > MOST_PLACES {
-        let (first, last) = (&found[0], &found[found.len() - 1]);
-        let removed = last.at + last.removed - first.at;
-        return vec![Replace { at: first.at, removed, added: first.added.start..last.added.end }];
+    if changes.len() > MAX_CHANGES {
+        let (first_change, last_change) = (&changes[0], &changes[changes.len() - 1]);
+        let removed_count = last_change.position + last_change.removed_count - first_change.position;
+        return vec![ListChange {
+            position: first_change.position,
+            removed_count,
+            added_range: first_change.added_range.start..last_change.added_range.end,
+        }];
     }
-    found.reverse();
-    found
+    changes.reverse();
+    changes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn made(old: &str, new: &str) -> Vec<Replace> {
-        let (old, new): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
-        let changes = changes(&old, &new);
-        let mut list = old.clone();
-        for c in &changes {
-            list.splice(c.at..c.at + c.removed, new[c.added.clone()].iter().copied());
+    /// The changes from one list to another, after checking that they give the new list. Each letter is an
+    /// item.
+    fn applied_changes(old_list: &str, new_list: &str) -> Vec<ListChange> {
+        let (old_list, new_list): (Vec<char>, Vec<char>) =
+            (old_list.chars().collect(), new_list.chars().collect());
+        let changes = changes_between(&old_list, &new_list);
+        let mut list = old_list.clone();
+        for change in &changes {
+            list.splice(
+                change.position..change.position + change.removed_count,
+                new_list[change.added_range.clone()].iter().copied(),
+            );
         }
-        assert_eq!(list, new, "{old:?}: {changes:?}");
+        assert_eq!(list, new_list, "{old_list:?}: {changes:?}");
         changes
     }
 
     #[test]
     fn only_what_differs_changes() {
-        assert_eq!(made("abc", "abc"), []);
-        assert_eq!(made("abc", "xabc"), [Replace { at: 0, removed: 0, added: 0..1 }]);
-        assert_eq!(made("abc", "ac"), [Replace { at: 1, removed: 1, added: 1..1 }]);
+        assert_eq!(applied_changes("abc", "abc"), []);
         assert_eq!(
-            made("abcd", "xbcyd"),
-            [Replace { at: 3, removed: 0, added: 3..4 }, Replace { at: 0, removed: 1, added: 0..1 }]
+            applied_changes("abc", "xabc"),
+            [ListChange { position: 0, removed_count: 0, added_range: 0..1 }]
         );
-        assert_eq!(made("", "ab").len(), 1);
-        assert_eq!(made("ab", "").len(), 1);
-        assert_eq!(made("ab", "xy").len(), 1);
+        assert_eq!(
+            applied_changes("abc", "ac"),
+            [ListChange { position: 1, removed_count: 1, added_range: 1..1 }]
+        );
+        assert_eq!(
+            applied_changes("abcd", "xbcyd"),
+            [
+                ListChange { position: 3, removed_count: 0, added_range: 3..4 },
+                ListChange { position: 0, removed_count: 1, added_range: 0..1 }
+            ]
+        );
+        assert_eq!(applied_changes("", "ab").len(), 1);
+        assert_eq!(applied_changes("ab", "").len(), 1);
+        assert_eq!(applied_changes("ab", "xy").len(), 1);
     }
 
     #[test]
     fn another_order_or_many_places_are_one_change() {
-        assert_eq!(made("abcde", "adcbe"), [Replace { at: 1, removed: 3, added: 1..4 }]);
-        assert_eq!(made("abcde", "xedcba").len(), 1);
-        let old: String = ('a'..='z').chain('A'..='Z').collect();
-        let new: String = old.chars().step_by(2).collect();
-        assert_eq!(made(&old, &new), [Replace { at: 1, removed: 51, added: 1..26 }]);
+        assert_eq!(
+            applied_changes("abcde", "adcbe"),
+            [ListChange { position: 1, removed_count: 3, added_range: 1..4 }]
+        );
+        assert_eq!(applied_changes("abcde", "xedcba").len(), 1);
+        let old_list: String = ('a'..='z').chain('A'..='Z').collect();
+        let new_list: String = old_list.chars().step_by(2).collect();
+        assert_eq!(
+            applied_changes(&old_list, &new_list),
+            [ListChange { position: 1, removed_count: 51, added_range: 1..26 }]
+        );
     }
 }

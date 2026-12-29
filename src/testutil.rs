@@ -8,8 +8,8 @@ use gtk::{gio, glib};
 
 pub use apertiph_core::testutil::*;
 
-/// Runs a test that needs windows, in an application of its own. Each is a process: GTK has one thread.
-/// Without a display for them (tests/grid.sh gives one) it is skipped.
+/// Runs a test that needs windows, in an application of its own. Each such test must run in its own process,
+/// because GTK works in one thread only. Without a display (tests/grid.sh gives one) the test is skipped.
 pub fn in_a_window(test: impl AsyncFnOnce(&adw::Application) + 'static) {
     if std::env::var_os("APERTIPH_TEST_WINDOW").is_none() {
         eprintln!("no display for tests (tests/grid.sh has one): skipped");
@@ -23,41 +23,41 @@ pub fn in_a_window(test: impl AsyncFnOnce(&adw::Application) + 'static) {
         .build();
     let test = Cell::new(Some(test));
     let is_done = Rc::new(Cell::new(false));
-    let done = is_done.clone();
+    let done_flag = is_done.clone();
     app.connect_activate(move |app| {
-        let (test, app, done) = (test.take().unwrap(), app.clone(), done.clone());
-        let hold = app.hold();
+        let (test, app, done_flag) = (test.take().unwrap(), app.clone(), done_flag.clone());
+        let hold_guard = app.hold();
         glib::spawn_future_local(async move {
             // Also when the test fails, which unwinds it.
-            let _end = EndsWith(app.clone());
+            let _quit_guard = QuitOnDrop(app.clone());
             test(&app).await;
-            done.set(true);
-            drop(hold);
+            done_flag.set(true);
+            drop(hold_guard);
         });
     });
     app.run_with_args::<&str>(&[]);
     assert!(is_done.get(), "see above");
 }
 
-struct EndsWith(adw::Application);
+struct QuitOnDrop(adw::Application);
 
-impl Drop for EndsWith {
+impl Drop for QuitOnDrop {
     fn drop(&mut self) {
         self.0.quit();
     }
 }
 
-/// The first widget that `is_it`, `widget` or in it.
-pub fn find(widget: &gtk::Widget, is_it: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
-    if is_it(widget) {
+/// The first widget for which `is_wanted` is true: `widget` itself, or one inside it.
+pub fn find_widget(widget: &gtk::Widget, is_wanted: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if is_wanted(widget) {
         return Some(widget.clone());
     }
     let mut child = widget.first_child();
-    while let Some(c) = child {
-        if let Some(found) = find(&c, is_it) {
+    while let Some(current) = child {
+        if let Some(found) = find_widget(&current, is_wanted) {
             return Some(found);
         }
-        child = c.next_sibling();
+        child = current.next_sibling();
     }
     None
 }

@@ -9,8 +9,8 @@
 //! - [`sidecar`]: the drawing in a file next to the picture
 //! - [`touch`]: where the items are, for choosing, moving and sizing them
 //!
-//! Positions are pixels of the picture the way Apertiph shows it (its camera's turn applied), from
-//! its top left corner. No GTK widgets here.
+//! Positions are in pixels from the top left corner of the picture as Apertiph shows it: after the
+//! turn that the camera asked for. No GTK widgets here.
 
 mod crop;
 mod draw;
@@ -23,10 +23,10 @@ mod tests;
 mod touch;
 
 pub use crop::CropShape;
-pub use finished::{copy_ending, finished_picture};
-pub use save::{can_save, save, save_new, save_new_smaller};
-pub use sidecar::{is_from_apertiph, relink_sidecar, sidecar, write_sidecar};
-pub use touch::{even, inside};
+pub use finished::{copy_extension, finished_image};
+pub use save::{can_save_as, save_copy, save_new_copy, save_new_smaller_copy};
+pub use sidecar::{is_from_apertiph, relink_sidecar, sidecar_path, update_sidecar};
+pub use touch::{constrained_end, nearest_whole_point};
 
 use crate::library::SavedEdits;
 
@@ -37,12 +37,12 @@ pub enum Error {
     /// Something that hides a part of the picture isn't as Apertiph writes it. Showing the picture
     /// without it could show what was hidden, so nothing is shown.
     #[error("{}", t!("edits.hidden_changed"))]
-    HiddenChanged,
+    HiddenAreaChanged,
     /// The picture isn't the size it was when edited: what was hidden may be somewhere else now.
     #[error("{}", t!("edits.other_size"))]
-    OtherSize,
+    WrongSize,
     #[error("{}", t!("edits.not_drawn", error = .0))]
-    NotDrawn(String),
+    DrawingFailed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,39 +67,55 @@ pub struct Rect {
 
 impl Rect {
     /// The rectangle with these two opposite corners, whichever they are.
-    pub fn between(a: Point, b: Point) -> Rect {
-        Rect { x: a.x.min(b.x), y: a.y.min(b.y), w: (a.x - b.x).abs(), h: (a.y - b.y).abs() }
+    pub fn between(corner: Point, opposite_corner: Point) -> Rect {
+        Rect {
+            x: corner.x.min(opposite_corner.x),
+            y: corner.y.min(opposite_corner.y),
+            w: (corner.x - opposite_corner.x).abs(),
+            h: (corner.y - opposite_corner.y).abs(),
+        }
     }
 
-    pub fn contains(self, p: Point) -> bool {
-        (self.x..=self.x + self.w).contains(&p.x) && (self.y..=self.y + self.h).contains(&p.y)
+    pub fn contains(self, point: Point) -> bool {
+        (self.x..=self.x + self.w).contains(&point.x) && (self.y..=self.y + self.h).contains(&point.y)
     }
 
-    fn corners(self) -> (Point, Point) {
+    fn opposite_corners(self) -> (Point, Point) {
         (Point::new(self.x, self.y), Point::new(self.x + self.w, self.y + self.h))
     }
 
-    /// The whole pixels it touches, within a picture of this size; None if there are none.
-    pub fn pixels(self, (w, h): (u32, u32)) -> Option<Area> {
-        let (a, b) = self.corners();
-        let (left, top) = (a.x.floor().max(0.0) as u32, a.y.floor().max(0.0) as u32);
-        let (right, bottom) = ((b.x.ceil().max(0.0) as u32).min(w), (b.y.ceil().max(0.0) as u32).min(h));
-        (left < right && top < bottom).then(|| Area { x: left, y: top, w: right - left, h: bottom - top })
+    /// The whole pixels that it touches in a picture of this size. None: it touches none.
+    pub fn to_pixel_rect(self, (w, h): (u32, u32)) -> Option<PixelRect> {
+        let (top_left, bottom_right) = self.opposite_corners();
+        let (left, top) = (top_left.x.floor().max(0.0) as u32, top_left.y.floor().max(0.0) as u32);
+        let (right, bottom) =
+            ((bottom_right.x.ceil().max(0.0) as u32).min(w), (bottom_right.y.ceil().max(0.0) as u32).min(h));
+        (left < right && top < bottom).then(|| PixelRect {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        })
     }
 }
 
 /// A part of a picture, in whole pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Area {
+pub struct PixelRect {
     pub x: u32,
     pub y: u32,
     pub w: u32,
     pub h: u32,
 }
 
-impl From<Area> for Rect {
-    fn from(a: Area) -> Rect {
-        Rect { x: a.x.into(), y: a.y.into(), w: a.w.into(), h: a.h.into() }
+impl From<PixelRect> for Rect {
+    fn from(pixel_rect: PixelRect) -> Rect {
+        Rect {
+            x: pixel_rect.x.into(),
+            y: pixel_rect.y.into(),
+            w: pixel_rect.w.into(),
+            h: pixel_rect.h.into(),
+        }
     }
 }
 
@@ -108,14 +124,14 @@ impl From<Area> for Rect {
 pub struct Colour(pub [u8; 3]);
 
 impl Colour {
-    /// The colours to choose from, told apart by how bright they are, not only by hue.
+    /// The colours that the user can choose from. They differ in brightness, not only in hue.
     pub const AMBER: Colour = Colour([0xff, 0xb0, 0x00]);
     pub const BLUE: Colour = Colour([0x1f, 0x5f, 0xd0]);
     pub const WHITE: Colour = Colour([0xff; 3]);
     pub const BLACK: Colour = Colour([0; 3]);
 
-    /// Black or white, whichever stands out against it: the outline around text.
-    pub fn outline(self) -> Colour {
+    /// Black or white, whichever stands out against this colour. Text gets an outline in it.
+    pub fn contrasting(self) -> Colour {
         let [r, g, b] = self.0.map(u32::from);
         if 299 * r + 587 * g + 114 * b > 127_500 { Colour::BLACK } else { Colour::WHITE }
     }
@@ -128,13 +144,13 @@ pub enum Cover {
     Solid(Colour),
 }
 
-/// The weakest blur (its standard deviation, in pixels) that hides something.
-const LEAST_BLUR: f64 = 8.0;
+/// A weaker blur (its standard deviation, in pixels) doesn't hide anything.
+const MIN_BLUR_PX: f64 = 8.0;
 
 impl Cover {
     /// A blur strong enough that text filling `area` can't be read.
     pub fn blur_for(area: Rect) -> Cover {
-        Cover::Blur((area.w.min(area.h) / 4.0).max(LEAST_BLUR))
+        Cover::Blur((area.w.min(area.h) / 4.0).max(MIN_BLUR_PX))
     }
 }
 
@@ -154,20 +170,21 @@ pub struct Pen {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    Hide {
+    HiddenArea {
         area: Rect,
         cover: Cover,
     },
     Text {
-        /// Where its first line starts, on the line the letters stand on.
-        at: Point,
+        /// Where its first line starts, on the baseline (the line that the letters stand on).
+        baseline_start: Point,
         text: String,
-        size: f64,
+        font_size: f64,
         colour: Colour,
-        /// Quarter turns clockwise around `at` (the picture was turned after it was written).
-        turns: u32,
+        /// Quarter turns clockwise around `baseline_start`: the picture was turned after the text was
+        /// written.
+        quarter_turns: u32,
     },
-    Draw {
+    Freehand {
         points: Vec<Point>,
         pen: Pen,
     },
@@ -181,27 +198,27 @@ pub enum Item {
         pen: Pen,
     },
     /// SVG from another program: shown and kept as it is.
-    Other(String),
+    ForeignSvg(String),
 }
 
 /// All edits of one picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edits {
-    /// The size of the picture they are for.
-    pub size: (u32, u32),
+    /// The size of the picture that they were made on.
+    pub picture_size: (u32, u32),
     /// The part to show; None: all of it.
-    pub crop: Option<Area>,
-    /// From the lowest to the topmost. What is hidden lies under all the others, wherever it is
-    /// in the list.
+    pub crop: Option<PixelRect>,
+    /// From the lowest to the topmost. Hidden areas lie under all other items, wherever they are in
+    /// the list.
     pub items: Vec<Item>,
-    /// The drawing's own attributes that aren't Apertiph's (another program's namespaces, which its
-    /// items need).
-    extra: Vec<(String, String)>,
+    /// Attributes of the drawing's `<svg>` element that Apertiph doesn't write: another program's
+    /// namespaces, which its items need.
+    foreign_attributes: Vec<(String, String)>,
 }
 
 impl Edits {
-    pub fn new(size: (u32, u32)) -> Edits {
-        Edits { size, crop: None, items: vec![], extra: vec![] }
+    pub fn new(picture_size: (u32, u32)) -> Edits {
+        Edits { picture_size, crop: None, items: vec![], foreign_attributes: vec![] }
     }
 
     /// Whether they change nothing in the picture.
@@ -209,100 +226,107 @@ impl Edits {
         self.crop.is_none() && self.items.is_empty()
     }
 
-    /// Kept edits, for a picture of this size.
-    pub fn read(saved: &SavedEdits, size: (u32, u32)) -> Result<Edits, Error> {
-        let edits = Edits::from_svg(&saved.svg)?;
-        if edits.size == size { Ok(edits) } else { Err(Error::OtherSize) }
+    /// Reads the edits that the library has, for a picture of this size.
+    pub fn from_saved(saved_edits: &SavedEdits, picture_size: (u32, u32)) -> Result<Edits, Error> {
+        let edits = Edits::from_svg(&saved_edits.svg)?;
+        if edits.picture_size == picture_size { Ok(edits) } else { Err(Error::WrongSize) }
     }
 
     /// The part of the picture that shows.
-    pub fn shown(&self) -> Area {
-        let (w, h) = self.size;
-        self.crop.map_or(Area { x: 0, y: 0, w, h }, |area| area.within(self.size))
+    pub fn visible_area(&self) -> PixelRect {
+        let (w, h) = self.picture_size;
+        self.crop.map_or(PixelRect { x: 0, y: 0, w, h }, |crop| crop.clamped_to(self.picture_size))
     }
 
-    /// The picture was turned by `quarters` quarter turns clockwise: the edits turn with it.
-    /// `lost`: the strip gone at its left and top (`turn::How::Trimmed`), else (0, 0).
-    pub fn turn(&mut self, quarters: u32, lost: (u32, u32)) {
-        let (w, h) = self.size;
-        let (new_w, new_h) = if quarters % 2 == 1 { (h, w) } else { (w, h) };
-        let map = Turn::new(quarters, self.size, lost);
-        self.size = (new_w.saturating_sub(lost.0), new_h.saturating_sub(lost.1));
+    /// Turns the edits as their picture was turned: clockwise. `trimmed`: how many pixels the
+    /// turned picture lost at its left and top edge (`turn::TurnMethod::Trimmed`), else (0, 0).
+    pub fn turn(&mut self, quarter_turns: u32, trimmed: (u32, u32)) {
+        let (w, h) = self.picture_size;
+        let (new_w, new_h) = if quarter_turns % 2 == 1 { (h, w) } else { (w, h) };
+        let turn_matrix = TurnMatrix::new(quarter_turns, self.picture_size, trimmed);
+        self.picture_size = (new_w.saturating_sub(trimmed.0), new_h.saturating_sub(trimmed.1));
         for item in &mut self.items {
             match item {
-                Item::Other(raw) => *raw = map.wrap(raw),
-                Item::Text { turns, .. } => *turns = (*turns + quarters) % 4,
+                Item::ForeignSvg(foreign_svg) => *foreign_svg = turn_matrix.turn_svg(foreign_svg),
+                Item::Text { quarter_turns: text_quarter_turns, .. } => {
+                    *text_quarter_turns = (*text_quarter_turns + quarter_turns) % 4
+                }
                 _ => {}
             }
-            item.map(|p| map.point(p));
+            item.change_points(|point| turn_matrix.turn_point(point));
         }
         if let Some(crop) = self.crop {
-            let turned = map.rect(crop.into());
-            self.set_crop(turned.pixels(self.size).unwrap_or_else(|| turned.nearest_pixels(self.size)));
+            let turned_crop = turn_matrix.turn_rect(crop.into());
+            self.set_crop(
+                turned_crop
+                    .to_pixel_rect(self.picture_size)
+                    .unwrap_or_else(|| turned_crop.nearest_pixel_rect(self.picture_size)),
+            );
         }
     }
 }
 
-/// Where a turn of the picture puts its points.
-struct Turn(cairo::Matrix);
+/// Gives each point of the picture its place after a turn.
+struct TurnMatrix(cairo::Matrix);
 
-impl Turn {
-    fn new(quarters: u32, (w, h): (u32, u32), (left, top): (u32, u32)) -> Turn {
+impl TurnMatrix {
+    fn new(quarter_turns: u32, (w, h): (u32, u32), (trimmed_left, trimmed_top): (u32, u32)) -> TurnMatrix {
         let (w, h) = (f64::from(w), f64::from(h));
-        let [a, b, c, d, e, f] = match quarters % 4 {
+        let [a, b, c, d, e, f] = match quarter_turns % 4 {
             1 => [0.0, 1.0, -1.0, 0.0, h, 0.0],
             2 => [-1.0, 0.0, 0.0, -1.0, w, h],
             3 => [0.0, -1.0, 1.0, 0.0, 0.0, w],
             _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         };
-        Turn(cairo::Matrix::new(a, b, c, d, e - f64::from(left), f - f64::from(top)))
+        TurnMatrix(cairo::Matrix::new(a, b, c, d, e - f64::from(trimmed_left), f - f64::from(trimmed_top)))
     }
 
-    fn point(&self, p: Point) -> Point {
-        let (x, y) = self.0.transform_point(p.x, p.y);
+    fn turn_point(&self, point: Point) -> Point {
+        let (x, y) = self.0.transform_point(point.x, point.y);
         Point { x, y }
     }
 
-    fn rect(&self, r: Rect) -> Rect {
-        let (a, b) = r.corners();
-        Rect::between(self.point(a), self.point(b))
+    fn turn_rect(&self, rect: Rect) -> Rect {
+        let (top_left, bottom_right) = rect.opposite_corners();
+        Rect::between(self.turn_point(top_left), self.turn_point(bottom_right))
     }
 
     /// Another program's SVG, turned.
-    fn wrap(&self, raw: &str) -> String {
-        let m = &self.0;
-        let (a, b, c, d, e, f) = (m.xx(), m.yx(), m.xy(), m.yy(), m.x0(), m.y0());
-        format!(r#"<g transform="matrix({a} {b} {c} {d} {e} {f})">{raw}</g>"#)
+    fn turn_svg(&self, svg: &str) -> String {
+        let matrix = &self.0;
+        let (a, b, c, d, e, f) =
+            (matrix.xx(), matrix.yx(), matrix.xy(), matrix.yy(), matrix.x0(), matrix.y0());
+        format!(r#"<g transform="matrix({a} {b} {c} {d} {e} {f})">{svg}</g>"#)
     }
 }
 
 /// The edits while they are being made, with the steps back and forward.
 pub struct History {
     past: Vec<Edits>,
-    now: Edits,
+    current: Edits,
     future: Vec<Edits>,
 }
 
 impl History {
-    pub fn new(now: Edits) -> History {
-        History { past: vec![], now, future: vec![] }
+    pub fn new(current: Edits) -> History {
+        History { past: vec![], current, future: vec![] }
     }
 
-    pub fn now(&self) -> &Edits {
-        &self.now
+    pub fn current(&self) -> &Edits {
+        &self.current
     }
 
-    /// One step: `new` instead of what is there. The same again is no step.
-    pub fn change(&mut self, new: Edits) {
-        if new != self.now {
-            self.past.push(std::mem::replace(&mut self.now, new));
+    /// Adds a step: `edits` are the current ones from now on. The same edits again make no step.
+    pub fn add_step(&mut self, edits: Edits) {
+        if edits != self.current {
+            self.past.push(std::mem::replace(&mut self.current, edits));
             self.future.clear();
         }
     }
 
-    /// Part of the step before (a key held down): `new` instead, without a step of its own.
-    pub fn amend(&mut self, new: Edits) {
-        self.now = new;
+    /// Replaces the current edits without a new step. (A key that is held down makes one step.)
+    pub fn replace_current(&mut self, edits: Edits) {
+        self.current = edits;
         self.future.clear();
     }
 
@@ -314,18 +338,18 @@ impl History {
         !self.future.is_empty()
     }
 
-    /// Whether there was a step to take back.
+    /// Goes one step back. False: there was none.
     pub fn undo(&mut self) -> bool {
-        Self::step(&mut self.past, &mut self.now, &mut self.future)
+        Self::move_step(&mut self.past, &mut self.current, &mut self.future)
     }
 
     pub fn redo(&mut self) -> bool {
-        Self::step(&mut self.future, &mut self.now, &mut self.past)
+        Self::move_step(&mut self.future, &mut self.current, &mut self.past)
     }
 
-    fn step(from: &mut Vec<Edits>, now: &mut Edits, to: &mut Vec<Edits>) -> bool {
-        let Some(edits) = from.pop() else { return false };
-        to.push(std::mem::replace(now, edits));
+    fn move_step(from_steps: &mut Vec<Edits>, current: &mut Edits, to_steps: &mut Vec<Edits>) -> bool {
+        let Some(edits) = from_steps.pop() else { return false };
+        to_steps.push(std::mem::replace(current, edits));
         true
     }
 }

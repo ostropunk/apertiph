@@ -1,7 +1,8 @@
-//! The albums as a tree: each may be in one other (`albums.parent`), as deep as the user likes. What is
-//! in an album is in the ones around it too: they show it, and count it once. Two albums in the same
-//! place can't have the same name; elsewhere they can, so an album is told apart by its id, or by the
-//! way to it (“Comics › Hero”; `Comics/Hero` where it is typed).
+//! The albums as a tree: each may be in one other (`albums.parent`), as deep as the user likes. The
+//! pictures in an album are also in the albums that contain it: those show them, and count each once. Two
+//! albums in the same place can't have the same name, but in different places they can. So an album is
+//! identified by its id, or by its full name: “Comics › Hero” where it is shown, `Comics/Hero` where it is
+//! typed.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -9,8 +10,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[cfg(any(test, feature = "testing"))]
-use super::Named;
-use super::marks::{is_shown_in, keep_beside_original};
+use super::TagOrAlbum;
+use super::marks::{give_copy_its_own_place, is_shown_in_album_sql};
 use super::{begin, clean_name, now};
 
 /// An album in the sidebar's tree.
@@ -18,24 +19,24 @@ use super::{begin, clean_name, now};
 pub struct AlbumNode {
     pub id: i64,
     pub name: String,
-    /// Pictures in it or in an album in it, each once.
+    /// Pictures in it or in its sub-albums, each counted once.
     pub count: usize,
     pub children: Vec<AlbumNode>,
 }
 
 impl AlbumNode {
-    /// How many albums are in it, however deep.
-    pub fn albums_in_it(&self) -> usize {
-        self.children.iter().map(|c| 1 + c.albums_in_it()).sum()
+    /// How many sub-albums it has, at every depth.
+    pub fn sub_album_count(&self) -> usize {
+        self.children.iter().map(|child| 1 + child.sub_album_count()).sum()
     }
 
     /// The album with this id, here or further down.
     pub fn find(&self, id: i64) -> Option<&AlbumNode> {
-        if self.id == id { Some(self) } else { self.children.iter().find_map(|c| c.find(id)) }
+        if self.id == id { Some(self) } else { self.children.iter().find_map(|child| child.find(id)) }
     }
 }
 
-/// An album in a list, with the names of those it is in, from the outermost, and its own.
+/// An album in a list. `names` are those of the albums it is in, from the outermost, and then its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedAlbum {
     pub id: i64,
@@ -43,233 +44,254 @@ pub struct ListedAlbum {
     pub count: usize,
 }
 
-/// Between the names on the way to an album, where it is shown.
-pub(super) const STEP: &str = " › ";
+/// Separates the names in an album's full name, where it is shown.
+pub(super) const ALBUM_NAME_SEPARATOR: &str = " › ";
 
 impl ListedAlbum {
     /// “Comics › Hero”.
-    pub fn way(&self) -> String {
-        self.way_from(0)
+    pub fn full_name(&self) -> String {
+        self.full_name_without_outermost(0)
     }
 
-    /// Without the names of the `n` outermost.
-    pub fn way_from(&self, n: usize) -> String {
-        self.names[n..].join(STEP)
+    /// The full name, without the names of the `outermost_count` outermost albums.
+    pub fn full_name_without_outermost(&self, outermost_count: usize) -> String {
+        self.names[outermost_count..].join(ALBUM_NAME_SEPARATOR)
     }
 }
 
-/// `inside`: each album (`top`), with itself and all those in it (`id`).
-const INSIDE: &str = "WITH RECURSIVE inside(top, id) AS (
+/// Begins a query with the table `inside`: a row for each album (`top`) with itself and with each of its
+/// sub-albums (`id`).
+const WITH_SUB_ALBUMS_SQL: &str = "WITH RECURSIVE inside(top, id) AS (
      SELECT id, id FROM albums UNION SELECT inside.top, a.id FROM inside JOIN albums a ON a.parent = inside.id)";
 
-/// The ids of the album `?n` and all those in it, however deep, as a list for `IN`. (`UNION` ends it,
-/// whatever the file says.)
-pub(super) fn with_those_in_it(n: usize) -> String {
+/// SQL for `IN`: the ids of the album `?n` (n is `parameter_number`) and all its sub-albums. (`UNION` removes
+/// repeated rows, so this ends even if the file wrongly has an album inside itself.)
+pub(super) fn album_and_sub_albums_sql(parameter_number: usize) -> String {
     format!(
         "(WITH RECURSIVE below(id) AS (
-            SELECT ?{n} UNION SELECT a.id FROM albums a JOIN below ON a.parent = below.id) SELECT id FROM below)"
+            SELECT ?{parameter_number} UNION SELECT a.id FROM albums a JOIN below ON a.parent = below.id) SELECT id FROM below)"
     )
 }
 
-/// The albums that aren't in another, each with those in it; by name.
+/// The outermost albums, each with its sub-albums, sorted by name.
 pub fn album_tree(conn: &Connection) -> rusqlite::Result<Vec<AlbumNode>> {
     let sql = format!(
-        "{INSIDE} SELECT inside.top, COUNT(DISTINCT p.id) FROM inside
+        "{WITH_SUB_ALBUMS_SQL} SELECT inside.top, COUNT(DISTINCT p.id) FROM inside
          JOIN album_pictures ap ON ap.album = inside.id JOIN pictures p ON p.id = ap.picture
          WHERE {} GROUP BY inside.top",
-        is_shown_in("ap.album", "p")
+        is_shown_in_album_sql("ap.album", "p")
     );
     let counts = conn
         .prepare(&sql)?
-        .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?
+        .query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as usize)))?
         .collect::<Result<_, _>>()?;
-    tree(conn, &counts)
+    build_album_tree(conn, &counts)
 }
 
-/// All albums, without their pictures counted (that takes longer).
-pub fn album_names(conn: &Connection) -> rusqlite::Result<Vec<AlbumNode>> {
-    tree(conn, &HashMap::new())
+/// The same tree without counting the pictures (counting takes longer): every `count` is 0.
+pub fn album_tree_without_counts(conn: &Connection) -> rusqlite::Result<Vec<AlbumNode>> {
+    build_album_tree(conn, &HashMap::new())
 }
 
-fn tree(conn: &Connection, counts: &HashMap<i64, usize>) -> rusqlite::Result<Vec<AlbumNode>> {
-    type InAlbum = HashMap<Option<i64>, Vec<AlbumNode>>;
-    fn nodes(parent: Option<i64>, in_album: &mut InAlbum) -> Vec<AlbumNode> {
-        let mut here = in_album.remove(&parent).unwrap_or_default();
-        for album in &mut here {
-            album.children = nodes(Some(album.id), in_album);
+fn build_album_tree(conn: &Connection, counts: &HashMap<i64, usize>) -> rusqlite::Result<Vec<AlbumNode>> {
+    type NodesByParent = HashMap<Option<i64>, Vec<AlbumNode>>;
+    fn take_nodes(parent: Option<i64>, nodes_by_parent: &mut NodesByParent) -> Vec<AlbumNode> {
+        let mut nodes = nodes_by_parent.remove(&parent).unwrap_or_default();
+        for album in &mut nodes {
+            album.children = take_nodes(Some(album.id), nodes_by_parent);
         }
-        here
+        nodes
     }
-    let mut in_album = InAlbum::new();
-    let mut st = conn.prepare("SELECT parent, id, name FROM albums ORDER BY name COLLATE NOCASE")?;
-    let mut rows = st.query([])?;
-    while let Some(r) = rows.next()? {
-        let id = r.get(1)?;
+    let mut nodes_by_parent = NodesByParent::new();
+    let mut statement = conn.prepare("SELECT parent, id, name FROM albums ORDER BY name COLLATE NOCASE")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let id = row.get(1)?;
         let count = counts.get(&id).copied().unwrap_or(0);
-        in_album.entry(r.get(0)?).or_default().push(AlbumNode {
+        nodes_by_parent.entry(row.get(0)?).or_default().push(AlbumNode {
             id,
-            name: r.get(2)?,
+            name: row.get(2)?,
             count,
             children: vec![],
         });
     }
-    Ok(nodes(None, &mut in_album))
+    Ok(take_nodes(None, &mut nodes_by_parent))
 }
 
 /// One album of the tree.
 pub fn album_node(conn: &Connection, id: i64) -> rusqlite::Result<Option<AlbumNode>> {
-    Ok(album_tree(conn)?.iter().find_map(|a| a.find(id)).cloned())
+    Ok(album_tree(conn)?.iter().find_map(|album| album.find(id)).cloned())
 }
 
-/// All albums as the sidebar lists them, each before those in it. Without the album `but`, and what is in
-/// it: where that one can go.
-pub fn listed(tree: &[AlbumNode], but: Option<i64>) -> Vec<ListedAlbum> {
-    fn add(nodes: &[AlbumNode], above: &[String], but: Option<i64>, out: &mut Vec<ListedAlbum>) {
-        for a in nodes.iter().filter(|a| Some(a.id) != but) {
-            let names = [above, std::slice::from_ref(&a.name)].concat();
-            out.push(ListedAlbum { id: a.id, names: names.clone(), count: a.count });
-            add(&a.children, &names, but, out);
+/// All albums in the order of the sidebar: each before its sub-albums. The album `except` and its sub-albums
+/// are left out. (Moving an album, these are the ones it can go into.)
+pub fn flat_album_list(tree: &[AlbumNode], except: Option<i64>) -> Vec<ListedAlbum> {
+    fn add_nodes(
+        nodes: &[AlbumNode],
+        outer_names: &[String],
+        except: Option<i64>,
+        albums: &mut Vec<ListedAlbum>,
+    ) {
+        for album in nodes.iter().filter(|album| Some(album.id) != except) {
+            let names = [outer_names, std::slice::from_ref(&album.name)].concat();
+            albums.push(ListedAlbum { id: album.id, names: names.clone(), count: album.count });
+            add_nodes(&album.children, &names, except, albums);
         }
     }
-    let mut out = vec![];
-    add(tree, &[], but, &mut out);
-    out
+    let mut albums = vec![];
+    add_nodes(tree, &[], except, &mut albums);
+    albums
 }
 
-/// A name or a way as it is compared: spaces that don't matter left out.
-fn cleaned(text: &str) -> String {
-    let parts: Vec<_> = text.split('/').map(|part| clean_name(part).unwrap_or_default()).collect();
+/// A typed name, with the spaces that don't matter removed, for comparing.
+fn clean_full_name(full_name: &str) -> String {
+    let parts: Vec<_> = full_name.split('/').map(|part| clean_name(part).unwrap_or_default()).collect();
     parts.join("/")
 }
 
-/// Those at the way `text`, `Comics/Hero`. (A stroke can also be in a name: `AC/DC` may be two.)
-fn at_way(all: &[ListedAlbum], text: &str) -> Vec<ListedAlbum> {
-    let is_it = |a: &&ListedAlbum| cleaned(&a.names.join("/")).eq_ignore_ascii_case(&cleaned(text));
-    all.iter().filter(is_it).cloned().collect()
+/// The albums with this full name, as it is typed: `Comics/Hero`. (There can be two, as a name can contain a
+/// slash: `AC/DC` is one album, or DC in AC.)
+fn albums_with_full_name(albums: &[ListedAlbum], full_name: &str) -> Vec<ListedAlbum> {
+    let has_that_name = |album: &&ListedAlbum| {
+        clean_full_name(&album.names.join("/")).eq_ignore_ascii_case(&clean_full_name(full_name))
+    };
+    albums.iter().filter(has_that_name).cloned().collect()
 }
 
-/// Which album the user means by a name.
+/// Which album a typed name means.
 #[derive(Debug, PartialEq)]
-pub enum Called {
-    One {
+pub enum AlbumMatch {
+    Single {
         id: i64,
         name: String,
     },
     None,
-    /// The ways to those with that name.
+    /// The full names of all that have that name.
     Several(Vec<String>),
 }
 
-/// The album at the way `text` (`Comics/Hero`; an outermost one by its name), else the one with that name
-/// wherever it is. Case doesn't matter.
-pub fn album_called(conn: &Connection, text: &str) -> rusqlite::Result<Called> {
-    let all = listed(&album_names(conn)?, None);
-    let mut found = at_way(&all, text);
-    if found.is_empty() {
-        let is_it =
-            |a: &ListedAlbum| a.names.last().is_some_and(|n| cleaned(n).eq_ignore_ascii_case(&cleaned(text)));
-        found = all.into_iter().filter(is_it).collect();
+/// The album with this full name (`Comics/Hero`; for an outermost album just its name). If there is none, the
+/// album with that name wherever it is. Upper and lower case count as the same.
+pub fn find_album_by_name(conn: &Connection, typed_name: &str) -> rusqlite::Result<AlbumMatch> {
+    let albums = flat_album_list(&album_tree_without_counts(conn)?, None);
+    let mut matching_albums = albums_with_full_name(&albums, typed_name);
+    if matching_albums.is_empty() {
+        let has_that_name = |album: &ListedAlbum| {
+            album
+                .names
+                .last()
+                .is_some_and(|name| clean_full_name(name).eq_ignore_ascii_case(&clean_full_name(typed_name)))
+        };
+        matching_albums = albums.into_iter().filter(has_that_name).collect();
     }
-    Ok(match found.len() {
-        0 => Called::None,
+    Ok(match matching_albums.len() {
+        0 => AlbumMatch::None,
         1 => {
-            let mut one = found.remove(0);
-            Called::One { id: one.id, name: one.names.pop().unwrap_or_default() }
+            let mut album = matching_albums.remove(0);
+            AlbumMatch::Single { id: album.id, name: album.names.pop().unwrap_or_default() }
         }
-        _ => Called::Several(found.iter().map(ListedAlbum::way).collect()),
+        _ => AlbumMatch::Several(matching_albums.iter().map(ListedAlbum::full_name).collect()),
     })
 }
 
-/// Makes the album that `text` names, when there is none: in another, for `Comics/Hero` with an album at
-/// the way `Comics`. Gives its id and its own name.
-pub fn create_album_called(conn: &Connection, text: &str) -> rusqlite::Result<Option<(i64, String)>> {
-    let mut place = (None, text);
-    if let Some((above, name)) = text.rsplit_once('/').filter(|(_, name)| clean_name(name).is_some()) {
-        let all = listed(&album_names(conn)?, None);
-        if let Some(a) = at_way(&all, above).first() {
-            place = (Some(a.id), name);
+/// Makes an album with the name that was typed, when there is none. `Comics/Hero` is made in the album
+/// `Comics` if that exists; otherwise the slash is a part of the name. Returns its id and its own name.
+pub fn create_album_by_full_name(
+    conn: &Connection,
+    typed_name: &str,
+) -> rusqlite::Result<Option<(i64, String)>> {
+    let mut parent_and_name = (None, typed_name);
+    if let Some((outer_name, name)) =
+        typed_name.rsplit_once('/').filter(|(_, name)| clean_name(name).is_some())
+    {
+        let albums = flat_album_list(&album_tree_without_counts(conn)?, None);
+        if let Some(album) = albums_with_full_name(&albums, outer_name).first() {
+            parent_and_name = (Some(album.id), name);
         }
     }
-    let name = clean_name(place.1).unwrap_or_default();
-    Ok(create_album_in(conn, &name, place.0)?.map(|id| (id, name)))
+    let name = clean_name(parent_and_name.1).unwrap_or_default();
+    Ok(create_album_in(conn, &name, parent_and_name.0)?.map(|id| (id, name)))
 }
 
 /// An album's id and name.
-pub type Parent = (i64, String);
+pub type ParentAlbum = (i64, String);
 
 /// The album's name, and the album it is in.
-pub fn album_and_parent(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, Option<Parent>)>> {
+pub fn album_and_parent(
+    conn: &Connection,
+    id: i64,
+) -> rusqlite::Result<Option<(String, Option<ParentAlbum>)>> {
     let sql =
         "SELECT a.name, up.id, up.name FROM albums a LEFT JOIN albums up ON up.id = a.parent WHERE a.id = ?1";
-    conn.query_row(sql, [id], |r| {
-        Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.zip(r.get::<_, Option<String>>(2)?)))
+    conn.query_row(sql, [id], |row| {
+        Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.zip(row.get::<_, Option<String>>(2)?)))
     })
     .optional()
 }
 
-/// The album with this name right in `parent` (None: in no other).
-pub fn album_at(conn: &Connection, name: &str, parent: Option<i64>) -> rusqlite::Result<Option<i64>> {
+/// The album with this name directly in `parent` (None: among the outermost).
+pub fn album_in_parent(conn: &Connection, name: &str, parent: Option<i64>) -> rusqlite::Result<Option<i64>> {
     conn.prepare_cached("SELECT id FROM albums WHERE name = ?1 AND parent IS ?2")?
-        .query_row(params![clean_name(name), parent], |r| r.get(0))
+        .query_row(params![clean_name(name), parent], |row| row.get(0))
         .optional()
 }
 
-/// The albums a picture was put in, and shows in.
+/// The albums that a picture was put in and shows in, without the albums that contain those.
 pub fn albums_of(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<ListedAlbum>> {
     let ids: HashSet<i64> = conn
         .prepare_cached(&format!(
             "SELECT ap.album FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
                  WHERE p.path = ?1 AND {}",
-            is_shown_in("ap.album", "p")
+            is_shown_in_album_sql("ap.album", "p")
         ))?
-        .query_map([path.to_string_lossy()], |r| r.get(0))?
+        .query_map([path.to_string_lossy()], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    let mut all = listed(&album_names(conn)?, None);
-    all.retain(|a| ids.contains(&a.id));
-    Ok(all)
+    let mut albums = flat_album_list(&album_tree_without_counts(conn)?, None);
+    albums.retain(|album| ids.contains(&album.id));
+    Ok(albums)
 }
 
-/// What came of moving an album.
+/// The result of moving an album.
 #[derive(Debug, PartialEq)]
-pub enum Move {
-    Done,
-    /// There is one with that name.
+pub enum MoveAlbumResult {
+    Moved,
+    /// Another album there has that name.
     NameTaken,
-    /// The other is the album itself, is in it, or is gone; or the album is.
+    /// The album can't go into itself or into one of its sub-albums; or one of the two doesn't exist any more.
     Impossible,
 }
 
-/// Puts an album in another, or in none.
-pub fn move_album(conn: &Connection, id: i64, parent: Option<i64>) -> rusqlite::Result<Move> {
+/// Puts an album into another, or among the outermost (None).
+pub fn move_album(conn: &Connection, id: i64, parent: Option<i64>) -> rusqlite::Result<MoveAlbumResult> {
     let tx = begin(conn)?;
-    let Some((name, _)) = album_and_parent(&tx, id)? else { return Ok(Move::Impossible) };
+    let Some((name, _)) = album_and_parent(&tx, id)? else { return Ok(MoveAlbumResult::Impossible) };
     if let Some(parent) = parent {
-        let sql = format!("SELECT 1 FROM albums WHERE id = ?2 AND id NOT IN {}", with_those_in_it(1));
+        let sql = format!("SELECT 1 FROM albums WHERE id = ?2 AND id NOT IN {}", album_and_sub_albums_sql(1));
         if !tx.prepare(&sql)?.exists([id, parent])? {
-            return Ok(Move::Impossible);
+            return Ok(MoveAlbumResult::Impossible);
         }
     }
-    if album_at(&tx, &name, parent)?.is_some_and(|other| other != id) {
-        return Ok(Move::NameTaken);
+    if album_in_parent(&tx, &name, parent)?.is_some_and(|other| other != id) {
+        return Ok(MoveAlbumResult::NameTaken);
     }
     tx.execute("UPDATE albums SET parent = ?2 WHERE id = ?1", params![id, parent])?;
     tx.commit()?;
-    Ok(Move::Done)
+    Ok(MoveAlbumResult::Moved)
 }
 
-/// A new album, in `parent` or in none. None: the name is empty, or another has it there; or the parent
-/// is gone.
+/// Makes an album in `parent`, or among the outermost (None). Returns None if the name is empty, if another
+/// album there has it, or if the parent doesn't exist any more.
 pub fn create_album_in(conn: &Connection, name: &str, parent: Option<i64>) -> rusqlite::Result<Option<i64>> {
     let Some(name) = clean_name(name) else { return Ok(None) };
-    let made = conn.execute(
+    let made_count = conn.execute(
         "INSERT OR IGNORE INTO albums (name, created, parent)
          SELECT ?1, ?2, ?3 WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM albums WHERE id = ?3)",
         params![name, now(), parent],
     )?;
-    Ok((made > 0).then(|| conn.last_insert_rowid()))
+    Ok((made_count > 0).then(|| conn.last_insert_rowid()))
 }
 
 /// False if the name is empty, or another album in the same place has it.
@@ -278,39 +300,40 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
     Ok(conn.execute("UPDATE OR IGNORE albums SET name = ?2 WHERE id = ?1", params![id, name])? > 0)
 }
 
-/// The album goes, and all albums in it. Their pictures stay in the one around it, if there is one: first
-/// the album's own, then those of each in it, in the order the sidebar lists them.
+/// Deletes an album and its sub-albums. If it was in another album, that one gets all their pictures: first
+/// the album's own, then each sub-album's, in the order of the sidebar.
 pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let tx = begin(conn)?;
     let Some((_, parent)) = album_and_parent(&tx, id)? else { return Ok(()) };
     if let Some((parent, _)) = parent {
-        let all = album_names(&tx)?;
-        let album = all.iter().find_map(|a| a.find(id)).map(std::slice::from_ref).unwrap_or_default();
-        for going in listed(album, None) {
-            move_pictures(&tx, going.id, parent)?;
+        let tree = album_tree_without_counts(&tx)?;
+        let album =
+            tree.iter().find_map(|album| album.find(id)).map(std::slice::from_ref).unwrap_or_default();
+        for deleted_album in flat_album_list(album, None) {
+            append_pictures_of_album(&tx, deleted_album.id, parent)?;
         }
     }
-    // (`parent` takes those in it along.)
+    // (SQLite deletes the sub-albums with it: `parent` has `ON DELETE CASCADE`.)
     tx.execute("DELETE FROM albums WHERE id = ?1", [id])?;
     tx.commit()
 }
 
-/// Puts the pictures of an album at the end of another.
-fn move_pictures(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
-    // In one it stands in for a missing picture, in the other it was put itself, or stands in for another:
-    // all stay.
-    let in_both: Vec<(i64, bool)> = tx
+/// Adds the pictures of the album `from` at the end of the album `to`.
+fn append_pictures_of_album(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    // The same picture can be in both albums for different reasons: in one it stands in for a missing
+    // picture, in the other the user put it there, or it stands in for another one. Then all of them stay.
+    let pictures_in_both: Vec<(i64, bool)> = tx
         .prepare(
             "SELECT there.picture, there.stands_in_for IS NOT NULL AND ap.stands_in_for IS NOT NULL FROM album_pictures there JOIN album_pictures ap ON ap.picture = there.picture
              WHERE there.album = ?2 AND ap.album = ?1
                AND there.stands_in_for IS NOT ap.stands_in_for",
         )?
-        .query_map([from, to], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([from, to], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    for (picture, stands_in_for_two) in in_both {
-        keep_beside_original(tx, from, picture)?;
+    for (picture, stands_in_for_two) in pictures_in_both {
+        give_copy_its_own_place(tx, from, picture)?;
         if !stands_in_for_two {
-            keep_beside_original(tx, to, picture)?;
+            give_copy_its_own_place(tx, to, picture)?;
         }
     }
     tx.execute(
@@ -323,23 +346,27 @@ fn move_pictures(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// A new album in no other.
+/// Makes an outermost album.
 #[cfg(any(test, feature = "testing"))]
 pub fn create_album(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
     create_album_in(conn, name, None)
 }
 
-/// The one album that `text` names.
+/// The one album that `typed_name` means, if there is just one.
 #[cfg(any(test, feature = "testing"))]
-pub fn album_named(conn: &Connection, text: &str) -> rusqlite::Result<Option<Named>> {
-    let Called::One { id, name } = album_called(conn, text)? else { return Ok(None) };
-    Ok(album_node(conn, id)?.map(|a| Named { id, name, count: a.count }))
+pub fn album_named(conn: &Connection, typed_name: &str) -> rusqlite::Result<Option<TagOrAlbum>> {
+    let AlbumMatch::Single { id, name } = find_album_by_name(conn, typed_name)? else { return Ok(None) };
+    Ok(album_node(conn, id)?.map(|album| TagOrAlbum { id, name, count: album.count }))
 }
 
 #[cfg(any(test, feature = "testing"))]
-pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
-    Ok(listed(&album_tree(conn)?, None)
+pub fn all_albums(conn: &Connection) -> rusqlite::Result<Vec<TagOrAlbum>> {
+    Ok(flat_album_list(&album_tree(conn)?, None)
         .into_iter()
-        .map(|a| Named { id: a.id, name: a.names.last().unwrap().clone(), count: a.count })
+        .map(|album| TagOrAlbum {
+            id: album.id,
+            name: album.names.last().unwrap().clone(),
+            count: album.count,
+        })
         .collect())
 }

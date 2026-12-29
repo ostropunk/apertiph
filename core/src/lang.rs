@@ -1,7 +1,7 @@
 //! Every text Apertiph shows, by key, in the chosen language: `t!("viewer.next")`,
 //! `t!("files.renamed", name = new)`, `tn!("count.pictures", n)`. The texts are in
 //! `data/languages/<code>.toml` (English, `en.toml`, has every key; see `data/languages/README.md`).
-//! How they are found and filled in: the package `tiph`, which has a few of its own.
+//! The package `tiph` finds the texts and fills them in. It also has a few texts of its own.
 
 use std::fmt::Display;
 
