@@ -1194,3 +1194,11 @@ fn a_failed_scan_tells_only_what_was_kept() {
     conn.execute_batch("DROP TRIGGER broken").unwrap();
     assert_eq!(scan_with(&conn, true, &HashSet::new()).unwrap().added, 1);
 }
+
+/// A picture that isn't in the library can't be tagged, and leaves no tag without pictures behind.
+#[test]
+fn a_tag_that_no_picture_got_isnt_kept() {
+    let conn = TABLES.open_in_memory().unwrap();
+    assert_eq!(add_tag(&conn, &["/nowhere.png".into()], "Cat").unwrap(), 0);
+    assert_eq!(all_tags(&conn).unwrap(), []);
+}

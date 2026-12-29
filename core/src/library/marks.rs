@@ -126,10 +126,23 @@ pub fn clean_name(name: &str) -> Option<String> {
 
 pub fn add_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
     let Some(name) = clean_name(name) else { return Ok(0) };
-    conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
-    let tag_id: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |row| row.get(0))?;
-    let sql = "INSERT OR IGNORE INTO picture_tags (picture, tag) VALUES (?1, ?2)";
-    run_for_each_picture(conn, paths, sql, params![tag_id])
+    let tx = begin(conn)?;
+    let ids = picture_ids(&tx, paths)?;
+    if ids.is_empty() {
+        return Ok(0); // A tag that no picture has isn't made.
+    }
+    tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
+    {
+        let mut statement = tx.prepare_cached(
+            "INSERT OR IGNORE INTO picture_tags (picture, tag)
+             VALUES (?1, (SELECT id FROM tags WHERE name = ?2))",
+        )?;
+        for id in &ids {
+            statement.execute(params![id, name])?;
+        }
+    }
+    tx.commit()?;
+    Ok(ids.len())
 }
 
 pub fn remove_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
@@ -582,7 +595,7 @@ const SET_MISSING_SINCE_SQL: &str = "UPDATE pictures SET missing_since = ?2 WHER
 /// The `missing_since` for a picture that Apertiph itself took away: longer ago than
 /// [`MAX_REWRITE_GAP_SECS`]. No program is about to save it again, so the next file with its path is
 /// another picture.
-fn missing_since_when_removed() -> i64 {
+pub(super) fn missing_since_when_removed() -> i64 {
     now() - MAX_REWRITE_GAP_SECS - 1
 }
 
