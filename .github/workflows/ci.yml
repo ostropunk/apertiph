@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed gtk4 libadwaita rust gcc pkgconf git dbus
+      - run: pacman -Syu --noconfirm --needed gtk4 libadwaita libheif libraw librsvg libjpeg-turbo cairo rust gcc pkgconf git dbus
       - uses: actions/checkout@v4
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
