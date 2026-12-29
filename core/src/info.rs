@@ -179,9 +179,10 @@ fn format_local_time(seconds: i64) -> Option<String> {
     time.format("%Y-%m-%d %H:%M").ok().map(|text| text.to_string())
 }
 
-/// An exposure time in seconds: "1/250 s", "2 s".
+/// An exposure time in seconds: "1/250 s", "0.8 s", "2 s". From 0.3 s it is a decimal number, as on a camera: 1/N
+/// with a whole N can be far from the true time.
 fn format_exposure(seconds: f64) -> String {
-    if seconds < 1.0 {
+    if seconds < 0.3 {
         format!("1/{} s", (1.0 / seconds).round())
     } else {
         format!("{} s", format_number(seconds, 1))
@@ -273,6 +274,12 @@ mod tests {
     use crate::decode::tests::{red_and_blue_halves, write_jpeg_with_exif};
     use crate::testutil::TempDir;
     use exif::{Field, Rational};
+
+    #[test]
+    fn long_exposures_are_decimal_numbers() {
+        let exposures = [0.004, 0.25, 0.3, 0.4, 0.5, 0.8, 1.0, 2.5].map(format_exposure);
+        assert_eq!(exposures, ["1/250 s", "1/4 s", "0.3 s", "0.4 s", "0.5 s", "0.8 s", "1 s", "2.5 s"]);
+    }
 
     #[test]
     fn file_sizes() {
