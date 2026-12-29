@@ -772,6 +772,10 @@ fn turn_bmp(data: &[u8], quarter_turns: u32) -> Result<(Option<Vec<u8>>, TurnMet
     let read_u32 = |offset| u32_at(data, offset, false).ok_or_else(damaged_error);
     let (pixels_start, header_len) = (read_u32(10)? as usize, read_u32(14)? as usize);
     let bits_per_pixel = u16_at(data, 28, false).ok_or_else(damaged_error)? as usize;
+    // The header is written in below, so it has to be there, before the pixels.
+    if pixels_start < header_len.saturating_add(14) {
+        return Err(damaged_error());
+    }
     // Rows compressed by run lengths (1, 2), JPEG and PNG (4, 5) don't hold plain pixels, and the
     // OS/2 header doesn't have the fields read here. All are rare.
     if header_len < 40
@@ -1177,8 +1181,15 @@ mod tests {
             turn_file(&path, 3).unwrap();
             assert_eq!(std::fs::read(&path).unwrap(), bmp, "{case}: there and back");
         }
+        // Pixels that begin inside the header: damaged, and no reason to panic.
+        let good_bmp = std::fs::read(&path).unwrap();
+        let mut damaged = good_bmp.clone();
+        damaged[10..14].copy_from_slice(&20u32.to_le_bytes());
+        std::fs::write(&path, &damaged).unwrap();
+        assert!(matches!(turn_file(&path, 1), Err(Error::BadPicture(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
         // Compressed: refused, not changed into something else.
-        let mut compressed = std::fs::read(&path).unwrap();
+        let mut compressed = good_bmp;
         compressed[30] = 1;
         std::fs::write(&path, &compressed).unwrap();
         assert!(matches!(turn_file(&path, 1), Err(Error::Unsupported(_) | Error::BadPicture(_))));
