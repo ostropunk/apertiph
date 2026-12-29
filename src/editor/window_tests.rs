@@ -385,7 +385,10 @@ impl Editor {
             if !self.is_page_showing() && self.open_picture.borrow().is_none() {
                 self.open(path.to_path_buf());
             }
-            if self.widgets.canvas.width() > 100 && self.current_edits().is_some() {
+            if self.widgets.canvas.width() > 100
+                && self.widgets.canvas.placement().is_some()
+                && self.current_edits().is_some()
+            {
                 break;
             }
             glib::timeout_future(Duration::from_millis(20)).await;

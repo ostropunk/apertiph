@@ -287,7 +287,7 @@ mod tests {
 
     impl App {
         async fn wait_until(&self, awaited: &str, condition: impl Fn(&Window) -> bool) {
-            for _ in 0..200 {
+            for _ in 0..400 {
                 if self.window.borrow().as_ref().is_some_and(|window| condition(window)) {
                     return;
                 }
@@ -451,7 +451,15 @@ mod tests {
             damage_file(&library_path, 4096);
             let app = start_app(application);
             app.answer_question(&t!("backup.damaged_heading"), &t!("backup.go_back")).await;
-            app.wait_until("the album", shows_album("One")).await;
+            // (The album can be read from the damaged file too, so it doesn't tell that the backup is back.)
+            let is_whole = |_: &Window| {
+                let conn = rusqlite::Connection::open(&library_path).unwrap();
+                let answer = conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0));
+                answer.is_ok_and(|answer| answer == "ok")
+            };
+            app.wait_until("the backup", is_whole).await;
+            app.ensure_window().organiser.wait_until_idle().await;
+            assert!(shows_album("One")(&app.ensure_window()));
             app.window.take().unwrap().adw_window.destroy();
 
             // Gone.
