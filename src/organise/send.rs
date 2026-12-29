@@ -27,10 +27,17 @@ pub fn fill_command(command: &[String], paths: &[PathBuf], label: &str) -> Vec<S
     let uri_lines = uri_lines(paths);
     let path_texts: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
     let path_lines = path_texts.join("\n");
-    let fill_word = |word: &String| {
-        word.replace("{uris}", &uri_lines).replace("{paths}", &path_lines).replace("{label}", label)
-    };
-    command.iter().map(fill_word).collect()
+    let values = [("{uris}", uri_lines.as_str()), ("{paths}", path_lines.as_str()), ("{label}", label)];
+    command.iter().map(|word| fill_word(word, &values)).collect()
+}
+
+/// `word` with each placeholder replaced by its value. A placeholder inside a value, such as in a picture's own
+/// path, stays as it is.
+fn fill_word(word: &str, values: &[(&str, &str)]) -> String {
+    let [(placeholder, value), other_values @ ..] = values else { return word.to_string() };
+    let filled_parts: Vec<String> =
+        word.split(placeholder).map(|part| fill_word(part, other_values)).collect();
+    filled_parts.join(value)
 }
 
 /// How long copies that were sent are kept: the share command may still need them while it asks where to send
@@ -231,5 +238,8 @@ mod tests {
         let command = ["hub", "--files={uris}", "{label}"].map(String::from);
         let filled_command = fill_command(&command, &[PathBuf::from("/a.png")], "a.png");
         assert_eq!(filled_command, ["hub", "--files=file:///a.png", "a.png"]);
+        let odd_path = PathBuf::from("/a/{label} {uris}.png");
+        let command = ["{paths}={label}!"].map(String::from);
+        assert_eq!(fill_command(&command, &[odd_path], "b"), ["/a/{label} {uris}.png=b!"]);
     }
 }
