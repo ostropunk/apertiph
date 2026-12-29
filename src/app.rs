@@ -156,10 +156,7 @@ impl App {
     fn handle_command_line(self: &Rc<Self>, cmdline: &gio::ApplicationCommandLine) -> glib::ExitCode {
         let request = match parse_request(cmdline) {
             Ok(request) => request,
-            Err(exit_code) => {
-                self.exit_code.set(exit_code);
-                return glib::ExitCode::from(exit_code);
-            }
+            Err(exit_code) => return glib::ExitCode::from(exit_code),
         };
         // The answer may come at once, or later (after a question). `immediate_exit_code` is set if it came
         // at once.
@@ -173,7 +170,10 @@ impl App {
                 cmdline.set_exit_code(glib::ExitCode::from(exit_code));
                 cmdline.done();
                 code_from_reply.set(Some(exit_code));
-                if let Some(app) = weak.upgrade() {
+                // The exit status of a second `apertiph` is its own, not this process's.
+                if !cmdline.is_remote()
+                    && let Some(app) = weak.upgrade()
+                {
                     app.exit_code.set(exit_code);
                 }
             }),

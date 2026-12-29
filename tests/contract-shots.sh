@@ -126,6 +126,13 @@ rm "$TEST_HOME/config/apertiph/style.css"
 press_keys -k Escape; press_keys -k Escape
 apertiph "$first_picture" >/dev/null; sleep 1; press_keys '?'; take_screenshot 47-shortcuts 2; press_keys -k Escape
 
+# --- a command that fails in another terminal doesn't change the first Apertiph's exit status ---
+pkill -x apertiph; sleep 1
+timeout 30 "$PROGRAM" >>"$OUT_FOLDER/apertiph.log" 2>&1 & FIRST_PID=$!
+sleep 2; apertiph --album Nope >/dev/null && fail "--album Nope ended with 0"
+press_keys q; wait $FIRST_PID; exit_status=$?
+[ "$exit_status" = 0 ] || fail "the first Apertiph ended with '$exit_status'"
+
 # --- started by a D-Bus call (needs the .service file: see README) ---
 pkill -x apertiph; sleep 1
 if [ -f ~/.local/share/dbus-1/services/io.github.ostropunk.Apertiph.service ]; then
