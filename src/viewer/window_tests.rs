@@ -3,11 +3,20 @@
 use super::*;
 use crate::testutil::{TempDir, in_a_window};
 
-/// A viewer showing the first of `count` pictures made in `folder`.
+/// A viewer showing the first of `count` small pictures made in `folder`.
 pub async fn open_viewer(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Viewer>, Vec<PathBuf>) {
+    open_viewer_with_size(app, folder, count, (30, 20)).await
+}
+
+async fn open_viewer_with_size(
+    app: &adw::Application,
+    folder: &Path,
+    count: usize,
+    (w, h): (u32, u32),
+) -> (Rc<Viewer>, Vec<PathBuf>) {
     let files: Vec<PathBuf> = (0..count).map(|i| folder.join(format!("p{i}.png"))).collect();
     for path in &files {
-        image::RgbImage::new(30, 20).save(path).unwrap();
+        image::RgbImage::new(w, h).save(path).unwrap();
     }
     let (toasts, nav) = (adw::ToastOverlay::new(), adw::NavigationView::new());
     toasts.set_child(Some(&nav));
@@ -106,5 +115,27 @@ fn window_viewer_a_picture_deleted_just_after_a_turn_is_turned() {
         let trashed = glib::user_data_dir().join("Trash/files/p0.png");
         assert_eq!(image::image_dimensions(trashed).unwrap(), (20, 30));
         assert_eq!(image::image_dimensions(&files[1]).unwrap(), (30, 20));
+    });
+}
+
+/// The neighbours of a large picture are kept only as large as the screen shows them. After a step to one, the
+/// menu has Edit all the same.
+#[test]
+fn window_viewer_a_large_picture_can_be_edited_after_a_step() {
+    let folder = TempDir::new("large-step");
+    in_a_window(async move |app| {
+        let (viewer, files) = open_viewer_with_size(app, folder.path(), 2, (6000, 4000)).await;
+        let is_kept_small =
+            || viewer.loaded_picture(&files[1]).is_some_and(|picture| picture.frames.is_empty());
+        // (That needs a picture larger than the screen.)
+        for _ in 0..500 {
+            if is_kept_small() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        assert!(is_kept_small(), "the neighbour isn't read, or it is kept in full size");
+        viewer.go_to_index(1);
+        assert!(viewer.menu_state.get().can_edit);
     });
 }

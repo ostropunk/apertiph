@@ -533,7 +533,7 @@ impl Viewer {
             self.info_split_view.set_show_sidebar(false);
         }
         let is_misnamed = self.current_path().is_some_and(|path| organise::has_misnamed(&[path]));
-        let is_still = self.loaded_current_picture().is_some_and(|picture| picture.frames.len() == 1);
+        let is_still = self.loaded_current_picture().is_some_and(|picture| !picture.is_animated());
         let state = build::MenuState {
             has_picture,
             is_picture_shown,
