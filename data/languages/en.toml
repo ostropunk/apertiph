@@ -645,7 +645,7 @@ not_library_folder = "Not a library folder: shown in the viewer"
 [error]
 file = "“{name}”: {error}"
 library = "The library: {error}"
-stumbled = "Apertiph stumbled"
+stumbled = "Something went wrong in Apertiph"
 
 [folder]
 no_such_file = "no such file"

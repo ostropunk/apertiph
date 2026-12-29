@@ -644,7 +644,7 @@ not_library_folder = "Ingen biblioteksmapp: visas i visaren"
 [error]
 file = "”{name}”: {error}"
 library = "Biblioteket: {error}"
-stumbled = "Apertiph snubblade"
+stumbled = "Något gick fel i Apertiph"
 
 [folder]
 no_such_file = "filen finns inte"
