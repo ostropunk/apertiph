@@ -8,12 +8,12 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use crate::contract::cli::{Request, Show};
 use crate::editor::Editor;
 use crate::grid::LibraryView;
 use crate::organise::{AddDone, Organiser};
 use crate::ui;
 use crate::viewer::Viewer;
+use apertiph_core::cli::{Request, Show};
 
 /// Told how a request ended: what to say (and how many pictures were added), or why it failed.
 pub type Reply = AddDone;
@@ -53,18 +53,18 @@ impl Window {
             .default_height(800)
             .content(&toasts)
             .build();
-        let db = crate::library::default_path();
+        let db = apertiph_core::library::default_path();
         // A library file that can't be opened (locked, damaged): the viewer still works, on an
         // empty library kept in memory, and says why. (Of a damaged one the scanner tells, once the
         // window is there to ask in: see `Organiser::library_is_damaged`.)
-        let (conn, failed) = match crate::library::open_to_read(&db) {
+        let (conn, failed) = match apertiph_core::library::open_to_read(&db) {
             Ok(c) => (c, None),
-            Err(e) => (crate::library::open_in_memory().expect("a library in memory"), Some(e)),
+            Err(e) => (apertiph_core::library::open_in_memory().expect("a library in memory"), Some(e)),
         };
         let conn = Rc::new(conn);
         let organiser =
-            Organiser::new(conn.clone(), crate::library::Writer::start(db.clone()), &window, &toasts);
-        if let Some(e) = failed.filter(|e| !crate::library::backup::is_damage(e)) {
+            Organiser::new(conn.clone(), apertiph_core::library::Writer::start(db.clone()), &window, &toasts);
+        if let Some(e) = failed.filter(|e| !apertiph_core::library::backup::is_damage(e)) {
             glib::g_warning!("apertiph", "library {}: {e}", db.display());
             organiser.tell(&t!("library.couldnt_open", error = e));
         }
@@ -241,7 +241,7 @@ impl Window {
                 }
                 v.open_list(files, start);
             }
-            v.start_slideshow(crate::settings::slideshow_interval());
+            v.start_slideshow(apertiph_core::settings::slideshow_interval());
         };
         let (toggle, weak) = (Rc::new(toggle), Rc::downgrade(&editor));
         slideshow.connect_activate(move |_, _| {
@@ -252,11 +252,11 @@ impl Window {
         let interval = gio::SimpleAction::new_stateful(
             "slideshow-interval",
             Some(glib::VariantTy::UINT32),
-            &crate::settings::slideshow_interval().to_variant(),
+            &apertiph_core::settings::slideshow_interval().to_variant(),
         );
         interval.connect_change_state(|a, value| {
             if let Some(secs) = value.and_then(|v| v.get::<u32>()) {
-                crate::settings::set_slideshow_interval(secs);
+                apertiph_core::settings::set_slideshow_interval(secs);
                 a.set_state(&secs.to_variant());
             }
         });
@@ -340,7 +340,9 @@ impl Window {
                 self.present();
             }
             // No album named: asked, in the window.
-            Request::AddToAlbum(plan) if plan.album == crate::library::add_to_album::AlbumChoice::Ask => {
+            Request::AddToAlbum(plan)
+                if plan.album == apertiph_core::library::add_to_album::AlbumChoice::Ask =>
+            {
                 self.present();
                 // Picked in the window: what came of it is told there too.
                 let o = self.organiser.clone();
@@ -358,7 +360,7 @@ impl Window {
                 reply(Err(t!("window.not_here")))
             }
             Request::Slideshow(show, interval) => {
-                let secs = interval.unwrap_or_else(crate::settings::slideshow_interval);
+                let secs = interval.unwrap_or_else(apertiph_core::settings::slideshow_interval);
                 match show {
                     Show::Current if self.viewer.showing() => {}
                     Show::Current => {
@@ -403,8 +405,8 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::add_to_album::Plan;
     use crate::testutil::TempDir;
+    use apertiph_core::library::add_to_album::Plan;
     use std::path::Path;
     use std::time::Duration;
 
@@ -455,8 +457,11 @@ mod tests {
         let Some(card) = TempDir::on_another_disk("closing") else { return };
         let lib = d.path().join("Pictures");
         std::fs::create_dir(&lib).unwrap();
-        crate::library::add_root(&crate::library::open(&crate::library::default_path()).unwrap(), &lib)
-            .unwrap();
+        apertiph_core::library::add_root(
+            &apertiph_core::library::open(&apertiph_core::library::default_path()).unwrap(),
+            &lib,
+        )
+        .unwrap();
         let files: Vec<PathBuf> = (0..12u8)
             .map(|n| {
                 let p = card.path().join(format!("{n}.bmp"));
@@ -476,11 +481,11 @@ mod tests {
             w.organiser.add_to_album(Plan { album: "Trip".into(), files: there }, None);
             w.window.close();
         });
-        let conn = crate::library::open(&crate::library::default_path()).unwrap();
-        assert_eq!(crate::library::album_named(&conn, "Trip").unwrap().unwrap().count, 12);
+        let conn = apertiph_core::library::open(&apertiph_core::library::default_path()).unwrap();
+        assert_eq!(apertiph_core::library::album_named(&conn, "Trip").unwrap().unwrap().count, 12);
 
         // Rated again and again, and closed at once: the sidecar has the last rating.
-        crate::settings::set_sidecars(true);
+        apertiph_core::settings::set_sidecars(true);
         let rated = lib.join("0.bmp");
         let given = rated.clone();
         session(move |w| {
@@ -490,16 +495,16 @@ mod tests {
             }
             w.window.close();
         });
-        let rating = crate::library::marks(&conn, &rated).unwrap().unwrap().rating;
-        let sidecar = std::fs::read_to_string(crate::xmp::sidecar(&rated)).unwrap();
+        let rating = apertiph_core::library::marks(&conn, &rated).unwrap().unwrap().rating;
+        let sidecar = std::fs::read_to_string(apertiph_core::xmp::sidecar(&rated)).unwrap();
         assert_eq!((rating, sidecar.contains("Rating=\"3\"")), (3, true), "{sidecar}");
 
         // Edited, turned and renamed, and closed at once: the drawing next to it has all of that.
-        let mut edits = crate::edits::Edits::new((1500, 1000));
-        edits.set_crop(crate::edits::Area { x: 0, y: 0, w: 300, h: 200 });
-        let fingerprint = crate::library::whole_fingerprint_now(&rated);
-        let saved = crate::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
-        let drawing = |of: &Path| std::fs::read_to_string(crate::edits::sidecar(of));
+        let mut edits = apertiph_core::edits::Edits::new((1500, 1000));
+        edits.set_crop(apertiph_core::edits::Area { x: 0, y: 0, w: 300, h: 200 });
+        let fingerprint = apertiph_core::library::whole_fingerprint_now(&rated);
+        let saved = apertiph_core::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+        let drawing = |of: &Path| std::fs::read_to_string(apertiph_core::edits::sidecar(of));
         let given = rated.clone();
         session(move |w| {
             w.organiser.keep_edits(&given, Some(saved), |_| {});
@@ -545,7 +550,7 @@ mod tests {
             }
             w.window.close();
         });
-        let marks = crate::library::marks(&conn, &rated).unwrap().unwrap();
+        let marks = apertiph_core::library::marks(&conn, &rated).unwrap().unwrap();
         assert_eq!((marks.favourite, marks.rating), (true, 3));
     }
 
@@ -561,9 +566,9 @@ mod tests {
         let folder = d.path().canonicalize().unwrap();
         let picture = folder.join("a.png");
         image::RgbImage::new(200, 100).save(&picture).unwrap();
-        let mut conn = crate::library::open(&crate::library::default_path()).unwrap();
-        crate::library::add_root(&conn, &folder).unwrap();
-        crate::library::scan(&mut conn, true).unwrap();
+        let mut conn = apertiph_core::library::open(&apertiph_core::library::default_path()).unwrap();
+        apertiph_core::library::add_root(&conn, &folder).unwrap();
+        apertiph_core::library::scan(&mut conn, true).unwrap();
         session(move |w| {
             glib::spawn_future_local(async move {
                 let until = async |what: &str, is_so: &dyn Fn() -> bool| {
@@ -578,10 +583,10 @@ mod tests {
                 until("the thumbnail", &|| w.library.thumbnail_size(&picture) == Some((200, 100))).await;
                 w.editor.open(picture.clone());
                 until("the edit page", &|| w.editor.copy_to_save().is_some()).await;
-                let mut edits = crate::edits::Edits::new((200, 100));
-                edits.set_crop(crate::edits::Area { x: 0, y: 0, w: 50, h: 40 });
-                let fingerprint = crate::library::whole_fingerprint_now(&picture);
-                let saved = crate::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
+                let mut edits = apertiph_core::edits::Edits::new((200, 100));
+                edits.set_crop(apertiph_core::edits::Area { x: 0, y: 0, w: 50, h: 40 });
+                let fingerprint = apertiph_core::library::whole_fingerprint_now(&picture);
+                let saved = apertiph_core::library::SavedEdits { svg: edits.to_svg(None), fingerprint };
                 w.organiser.keep_edits(&picture, Some(saved), |_| {});
                 w.organiser.all_done().await;
                 w.nav.pop();
@@ -604,16 +609,16 @@ mod tests {
         let folder = d.path().canonicalize().unwrap();
         let picture = folder.join("a.png");
         image::RgbImage::new(3000, 2000).save(&picture).unwrap();
-        let mut conn = crate::library::open(&crate::library::default_path()).unwrap();
-        crate::library::add_root(&conn, &folder).unwrap();
-        crate::library::scan(&mut conn, true).unwrap();
-        let mut edits = crate::edits::Edits::new((3000, 2000));
-        edits.crop = Some(crate::edits::Area { x: 0, y: 0, w: 2900, h: 1900 });
-        let saved = crate::library::SavedEdits {
+        let mut conn = apertiph_core::library::open(&apertiph_core::library::default_path()).unwrap();
+        apertiph_core::library::add_root(&conn, &folder).unwrap();
+        apertiph_core::library::scan(&mut conn, true).unwrap();
+        let mut edits = apertiph_core::edits::Edits::new((3000, 2000));
+        edits.crop = Some(apertiph_core::edits::Area { x: 0, y: 0, w: 2900, h: 1900 });
+        let saved = apertiph_core::library::SavedEdits {
             svg: edits.to_svg(None),
-            fingerprint: crate::library::whole_fingerprint_now(&picture),
+            fingerprint: apertiph_core::library::whole_fingerprint_now(&picture),
         };
-        crate::library::set_edits(&conn, &picture, Some(&saved)).unwrap();
+        apertiph_core::library::set_edits(&conn, &picture, Some(&saved)).unwrap();
         let config = glib::user_config_dir().join("apertiph");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("settings.toml"), "share-command = [\"true\", \"{uris}\"]").unwrap();

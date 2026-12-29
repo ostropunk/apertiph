@@ -176,6 +176,8 @@ in), dragging moves a zoomed picture, a double click switches between fit and 10
 | `apertiph backups` | list the backups of the library |
 | `apertiph restore BACKUP` | go back to one of them (`latest`: the newest good one); the library there is now is kept |
 
+`add-to-album`, `export`, `import`, `backups` and `restore` also work where there is no screen, as over ssh or in a timer.
+
 **Albums point to pictures.** Nothing done with an album copies, moves, renames or deletes a file, and
 several albums can have the same picture. It can lie anywhere: one outside the library's folders gets an
 entry of its own (its folder isn't taken in), with ratings, tags and edits like the others, and shows
@@ -314,7 +316,8 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   desktop: what an action is for while the list changes, Delete and Undo, large text and little room, the slideshow,
   messages, and closing the window while there is work to finish. With `cage` installed it also runs those that press
   real keys (`keys_…`, with `tests/keyboard.py`), in a Wayland session without a screen. `cargo test` leaves all of
-  these out, so run both before each commit, as the CI does.
+  these out, so run it too before each commit, as the CI does.
+- `tests/commands.sh`: the commands where there is no screen, with and without a D-Bus session, and one for an Apertiph that is open.
 - In a Wayland session on a test machine (it types into the session):
   `tests/make-pictures.sh DIR`, then `tests/screenshots.sh target/release/apertiph DIR OUT` takes a
   screenshot of every viewer screen; `tests/library-shots.sh target/release/apertiph DIR OUT` goes

@@ -4,8 +4,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-use crate::fsx::Moved;
-use crate::sidecars;
+use apertiph_core::fsx::Moved;
+use apertiph_core::sidecars;
 use undo::Step;
 
 /// As long as the window may stand still without anybody taking it for stuck.
@@ -127,8 +127,10 @@ impl Organiser {
     /// Gives pictures the ending their contents call for (`folder::repaired_name`); Undo puts the
     /// old names back.
     pub(super) fn repair_names(self: &Rc<Self>, paths: Vec<PathBuf>) {
-        let plan: Vec<(PathBuf, PathBuf)> =
-            paths.into_iter().filter_map(|p| crate::folder::repaired_name(&p).map(|to| (p, to))).collect();
+        let plan: Vec<(PathBuf, PathBuf)> = paths
+            .into_iter()
+            .filter_map(|p| apertiph_core::folder::repaired_name(&p).map(|to| (p, to)))
+            .collect();
         self.rename_files(plan, |o, batch| {
             let text = match (batch.errors.first(), batch.done()) {
                 (Some(e), 0) => t!("files.couldnt_repair", error = e),

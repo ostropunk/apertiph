@@ -50,7 +50,7 @@ if [ "$1" = --one ]; then
     exit
 fi
 
-APERTIPH_TESTS=$PWD/$(cargo test --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p' | head -1)
+APERTIPH_TESTS=$PWD/$(cargo test -p apertiph --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p' | head -1)
 [ -x "$APERTIPH_TESTS" ]
 export APERTIPH_TESTS
 tests=$("$APERTIPH_TESTS" --list | sed -n 's/: test$//p' | grep -E "${1:-.}" || true)

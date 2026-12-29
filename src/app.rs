@@ -8,12 +8,12 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::contract::cli::{self, Request};
 use crate::contract::{dbus, style};
-use crate::library::add_to_album::{AlbumChoice, Outcome};
-use crate::library::{self, backup};
 use crate::window::{Reply, Window};
 use crate::{APP_ID, keys, organise};
+use apertiph_core::cli::{self, Request};
+use apertiph_core::commands::{self, Answer};
+use apertiph_core::library::add_to_album::{AlbumChoice, Outcome};
 
 /// One Apertiph per session: a second `apertiph` hands its command line to the first and waits for
 /// its answer (and exit status). The window is made when something needs it.
@@ -23,10 +23,19 @@ struct App {
     exported: RefCell<Option<dbus::Exported>>,
     /// The exit status of a command line run in this process (GApplication's own is 0 once the
     /// main loop ran).
-    status: Cell<i32>,
+    status: Cell<u8>,
 }
 
 impl App {
+    fn new(app: &adw::Application) -> Rc<App> {
+        Rc::new(App {
+            app: app.clone(),
+            window: RefCell::default(),
+            exported: RefCell::default(),
+            status: Cell::new(0),
+        })
+    }
+
     /// The window there is; not one that was closed while Apertiph still has something to do, which has no
     /// application any more. (One only hidden until its work is done has.)
     fn open_window(&self) -> Option<Rc<Window>> {
@@ -65,7 +74,7 @@ impl App {
         // No album named: it's asked in the window.
         let plan = match &request {
             Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
-            Request::ListBackups => return reply(Ok((backup::list_text(&library::default_path()), 0))),
+            Request::ListBackups => return reply(commands::run(request)),
             Request::Restore(name) => return self.restore(name.clone(), reply),
             Request::AddToAlbum(plan) if plan.album != AlbumChoice::Ask => plan.clone(),
             _ => return self.window().handle(request, reply),
@@ -85,7 +94,7 @@ impl App {
                     w.present();
                     w.organiser.settle(plan, outcome, Some(reply));
                 }
-                _ => reply(organise::answer(&plan, outcome)),
+                _ => reply(commands::answer_to_adding(&plan, outcome)),
             }
             drop(guard);
         });
@@ -93,28 +102,19 @@ impl App {
 
     /// Export or import, without a window; an open window catches up after an import.
     fn transfer(self: &Rc<Self>, request: Request, reply: Reply) {
-        use crate::library::transfer;
         let guard = self.app.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let importing = matches!(request, Request::Import(_));
-            let r = gio::spawn_blocking(move || match request {
-                Request::Export(to) => {
-                    transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
-                }
-                Request::Import(from) => {
-                    transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
-                }
-                _ => unreachable!(),
-            })
-            .await
-            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
-            if importing && r.is_ok() {
+            let answer = gio::spawn_blocking(move || commands::run(request))
+                .await
+                .unwrap_or_else(|_| Err(t!("error.stumbled")));
+            if importing && answer.is_ok() {
                 if let Some(w) = weak.upgrade().and_then(|a| a.open_window()) {
                     w.organiser.marks_changed();
                 }
             }
-            reply(r.map(|t| (t, 0)).map_err(|e| e.to_string()));
+            reply(answer);
             drop(guard);
         });
     }
@@ -124,8 +124,9 @@ impl App {
         let guard = self.app.hold();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let work = move || backup::restore(&library::default_path(), &name).map_err(|e| e.to_string());
-            let done = gio::spawn_blocking(work).await.unwrap_or_else(|_| Err(t!("error.stumbled")));
+            let done = gio::spawn_blocking(move || commands::restore_library(&name))
+                .await
+                .unwrap_or_else(|_| Err(t!("error.stumbled")));
             let window = weak.upgrade().and_then(|a| a.open_window());
             if let (Ok(done), Some(w)) = (&done, window) {
                 w.organiser.library_replaced(done);
@@ -151,42 +152,21 @@ impl App {
 
     /// A command line, from this process or a second `apertiph`.
     fn command_line(self: &Rc<Self>, cmdline: &gio::ApplicationCommandLine) -> glib::ExitCode {
-        let args: Vec<String> =
-            cmdline.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        let cwd = cmdline.cwd().unwrap_or_else(|| PathBuf::from("/"));
-        let request = match cli::parse(&args, &cwd) {
-            Ok(r) => r,
-            Err(e) => {
-                // (Only the first `apertiph` checks its command line: this one was checked there.)
-                let (text, code) = (e.render().to_string(), e.exit_code());
-                if code == 0 {
-                    cmdline.print_literal(&text)
-                } else {
-                    cmdline.printerr_literal(&text)
-                }
+        let request = match parse(cmdline) {
+            Ok(request) => request,
+            Err(code) => {
                 self.status.set(code);
-                return glib::ExitCode::from(code as u8);
+                return glib::ExitCode::from(code);
             }
         };
         // The answer may come at once or later (after a question): `answered` says which.
-        let answered: Rc<Cell<Option<i32>>> = Rc::default();
+        let answered: Rc<Cell<Option<u8>>> = Rc::default();
         let (cl, ans, weak) = (cmdline.clone(), answered.clone(), Rc::downgrade(self));
         self.handle(
             request,
             Box::new(move |r| {
-                let code = match r {
-                    Ok((text, _)) => {
-                        if !text.is_empty() {
-                            cl.print_literal(&format!("{text}\n"));
-                        }
-                        0
-                    }
-                    Err(e) => {
-                        cl.printerr_literal(&t!("cli.error_line", error = e));
-                        1
-                    }
-                };
-                cl.set_exit_code(glib::ExitCode::from(code as u8));
+                let code = tell(&cl, r);
+                cl.set_exit_code(glib::ExitCode::from(code));
                 cl.done();
                 ans.set(Some(code));
                 if let Some(a) = weak.upgrade() {
@@ -194,7 +174,55 @@ impl App {
                 }
             }),
         );
-        glib::ExitCode::from(answered.get().unwrap_or(0) as u8)
+        glib::ExitCode::from(answered.get().unwrap_or(0))
+    }
+}
+
+/// Says why Apertiph doesn't start, when what the user had in Snaps couldn't be copied: in the terminal,
+/// and in a window if it was to open one.
+pub fn tell_failure(error: &std::io::Error, with_window: bool) {
+    let (title, body) = (t!("from_snaps.failed_title"), t!("from_snaps.failed_body", error = error));
+    eprintln!("{title}: {body}");
+    if !with_window || adw::init().is_err() {
+        return;
+    }
+    let dialog = adw::AlertDialog::new(Some(&title), Some(&body));
+    dialog.add_response("close", &t!("from_snaps.close"));
+    let main_loop = glib::MainLoop::new(None, false);
+    let ends = main_loop.clone();
+    dialog.choose(None::<&gtk::Widget>, None::<&gio::Cancellable>, move |_| ends.quit());
+    main_loop.run();
+}
+
+/// The request of a command line. One that is wrong, or only asks for help, is answered here: Err is the
+/// exit status. (Only the first `apertiph` checks its command line: this one was checked there.)
+pub fn parse(cmdline: &gio::ApplicationCommandLine) -> Result<Request, u8> {
+    let args: Vec<String> = cmdline.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let cwd = cmdline.cwd().unwrap_or_else(|| PathBuf::from("/"));
+    cli::parse(&args, &cwd).map_err(|e| {
+        let (text, code) = (e.render().to_string(), e.exit_code());
+        if code == 0 {
+            cmdline.print_literal(&text)
+        } else {
+            cmdline.printerr_literal(&text)
+        }
+        code as u8
+    })
+}
+
+/// Writes the answer in the terminal that asked, and gives the exit status.
+pub fn tell(cmdline: &gio::ApplicationCommandLine, answer: Answer) -> u8 {
+    match answer {
+        Ok((text, _)) => {
+            if !text.is_empty() {
+                cmdline.print_literal(&format!("{text}\n"));
+            }
+            0
+        }
+        Err(e) => {
+            cmdline.printerr_literal(&t!("cli.error_line", error = e));
+            1
+        }
     }
 }
 
@@ -205,12 +233,7 @@ pub fn run(args: &[String]) -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    let state = Rc::new(App {
-        app: app.clone(),
-        window: RefCell::default(),
-        exported: RefCell::default(),
-        status: Cell::new(0),
-    });
+    let state = App::new(&app);
     {
         let weak = Rc::downgrade(&state);
         app.connect_startup(move |app| {
@@ -238,7 +261,7 @@ pub fn run(args: &[String]) -> glib::ExitCode {
         });
     }
     let code = app.run_with_args(args);
-    if state.status.get() != 0 { glib::ExitCode::from(state.status.get() as u8) } else { code }
+    if state.status.get() != 0 { glib::ExitCode::from(state.status.get()) } else { code }
 }
 
 /// Needs a display and a home of its own: tests/grid.sh gives it both.
@@ -248,15 +271,10 @@ mod tests {
 
     use super::*;
     use crate::testutil::{TempDir, find, in_a_window};
+    use apertiph_core::library::{self, backup};
 
     fn start(app: &adw::Application) -> Rc<App> {
-        let state = App {
-            app: app.clone(),
-            window: RefCell::default(),
-            exported: RefCell::default(),
-            status: Cell::new(0),
-        };
-        let a = Rc::new(state);
+        let a = App::new(app);
         a.window().present();
         a
     }
@@ -291,7 +309,7 @@ mod tests {
             button.emit_clicked();
         }
 
-        async fn ask(self: &Rc<Self>, request: Request) -> Result<(String, usize), String> {
+        async fn ask(self: &Rc<Self>, request: Request) -> Answer {
             let (tx, rx) = async_channel::bounded(1);
             self.handle(request, Box::new(move |r| drop(tx.send_blocking(r))));
             rx.recv().await.unwrap()

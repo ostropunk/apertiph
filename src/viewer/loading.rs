@@ -6,9 +6,9 @@
 use image::RgbaImage;
 
 use super::*;
-use crate::edits::Edits;
 use crate::fitted::{Pixels, screen_size};
-use crate::library::SavedEdits;
+use apertiph_core::edits::Edits;
+use apertiph_core::library::SavedEdits;
 
 /// The picture with its quick edits, if it has any; whether it does, and what to say about them.
 /// Edits that can't be read or don't fit are left out, and that is said; ones that can't be drawn

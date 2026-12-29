@@ -2,50 +2,35 @@
 //! application runs (`app`). How the code is laid out: docs/specs.md, "The code".
 
 #[macro_use]
-mod lang;
+extern crate apertiph_core;
+
 mod app;
 mod canvas;
-mod colour_profile;
 mod contract;
-mod decode;
 mod editor;
-mod edits;
 mod fitted;
-mod folder;
-mod from_snaps;
-mod fsx;
 mod grid;
-mod heif;
-mod info;
 mod keys;
-mod library;
-mod names;
+#[cfg(test)]
+mod lang_tests;
 mod organise;
-mod places;
-mod raw;
-mod scanner;
-mod settings;
-mod sidecars;
 #[cfg(test)]
 mod testutil;
-mod thumbs;
-mod turn;
-mod turn_log;
 mod ui;
 mod viewer;
 mod window;
-mod xmp;
-mod zoom;
+mod without_screen;
 
 use std::path::PathBuf;
 
 use gtk::glib;
 
-use crate::contract::cli;
+use apertiph_core::{cli, from_snaps, lang};
 
 pub const APP_ID: &str = "io.github.ostropunk.Apertiph";
 
 fn main() -> glib::ExitCode {
+    lang::use_system_locale();
     let args: Vec<String> = std::env::args().collect();
     // Started by D-Bus (the .service file): GApplication's own flag, no command line of ours.
     let service = args.iter().any(|a| a == "--gapplication-service");
@@ -72,8 +57,12 @@ fn main() -> glib::ExitCode {
         }
     }
     if let Err(e) = brought {
-        from_snaps::tell_failure(&e, with_window);
+        app::tell_failure(&e, with_window);
         return glib::ExitCode::FAILURE;
+    }
+    // A command needs a screen only if Apertiph has to ask something. (Another that is running gets it.)
+    if !with_window && !without_screen::is_another_running() && gtk::init().is_err() {
+        return without_screen::run(&args);
     }
     app::run(&args)
 }

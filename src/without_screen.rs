@@ -1,0 +1,38 @@
+//! The commands where there is no screen, as over ssh or in a timer: the core carries them out, and GTK
+//! isn't started. It is still one Apertiph per session, so that no window opens the library while a
+//! backup takes its place.
+
+use apertiph_core::commands;
+use gtk::gio::prelude::*;
+use gtk::{gio, glib};
+
+use crate::APP_ID;
+use crate::app::{parse, tell};
+
+/// Whether an Apertiph is running in this session, which then gets the command. (GApplication would find
+/// out too, but only after GTK was tried, which takes much longer than this question.)
+pub fn is_another_running() -> bool {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return false };
+    let answer = bus.call_sync(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        Some(&(APP_ID,).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    );
+    answer.ok().and_then(|a| a.get::<(bool,)>()).is_some_and(|(is_running,)| is_running)
+}
+
+/// Runs this command line (already checked), and those of others that come meanwhile.
+pub fn run(args: &[String]) -> glib::ExitCode {
+    let app = gio::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
+    app.connect_command_line(|_, cmdline| {
+        let code = parse(cmdline).map_or_else(|code| code, |request| tell(cmdline, commands::run(request)));
+        glib::ExitCode::from(code)
+    });
+    app.run_with_args(args)
+}

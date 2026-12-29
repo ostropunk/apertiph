@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gtk::{gio, glib, prelude::*};
 
-use crate::contract::cli::{Request, Show};
-use crate::library::add_to_album::Plan;
+use apertiph_core::cli::{Request, Show};
+use apertiph_core::library::add_to_album::Plan;
 
 pub const PATH: &str = "/io/github/ostropunk/Apertiph";
 pub const INTERFACE: &str = "io.github.ostropunk.Apertiph";

@@ -86,14 +86,28 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "apertiph"
 version = "0.1.0"
 dependencies = [
+ "apertiph-core",
  "async-channel",
- "clap",
  "gio",
  "glib-build-tools",
  "gtk4",
  "image",
- "kamadak-exif",
  "libadwaita",
+ "libc",
+ "librsvg-rebind",
+ "rusqlite",
+]
+
+[[package]]
+name = "apertiph-core"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cairo-rs",
+ "clap",
+ "glib",
+ "image",
+ "kamadak-exif",
  "libc",
  "libheif-rs",
  "librsvg-rebind",

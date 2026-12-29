@@ -157,7 +157,7 @@ fn window_edit_kept_edits_follow_a_turn_but_not_a_change() {
 /// Save a Copy of a picture with more colours than sRGB: right without a profile.
 #[test]
 fn window_edit_copy_of_wide_colours_looks_right() {
-    use crate::colour_profile::tests::{is_near, wide_pictures};
+    use crate::testutil::{is_near, wide_pictures};
     let folder = TempDir::new("edit-colours");
     let path = folder.path().canonicalize().unwrap();
     in_a_window(async move |app| {

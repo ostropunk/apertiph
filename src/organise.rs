@@ -26,32 +26,23 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use rusqlite::Connection;
 
-use crate::fsx::{self, name_of};
-use crate::library;
-use crate::library::add_to_album::{self, AlbumChoice, Outcome, Plan};
-use crate::turn_log::{TurnLog, Turns};
 use crate::ui;
+use apertiph_core::commands::{self, Answer, answer_to_adding};
+use apertiph_core::fsx::{self, name_of};
+use apertiph_core::library;
+use apertiph_core::library::add_to_album::{self, AlbumChoice, Outcome, Plan};
+use apertiph_core::turn_log::{TurnLog, Turns};
 
 pub use editing::can_edit;
 
 /// Told how putting pictures into an album ended: what to say, or why it didn't happen.
-pub type AddDone = Box<dyn FnOnce(Result<(String, usize), String>)>;
+pub type AddDone = Box<dyn FnOnce(Answer)>;
 
 /// Runs `plan` off the main thread, on a connection of its own. Errors are sentences for the user.
 pub async fn run_off_thread(plan: Plan) -> Result<Outcome, String> {
-    gio::spawn_blocking(move || add_to_album::run_in_default_library(&plan).map_err(|e| e.to_string()))
+    gio::spawn_blocking(move || commands::add_to_album(&plan))
         .await
         .unwrap_or_else(|_| Err(t!("error.stumbled")))
-}
-
-/// The answer to give for an outcome: what was done, and how many pictures were added.
-pub fn answer(plan: &Plan, outcome: Result<Outcome, String>) -> Result<(String, usize), String> {
-    match outcome? {
-        Outcome::Done { album, added, .. } => {
-            Ok((add_to_album::done_text(&album, added, plan.files.len()), added))
-        }
-        Outcome::Temporary(_) => Err(t!("albums.has_to_ask")),
-    }
 }
 
 /// What changed, for the pages to catch up.
@@ -143,7 +134,7 @@ pub fn picture_menu(what: MenuFor, albums: &[library::ListedAlbum]) -> gio::Menu
         return menu;
     }
     let files = gio::Menu::new();
-    if crate::settings::share_command().is_some() {
+    if apertiph_core::settings::share_command().is_some() {
         files.append(Some(&t!("menu.send_to")), Some("pic.send-to"));
     }
     files.append(Some(&tn!("menu.copy_to", n)), Some("pic.copy-to"));
@@ -197,7 +188,7 @@ pub const LOOKED_AT: usize = 200;
 
 /// Whether any of these pictures lacks its file ending (the first `LOOKED_AT` looked at).
 pub fn any_misnamed(paths: &[PathBuf]) -> bool {
-    paths.iter().take(LOOKED_AT).any(|p| crate::folder::repaired_name(p).is_some())
+    paths.iter().take(LOOKED_AT).any(|p| apertiph_core::folder::repaired_name(p).is_some())
 }
 
 /// The menu's Open items, for both pages' menus.
@@ -510,7 +501,7 @@ impl Organiser {
         with_files("edit", Box::new(|o, t| o.edit(t)));
         // Undo needs no picture chosen: it takes back the latest change.
         group.add_action(&ui::action_once("undo", self, |o| o.undo_last()));
-        if crate::settings::share_command().is_none() {
+        if apertiph_core::settings::share_command().is_none() {
             ui::enable(&group, "send-to", false);
         }
         group
@@ -538,7 +529,7 @@ impl Organiser {
                 self.changed(Change::Marks);
                 if done.is_none() && !new.is_empty() {
                     let step = undo::Step::IntoAlbum { album: *album_id, paths: new.clone(), made: *made };
-                    if let Ok((text, _)) = answer(&plan, outcome) {
+                    if let Ok((text, _)) = answer_to_adding(&plan, outcome) {
                         self.tell_done(&text, step);
                     }
                     return;
@@ -546,7 +537,7 @@ impl Organiser {
             }
             Err(_) => {}
         }
-        match (done, answer(&plan, outcome)) {
+        match (done, answer_to_adding(&plan, outcome)) {
             (Some(d), r) => d(r),
             (None, Ok((text, _)) | Err(text)) => self.tell(&text),
         }

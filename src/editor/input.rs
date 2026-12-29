@@ -2,7 +2,7 @@
 //! sizes it by a handle; the arrows do the last two as well.
 
 use super::*;
-use crate::edits::{even, inside};
+use apertiph_core::edits::{even, inside};
 
 /// How near a handle counts as on it, on screen.
 const NEAR: f64 = 12.0;

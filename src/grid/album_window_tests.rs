@@ -3,8 +3,8 @@
 
 use super::window_tests::{Opened, with_the_grid};
 use super::*;
-use crate::library::add_to_album::Plan;
 use crate::testutil::{TempDir, find};
+use apertiph_core::library::add_to_album::Plan;
 
 fn picture(path: &Path, seed: u8) {
     image::RgbImage::from_pixel(30, 20, image::Rgb([seed, 9, 9])).save(path).unwrap();
@@ -42,7 +42,7 @@ impl Opened {
     }
 
     fn names(&self) -> Vec<String> {
-        self.view.shown_pictures().0.iter().map(|p| crate::fsx::name_of(p)).collect()
+        self.view.shown_pictures().0.iter().map(|p| apertiph_core::fsx::name_of(p)).collect()
     }
 
     /// Until the scanner has found what another program did.
@@ -92,7 +92,7 @@ fn window_albums_follow_a_file_outside_the_library() {
         assert_eq!(under[0], t!("cell.missing"));
         let opened: Rc<RefCell<Vec<String>>> = Rc::default();
         let log = opened.clone();
-        view.connect_open(move |files, i| log.borrow_mut().push(crate::fsx::name_of(&files[i])));
+        view.connect_open(move |files, i| log.borrow_mut().push(apertiph_core::fsx::name_of(&files[i])));
         view.grid.emit_by_name::<()>("activate", &[&0u32]);
         o.a_moment().await;
         assert!(o.shows(&t!("albums.missing_one", name = "away.png")) && opened.borrow().is_empty());

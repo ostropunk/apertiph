@@ -36,11 +36,12 @@ use gtk::{gdk, gio, glib};
 use image::RgbaImage;
 use rusqlite::Connection;
 
-use crate::library::{self, FolderNode, Picture, View};
 use crate::organise::{self, Change, Organiser};
-use crate::scanner::{Command, Event, Scanner};
-use crate::turn_log::{TurnLog, Turns};
-use crate::{thumbs, ui};
+use crate::ui;
+use apertiph_core::library::{self, FolderNode, Picture, View};
+use apertiph_core::scanner::{Command, Event, Scanner};
+use apertiph_core::thumbs;
+use apertiph_core::turn_log::{TurnLog, Turns};
 
 /// What the ☰ menu is made for.
 #[derive(Default, PartialEq)]
@@ -204,7 +205,7 @@ impl LibraryView {
             many,
             narrow,
         } = build::widgets();
-        let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
+        let tab = apertiph_core::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
         tabs.set_visible_child_name(tab.key());
         side_page.set_title(&tab.title());
 
@@ -234,7 +235,7 @@ impl LibraryView {
             target: RefCell::default(),
             watch: focus::Watch::default(),
             current: RefCell::new((View::All, t!("place.all"))),
-            sort: Cell::new(crate::settings::sort()),
+            sort: Cell::new(apertiph_core::settings::sort()),
             pic_actions: RefCell::default(),
             rebuilding: Cell::new(false),
             loader,
@@ -523,7 +524,7 @@ impl LibraryView {
             *self.current.borrow_mut() = last;
         }
         self.side_page.set_title(&tab.title());
-        crate::settings::set_tab(tab.key());
+        apertiph_core::settings::set_tab(tab.key());
         self.refresh();
     }
 
@@ -535,7 +536,7 @@ impl LibraryView {
             self.last_view.borrow_mut().insert(old, self.current.borrow().clone());
             self.tabs.set_visible_child_name(tab.key());
             self.side_page.set_title(&tab.title());
-            crate::settings::set_tab(tab.key());
+            apertiph_core::settings::set_tab(tab.key());
         }
         self.go_to_place(view, label);
         self.refresh();
@@ -619,7 +620,7 @@ impl LibraryView {
             .iter()
             .map(|c| Tile {
                 path: c.path.clone(),
-                name: crate::fsx::name_of(&c.path),
+                name: apertiph_core::fsx::name_of(&c.path),
                 total: c.total(),
                 own: c.count > 0,
                 below: !c.children.is_empty(),

@@ -1,7 +1,7 @@
 //! Turning files for good (see `turn`), off the main thread, with a toast that can undo it.
 
 use super::*;
-use crate::{thumbs, turn};
+use apertiph_core::{thumbs, turn};
 
 /// How a file was turned, its fingerprint before and after, and its turns after that.
 type Turned = Result<(turn::How, (String, String), Turns), turn::Error>;

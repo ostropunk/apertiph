@@ -7,7 +7,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::{edits, settings};
+use apertiph_core::{edits, settings};
 use editing::WithEdits;
 
 /// The pictures as a hub takes them: file: URIs, one a line.

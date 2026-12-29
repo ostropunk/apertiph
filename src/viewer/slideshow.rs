@@ -7,7 +7,7 @@ pub fn slideshow_menu() -> gio::Menu {
     let section = gio::Menu::new();
     section.append(Some(&t!("slideshow.menu")), Some("win.slideshow"));
     let every = gio::Menu::new();
-    for &secs in crate::settings::INTERVALS {
+    for &secs in apertiph_core::settings::INTERVALS {
         let item = gio::MenuItem::new(Some(&tn!("slideshow.seconds", secs)), None);
         item.set_action_and_target_value(Some("win.slideshow-interval"), Some(&secs.to_variant()));
         every.append_item(&item);

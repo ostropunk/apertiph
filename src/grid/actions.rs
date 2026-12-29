@@ -1,7 +1,7 @@
 //! The library page's own actions (`library.…`): add and remove folders, select all.
 
 use super::*;
-use crate::library::transfer;
+use apertiph_core::commands;
 
 /// What a folder menu item does with the folder and its pictures.
 type FolderFn = fn(&Rc<LibraryView>, &Path, Vec<PathBuf>);
@@ -82,7 +82,7 @@ impl LibraryView {
         add("import-pictures", |v| v.organiser.import_dialog());
         // The settings in the ☰ menu. Sidecars: ratings and tags also next to the pictures, for
         // other programs.
-        use crate::settings as s;
+        use apertiph_core::settings as s;
         group.add_action(&ui::switch_action("sidecars", s::sidecars(), s::set_sidecars));
         group.add_action(&ui::switch_action("import-move", s::import_move(), s::set_import_move));
         group.add_action(&ui::switch_action("places-online", s::places_online(), s::set_places_online));
@@ -134,7 +134,7 @@ impl LibraryView {
     pub(super) fn set_sort(&self, sort: library::Sort) {
         if sort != self.sort.get() {
             self.sort.set(sort);
-            crate::settings::set_sort(sort);
+            apertiph_core::settings::set_sort(sort);
             self.show_pictures();
         }
     }
@@ -195,11 +195,9 @@ impl LibraryView {
 
     pub fn export_library(self: &Rc<Self>, to: PathBuf) {
         self.organiser.run_to_end(|organiser| async move {
-            let r = gio::spawn_blocking(move || {
-                transfer::in_default_library(|c| transfer::export(c, &to)).map(|e| e.text(&to))
-            })
-            .await
-            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
+            let r = gio::spawn_blocking(move || commands::export_library(&to))
+                .await
+                .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
                 Ok(text) => organiser.tell(&text),
                 Err(e) => organiser.tell(&t!("transfer.couldnt_export", error = e)),
@@ -226,11 +224,9 @@ impl LibraryView {
 
     fn import_library(self: &Rc<Self>, from: PathBuf) {
         self.organiser.run_to_end(|organiser| async move {
-            let r = gio::spawn_blocking(move || {
-                transfer::in_default_library(|c| transfer::import(c, &from)).map(|i| i.text())
-            })
-            .await
-            .unwrap_or_else(|_| Ok(t!("error.stumbled")));
+            let r = gio::spawn_blocking(move || commands::import_library(&from))
+                .await
+                .unwrap_or_else(|_| Ok(t!("error.stumbled")));
             match r {
                 Ok(text) => {
                     organiser.tell(&text);

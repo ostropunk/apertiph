@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::edits;
-use crate::names::{self, Facts, Given};
+use apertiph_core::edits;
+use apertiph_core::names::{self, Facts, Given};
 use editing::WithEdits;
 use files::{Batch, batch_text};
 use undo::Step;
@@ -145,7 +145,7 @@ fn pictures_under(dir: &Path) -> Vec<PathBuf> {
             }
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(p),
-                Ok(_) if p.is_file() && crate::folder::is_picture(&p) => out.push(p),
+                Ok(_) if p.is_file() && apertiph_core::folder::is_picture(&p) => out.push(p),
                 _ => {}
             }
         }
@@ -167,15 +167,15 @@ fn card() -> Option<PathBuf> {
 /// The pictures' facts, their places looked up (offline, or online when chosen).
 fn read_facts(paths: Vec<PathBuf>) -> Vec<(PathBuf, Facts)> {
     let conn = library::open(&library::default_path()).ok();
-    let online = crate::settings::places_online(); // once, not once a picture
+    let online = apertiph_core::settings::places_online(); // once, not once a picture
     paths
         .into_iter()
         .map(|p| {
             let mut f = names::facts(&p);
             if let Some((lat, lon)) = f.position {
                 f.place = match &conn {
-                    Some(c) => crate::places::place(c, lat, lon, online),
-                    None => crate::places::nearest(lat, lon),
+                    Some(c) => apertiph_core::places::place(c, lat, lon, online),
+                    None => apertiph_core::places::nearest(lat, lon),
                 };
             }
             (p, f)
@@ -268,7 +268,7 @@ impl Organiser {
         let moving = adw::SwitchRow::builder()
             .title(t!("names.move"))
             .subtitle(t!("names.move_sub"))
-            .active(crate::settings::import_move())
+            .active(apertiph_core::settings::import_move())
             .build();
         let size = adw::ComboRow::builder()
             .title(t!("names.size"))
@@ -281,7 +281,9 @@ impl Organiser {
                     .map(String::as_str)
                     .collect::<Vec<_>>(),
             ))
-            .selected(SIZES.iter().position(|&s| s == crate::settings::export_size()).unwrap_or(0) as u32)
+            .selected(
+                SIZES.iter().position(|&s| s == apertiph_core::settings::export_size()).unwrap_or(0) as u32
+            )
             .build();
         match &job {
             Job::Rename(_) => {}
@@ -306,9 +308,13 @@ impl Organiser {
             Job::Rename(p) if p.len() == 1 => {
                 p[0].file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             }
-            Job::Rename(_) => crate::settings::pattern("rename").unwrap_or_else(|| "{date}_{n}".into()),
-            Job::Export(_) => crate::settings::pattern("export").unwrap_or_else(|| "{name}".into()),
-            Job::Import => crate::settings::pattern("import").unwrap_or_else(|| "{date:%Y}/{name}".into()),
+            Job::Rename(_) => {
+                apertiph_core::settings::pattern("rename").unwrap_or_else(|| "{date}_{n}".into())
+            }
+            Job::Export(_) => apertiph_core::settings::pattern("export").unwrap_or_else(|| "{name}".into()),
+            Job::Import => {
+                apertiph_core::settings::pattern("import").unwrap_or_else(|| "{date:%Y}/{name}".into())
+            }
         };
         let name_group = adw::PreferencesGroup::builder()
             .title(t!("names.name"))
@@ -495,7 +501,7 @@ impl Organiser {
             }
         }
         if let Job::Export(_) = job {
-            if let Some(dir) = crate::settings::export_folder().filter(|d| d.is_dir()) {
+            if let Some(dir) = apertiph_core::settings::export_folder().filter(|d| d.is_dir()) {
                 n.set_folder(dir);
             }
         }
@@ -519,21 +525,21 @@ impl Organiser {
                 return;
             }
         }
-        crate::settings::set_pattern(n.job.key(), &n.pattern.text());
+        apertiph_core::settings::set_pattern(n.job.key(), &n.pattern.text());
         n.dialog.close();
         match n.job.clone() {
             Job::Rename(_) => self.rename_all(plan),
             Job::Export(_) => {
                 let size = SIZES[n.size.selected() as usize % SIZES.len()];
-                crate::settings::set_export_size(size);
+                apertiph_core::settings::set_export_size(size);
                 if let Some(dir) = n.folder.borrow().as_ref() {
-                    crate::settings::set_export_folder(dir);
+                    apertiph_core::settings::set_export_folder(dir);
                 }
                 self.export_all(plan, size, n.folder.borrow().clone().unwrap_or_default());
             }
             Job::Import => {
                 let moving = n.moving.is_active();
-                crate::settings::set_import_move(moving);
+                apertiph_core::settings::set_import_move(moving);
                 let album = library::clean_name(&n.album.text());
                 self.import_all(plan, moving, album);
             }
@@ -642,7 +648,7 @@ fn export_one(picture: &WithEdits, to: &Path, size: u32) -> Result<(), String> {
         None if size == 0 => return fsx::copy_new(&picture.path, to).map_err(|e| e.to_string()),
         Some(image) => image,
         None => {
-            let (mut image, colours) = crate::decode::decode_first(&picture.path)?;
+            let (mut image, colours) = apertiph_core::decode::decode_first(&picture.path)?;
             if let Some(colours) = colours {
                 colours.convert_to_srgb(&mut image);
             }
@@ -867,9 +873,10 @@ mod tests {
     /// file as it is keeps both.
     #[test]
     fn copies_of_wide_colours_look_right_without_a_profile() {
-        use crate::colour_profile::tests::{SRGB_RED_IN_P3, is_near, wide_pictures};
+        use crate::testutil::{SRGB_RED_IN_P3, is_near, wide_pictures};
         let d = TempDir::new("export-colours");
-        let pixel = |file: &Path| crate::decode::decode(file).unwrap().frames[0].image.get_pixel(5, 5).0;
+        let pixel =
+            |file: &Path| apertiph_core::decode::decode(file).unwrap().frames[0].image.get_pixel(5, 5).0;
         for path in wide_pictures(d.path()) {
             assert!(is_near(pixel(&path), SRGB_RED_IN_P3, 6), "{path:?}: {:?}", pixel(&path));
             let to = |name: &str| path.with_file_name(format!("{}-{name}", fsx::name_of(&path)));
@@ -884,7 +891,7 @@ mod tests {
                 (&without_edits(&path), 8, to("smaller.jpg")),
             ] {
                 export_one(picture, &copy, size).unwrap();
-                let decoded = crate::decode::decode(&copy).unwrap();
+                let decoded = apertiph_core::decode::decode(&copy).unwrap();
                 assert!(decoded.colours.is_none());
                 assert!(is_near(pixel(&copy), [255, 0, 0, 255], 8), "{copy:?}: {:?}", pixel(&copy));
             }

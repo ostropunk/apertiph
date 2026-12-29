@@ -3,7 +3,7 @@
 //! picture turns the file at once.
 
 use super::*;
-use crate::turn;
+use apertiph_core::turn;
 
 /// How long the keys rest before the file is turned.
 const SETTLE: Duration = Duration::from_millis(700);

@@ -26,11 +26,12 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::canvas::Canvas;
-use crate::fsx::name_of;
-use crate::info::Info;
 use crate::organise::{self, Change, Organiser};
-use crate::turn_log::{TurnLog, Turns};
-use crate::{decode, folder, info, keys, library, ui, zoom};
+use crate::{keys, ui};
+use apertiph_core::fsx::name_of;
+use apertiph_core::info::Info;
+use apertiph_core::turn_log::{TurnLog, Turns};
+use apertiph_core::{decode, folder, info, library, zoom};
 use rusqlite::Connection;
 
 /// A key pressed sooner than this after a slideshow went on was meant for the picture before.
@@ -334,7 +335,7 @@ impl Viewer {
         if !want_folder {
             let filter = gtk::FileFilter::new();
             filter.set_name(Some(&t!("library.pictures")));
-            for ext in folder::EXTENSIONS.iter().chain(crate::raw::EXTENSIONS) {
+            for ext in folder::EXTENSIONS.iter().chain(apertiph_core::raw::EXTENSIONS) {
                 filter.add_suffix(ext);
             }
             let filters = gio::ListStore::new::<gtk::FileFilter>();

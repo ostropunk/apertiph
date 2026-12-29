@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use image::{ImageBuffer, Rgba, RgbaImage};
 
-use crate::zoom;
+use apertiph_core::zoom;
 
 /// A picture is kept smaller only if that saves enough: to under this part of its width.
 const WORTH_FITTING: f64 = 0.75;

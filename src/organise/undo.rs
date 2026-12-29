@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::files::Batch;
 use super::*;
-use crate::fsx::Moved;
+use apertiph_core::fsx::Moved;
 
 /// The most changes kept.
 const KEEP: usize = 50;
@@ -551,7 +551,7 @@ mod tests {
             let less_patient = |c: &Connection| c.pragma_update(None, "busy_timeout", 10);
             o.writer.run(less_patient).await.unwrap();
             let rating = || library::marks(&o.conn, &path).unwrap().unwrap().rating;
-            let svg = crate::edits::Edits::new((8, 8)).to_svg(None);
+            let svg = apertiph_core::edits::Edits::new((8, 8)).to_svg(None);
             let edits = library::SavedEdits { svg, fingerprint: String::new() };
             library::set_rating(&other, std::slice::from_ref(&path), 4).unwrap();
             o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
@@ -623,7 +623,7 @@ mod tests {
 
             // Edits, others, and a turn: the first ones come back as they were, not turned.
             let hidden = |x: f64| {
-                use crate::edits::{Colour, Cover, Edits, Item, Rect};
+                use apertiph_core::edits::{Colour, Cover, Edits, Item, Rect};
                 let mut edits = Edits::new((30, 20));
                 let area = Rect { x, y: 0.0, w: 5.0, h: 5.0 };
                 edits.items.push(Item::Hide { area, cover: Cover::Solid(Colour::BLACK) });
@@ -676,10 +676,10 @@ mod tests {
             // Others are turned after it, which takes a while.
             let large: Vec<PathBuf> = (0..8).map(|i| folder.join(format!("large{i}.png"))).collect();
             large.iter().for_each(|p| image::RgbImage::new(2000, 1500).save(p).unwrap());
-            let mut edits = crate::edits::Edits::new((8, 8));
-            let area = crate::edits::Rect { x: 0.0, y: 0.0, w: 2.0, h: 2.0 };
-            let cover = crate::edits::Cover::Solid(crate::edits::Colour::BLACK);
-            edits.items.push(crate::edits::Item::Hide { area, cover });
+            let mut edits = apertiph_core::edits::Edits::new((8, 8));
+            let area = apertiph_core::edits::Rect { x: 0.0, y: 0.0, w: 2.0, h: 2.0 };
+            let cover = apertiph_core::edits::Cover::Solid(apertiph_core::edits::Colour::BLACK);
+            edits.items.push(apertiph_core::edits::Item::Hide { area, cover });
             let fingerprint = library::whole_fingerprint_now(&path);
             let saved = library::SavedEdits { svg: edits.to_svg(None), fingerprint };
             o.keep_edits(&path, Some(saved), |is_kept| assert!(is_kept));
@@ -774,7 +774,7 @@ mod tests {
         let folder = home.parent().unwrap().join("Pictures");
         std::fs::create_dir(&folder).unwrap();
         let picture = folder.join("a.cr2");
-        let files = [picture.clone(), crate::xmp::sidecar(&picture)];
+        let files = [picture.clone(), apertiph_core::xmp::sidecar(&picture)];
         for file in &files {
             std::fs::write(file, "x").unwrap();
         }

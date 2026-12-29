@@ -2,9 +2,9 @@
 //! with its picture.
 
 use super::*;
-use crate::edits::{self, Edits};
-use crate::library::SavedEdits;
-use crate::turn::How;
+use apertiph_core::edits::{self, Edits};
+use apertiph_core::library::SavedEdits;
+use apertiph_core::turn::How;
 
 type EditFn = Box<dyn Fn(PathBuf)>;
 type Waiting = Box<dyn FnOnce()>;
@@ -35,7 +35,7 @@ impl WithEdits {
 
 /// Whether the edit page takes these: one picture, not an animated one.
 pub fn can_edit(paths: &[PathBuf]) -> bool {
-    matches!(paths, [p] if !crate::decode::is_animated(p))
+    matches!(paths, [p] if !apertiph_core::decode::is_animated(p))
 }
 
 impl Organiser {

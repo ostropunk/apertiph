@@ -21,7 +21,7 @@ impl Opened {
         for p in &paths {
             image::RgbImage::new(30, 20).save(p).unwrap();
         }
-        let db = crate::library::default_path();
+        let db = apertiph_core::library::default_path();
         let conn = Rc::new(library::open(&db).unwrap());
         library::add_root(&conn, folder).unwrap();
         let toasts = adw::ToastOverlay::new();
@@ -835,7 +835,7 @@ fn window_grid_thumbnail_made_before_a_turn_is_made_again() {
         // It is made, and waits to be put in the grid.
         std::thread::sleep(Duration::from_secs(1));
         let turn = || {
-            let how = crate::turn::turn_file(picture, 1);
+            let how = apertiph_core::turn::turn_file(picture, 1);
             thumbs::Cache::default().forget(picture);
             how.map(drop)
         };
@@ -857,8 +857,8 @@ fn window_grid_shows_quick_edits() {
         let (view, picture) = (&o.view, &o.paths[5]);
         let size = || view.thumbnail_size(picture);
         let cropped = |w, h| {
-            let mut edits = crate::edits::Edits::new((30, 20));
-            edits.set_crop(crate::edits::Area { x: 0, y: 0, w, h });
+            let mut edits = apertiph_core::edits::Edits::new((30, 20));
+            edits.set_crop(apertiph_core::edits::Area { x: 0, y: 0, w, h });
             let fingerprint = library::whole_fingerprint_now(picture);
             Some(library::SavedEdits { svg: edits.to_svg(None), fingerprint })
         };

@@ -8,8 +8,8 @@ use gtk::subclass::prelude::*;
 use gtk::{cairo, gdk, glib, graphene, gsk};
 use librsvg_rebind::{Handle, Rectangle, prelude::HandleExt};
 
-use crate::edits::Colour;
-use crate::zoom;
+use apertiph_core::edits::Colour;
+use apertiph_core::zoom;
 
 mod imp {
     use super::*;

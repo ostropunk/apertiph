@@ -11,3 +11,4 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: sh tests/grid.sh
+      - run: sh tests/commands.sh

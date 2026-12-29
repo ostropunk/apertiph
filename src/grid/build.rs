@@ -430,7 +430,7 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
         .halign(gtk::Align::Center)
         .build();
     if let Some(dir) = pictures_dir {
-        let name = crate::fsx::name_of(dir);
+        let name = apertiph_core::fsx::name_of(dir);
         let b = gtk::Button::builder()
             .label(t!("welcome.add", name = name))
             .action_name("library.add-pictures-dir")

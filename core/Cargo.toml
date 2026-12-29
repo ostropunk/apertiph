@@ -1,0 +1,36 @@
+[package]
+name = "apertiph-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What Apertiph does without a window: the library, picture files and the commands"
+publish = false
+
+[features]
+# What the tests of the window need too: helpers such as made-up pictures, and what `IS_TEST` in lib.rs says.
+# Never in the program itself.
+testing = []
+
+# No GTK here, so that the commands work without a screen.
+[dependencies]
+async-channel.workspace = true
+cairo = { package = "cairo-rs", version = "0.22" }
+clap = { version = "4", features = ["derive"] }
+glib = "0.22"
+image.workspace = true
+kamadak-exif = "0.6"
+libc.workspace = true
+libheif-rs = { version = "3", default-features = false, features = ["v1_17"] }
+librsvg-rebind.workspace = true
+md-5 = "0.11"
+moxcms = "0.7"
+notify = "9"
+png = "0.18"
+quick-xml = "0.41"
+rusqlite.workspace = true
+serde = { version = "1.0.225", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde", "std"] }
+turbojpeg = { version = "1.5", default-features = false, features = ["pkg-config"] }

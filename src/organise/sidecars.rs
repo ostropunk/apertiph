@@ -53,10 +53,10 @@ fn write_all(conn: &Connection, due: Due) -> Written {
 
 fn write_one(conn: &Connection, path: &Path, marks: &library::Marks, which: Sidecar) -> Result<(), String> {
     match which {
-        Sidecar::Marks => crate::xmp::write(path, marks.rating, &marks.tags),
+        Sidecar::Marks => apertiph_core::xmp::write(path, marks.rating, &marks.tags),
         Sidecar::Edits => {
             let edits = library::edits(conn, path).map_err(|e| e.to_string())?;
-            crate::edits::write_sidecar(path, edits.as_ref())
+            apertiph_core::edits::write_sidecar(path, edits.as_ref())
         }
     }
     .map_err(|e| e.to_string())
@@ -86,7 +86,7 @@ impl Organiser {
 
     /// The quick edits of the pictures at `paths` changed: so do their sidecars.
     pub(super) fn write_edits_sidecars(self: &Rc<Self>, paths: &[PathBuf], change: Option<undo::ChangeId>) {
-        if !crate::settings::sidecars() {
+        if !apertiph_core::settings::sidecars() {
             return;
         }
         let pictures = library::ids_of(&self.conn, paths).unwrap_or_default();
@@ -96,7 +96,7 @@ impl Organiser {
     /// Writes these sidecars, off the main thread; only a failure is told, with the Undo of the change
     /// they are written for.
     fn write_sidecars(self: &Rc<Self>, mut left: Due, change: Option<undo::ChangeId>) {
-        if left.is_empty() || !crate::settings::sidecars() {
+        if left.is_empty() || !apertiph_core::settings::sidecars() {
             return;
         }
         self.run_to_end(|o| async move {
@@ -162,12 +162,12 @@ mod tests {
         // The library doesn't know the new name yet: nothing is written at the old one.
         let written = writing.join().unwrap();
         assert_eq!((written.not_there, written.errors), (picture.clone(), vec![]));
-        assert!(!crate::xmp::sidecar(&a).exists());
+        assert!(!apertiph_core::xmp::sidecar(&a).exists());
 
         library::moved(&conn, &a, &b).unwrap();
         assert!(write_all(&conn, picture).not_there.is_empty());
-        let text = std::fs::read_to_string(crate::xmp::sidecar(&b)).unwrap();
+        let text = std::fs::read_to_string(apertiph_core::xmp::sidecar(&b)).unwrap();
         assert!(text.contains("xmp:Rating=\"5\"") || text.contains("<xmp:Rating>5<"), "{text}");
-        assert!(!crate::xmp::sidecar(&a).exists());
+        assert!(!apertiph_core::xmp::sidecar(&a).exists());
     }
 }

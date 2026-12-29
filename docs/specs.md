@@ -47,7 +47,10 @@ What Apertiph is built from. What it does is in [design.md](design.md).
 
 Three layers. The lower ones never use the higher ones.
 
-**1. The core, without GTK** (unit tests in `cargo test`):
+They are two packages: the core is `apertiph-core`, in `core/`, and the rest is `apertiph`, in `src/`. GTK isn't among
+the core's dependencies, so nothing in it can come to need a window or a screen.
+
+**1. The core, without GTK** (`core/src/`; unit tests in `cargo test`):
 
 | Where | What |
 |---|---|
@@ -62,10 +65,15 @@ Three layers. The lower ones never use the higher ones.
 | `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `sidecar` (the drawing as a file next to the picture); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
 | `turn_log.rs` | how far each file was turned while Apertiph runs, so that a picture read meanwhile is read again |
 | `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
+| `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
+| `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
+| `from_snaps.rs` | the first start after Snaps: copies its library (by SQLite's backup API, also while Snaps runs), backups, settings, style and languages, in a folder of its own first. If something can't be copied, Apertiph says so and doesn't start: it would make an empty library, and the copying wouldn't be done again. A library that is damaged or gone comes as it is, and Apertiph asks about it as always |
+| `cli.rs` | the command line, and the request that it makes |
+| `commands.rs` | what the commands do when they need no window: export, import, backups, restore, pictures into an album. The window does the same through these |
 | `settings.rs` | `settings.toml` |
-| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that the code's keys, English and each language agree |
+| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that each language agrees with English (`src/lang_tests.rs` tests that the code's keys do) |
 
-**2. The window** (GTK; checked by the VM tests):
+**2. The window** (`src/`, GTK; checked by the VM tests):
 
 | Where | What |
 |---|---|
@@ -75,20 +83,21 @@ Three layers. The lower ones never use the higher ones.
 | `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `animation`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
 | `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `cropping` (the Crop tool), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
 | `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the question about pictures that won't last, Find File), `damaged` (a damaged library, and going back to a backup), `files`, `naming` (the Rename, Import and Export dialog), `sidecars` (written after a change of marks, if chosen), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file), `work` (work on files goes on to its end when the window is closed) |
-| `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
-| `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, words for a screen reader, asking before something is taken away |
 | `keys.rs`, `keys/` | every key, in one table: bindings and the shortcuts window come from it; `held` (which presses are repeats of a key held down, and what those may not do) |
 | `canvas.rs` | the widget that draws the picture |
 
-**3. Starting, and the outside:**
+**3. Starting, and the outside** (`src/`):
 
 | Where | What |
 |---|---|
-| `main.rs` | checks the command line, then runs `app` |
-| `from_snaps.rs` | the first start after Snaps: copies its library (by SQLite's backup API, also while Snaps runs), backups, settings, style and languages, in a folder of its own first. If something can't be copied, Apertiph says so and doesn't start: it would make an empty library, and the copying wouldn't be done again. A library that is damaged or gone comes as it is, and Apertiph asks about it as always |
+| `main.rs` | checks the command line, then runs `app`, or `without_screen` |
 | `app.rs` | one Apertiph per session; requests from the command line and D-Bus; makes the window when needed |
-| `contract/` | `cli` (the command line), `dbus` (the interface), `style` (the user stylesheet) |
+| `without_screen.rs` | a command where there is no screen, and no Apertiph running to give it to: the core's `commands` carries it out, and GTK isn't started. It has Apertiph's name on D-Bus meanwhile, as always, so there is still one at a time |
+| `contract/` | `dbus` (the interface), `style` (the user stylesheet) |
+
+Test helpers that both packages use are in the core's `testutil.rs`, behind its feature `testing`. Only the window's
+tests turn that on (`[dev-dependencies]`), never the program.
 
 How the parts are written:
 

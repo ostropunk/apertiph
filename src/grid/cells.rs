@@ -1,7 +1,7 @@
 //! The grid's cells: a thumbnail and the file name; thumbnails asked for while a cell is shown.
 
 use super::*;
-use crate::fsx::name_of;
+use apertiph_core::fsx::name_of;
 
 fn small_icon(name: &str) -> gtk::Image {
     gtk::Image::builder().icon_name(name).pixel_size(12).build()

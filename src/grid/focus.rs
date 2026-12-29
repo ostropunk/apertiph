@@ -5,7 +5,7 @@
 
 use super::target::{ActionFor, Choice, InGrid, Listed};
 use super::*;
-use crate::fsx::name_of;
+use apertiph_core::fsx::name_of;
 
 /// GTK may move the focus until this many frames have begun after a change of the list.
 const FRAMES_TO_SETTLE: u32 = 3;

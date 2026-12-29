@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::editor::window_tests::open;
-use crate::edits::{Area, Colour, Cover, Edits, Item, Rect};
-use crate::library::SavedEdits;
 use crate::testutil::{TempDir, in_a_window};
+use apertiph_core::edits::{Area, Colour, Cover, Edits, Item, Rect};
+use apertiph_core::library::SavedEdits;
 
 const COVERED: image::Rgb<u8> = image::Rgb([0, 0, 0]);
 

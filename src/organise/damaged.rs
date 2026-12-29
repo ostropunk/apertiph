@@ -2,7 +2,7 @@
 //! follows when another library took the place of the one there was, also from the command line.
 
 use super::*;
-use crate::library::backup::{self, Replaced};
+use apertiph_core::library::backup::{self, Replaced};
 
 /// What is shown again in a new window: the viewer's pictures are the caller's to know.
 type Renew = Box<dyn Fn()>;

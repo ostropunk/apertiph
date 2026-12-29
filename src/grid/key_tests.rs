@@ -53,7 +53,7 @@ pub fn at_the_keys(test: impl AsyncFnOnce(AtTheKeys) + 'static) {
         for p in &paths {
             image::RgbImage::new(30, 20).save(p).unwrap();
         }
-        let conn = library::open(&crate::library::default_path()).unwrap();
+        let conn = library::open(&apertiph_core::library::default_path()).unwrap();
         library::add_root(&conn, &path).unwrap();
         crate::keys::bind_window_keys(app);
         let window = Window::new(app);

@@ -24,13 +24,16 @@ use image::RgbaImage;
 use rusqlite::Connection;
 
 use crate::canvas::{Canvas, Frame};
-use crate::colour_profile::ColourProfile;
-use crate::edits::{self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect};
 use crate::fitted::{fitted, screen_size};
-use crate::fsx::name_of;
-use crate::library::{self, SavedEdits};
 use crate::organise::{Change, Organiser};
-use crate::{decode, keys, ui};
+use crate::{keys, ui};
+use apertiph_core::colour_profile::ColourProfile;
+use apertiph_core::decode;
+use apertiph_core::edits::{
+    self, Area, Colour, Cover, CropShape, Edits, History, Item, Outline, Pen, Point, Rect,
+};
+use apertiph_core::fsx::name_of;
+use apertiph_core::library::{self, SavedEdits};
 use tools::{Style, Tool};
 
 /// The picture being edited.
