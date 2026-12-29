@@ -24,7 +24,7 @@ cp "$H"/pictures/* "$LASTING"
 
 # clean COMMAND…: with nothing of the user's session, so no screen either.
 clean() {
-    env -i PATH="$PATH" HOME="$H" XDG_RUNTIME_DIR="$H/run" LANG="${L:-C.UTF-8}" GIO_USE_VFS=local \
+    env -i PATH="$PATH" HOME="$H" XDG_RUNTIME_DIR="$H/run" LANG=C.UTF-8 LANGUAGE="$L" GIO_USE_VFS=local \
         timeout -k 5 30 "$@"
 }
 
@@ -51,6 +51,7 @@ for NO_BUS in '' 1; do
     with=${NO_BUS:+", no D-Bus"}
     rm -rf "$H/.local" "$H/marks.toml"
     expect "no backups yet$with" 0 . backups
+    L=sv expect "no backups yet, in Swedish$with" 0 'Inga s' backups
     # (The temporary folder isn't a lasting place for pictures, so they are refused there.)
     expect "a picture that won't last$with" 1 'has to ask' add-to-album Trip "$H/pictures/a.ppm"
     expect "into an album$with" 0 Trip add-to-album Trip "$LASTING/a.ppm" "$LASTING/b.ppm"
@@ -63,7 +64,7 @@ for NO_BUS in '' 1; do
     expect "no such backup$with" 1 nothing restore nothing
     expect "no such file$with" 1 . import "$H/nothing.toml"
     expect "which album: needs a window$with" 1 'no screen' add-to-album --choose "$LASTING/a.ppm"
-    L=sv_SE.UTF-8 expect "in Swedish$with" 1 'finns ingen sk' add-to-album --choose "$LASTING/a.ppm"
+    L=sv expect "in Swedish$with" 1 'finns ingen sk' add-to-album --choose "$LASTING/a.ppm"
 done
 
 # Apertiph is open on a (hidden) screen, and a command comes from a terminal that has none: the open one
