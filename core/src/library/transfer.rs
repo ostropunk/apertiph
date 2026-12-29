@@ -59,6 +59,9 @@ struct ExportedPicture {
     /// It lies outside the library's folders.
     #[serde(default, skip_serializing_if = "is_false")]
     outside: bool,
+    /// Apertiph put its file in the trash. Its albums then don't show it as missing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    trashed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     edits: Option<SavedEdits>,
 }
@@ -102,7 +105,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<ExportCounts, Error> {
     };
     // Every picture with a mark or quick edits, or in an album.
     let mut statement = conn.prepare(
-        "SELECT id, path, COALESCE(p.fingerprint, ''), rating, favourite, outside, e.svg, e.fingerprint
+        "SELECT id, path, COALESCE(p.fingerprint, ''), rating, favourite, outside, e.svg, e.fingerprint, trashed
          FROM pictures p LEFT JOIN edits e ON e.picture = p.id
          WHERE e.picture IS NOT NULL OR rating > 0 OR favourite
             OR EXISTS (SELECT 1 FROM picture_tags WHERE picture = p.id)
@@ -119,6 +122,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<ExportCounts, Error> {
             row.get(4)?,
             row.get(5)?,
             edits.map(|(svg, fingerprint)| SavedEdits { svg, fingerprint }),
+            row.get(8)?,
         ))
     })?;
     let mut tags_statement = conn.prepare(
@@ -126,7 +130,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<ExportCounts, Error> {
          ORDER BY t.name COLLATE NOCASE",
     )?;
     for row in rows {
-        let (id, path, fingerprint, rating, favourite, outside, edits) = row?;
+        let (id, path, fingerprint, rating, favourite, outside, edits, trashed) = row?;
         let tags = tags_statement.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         export_file.pictures.push(ExportedPicture {
             path,
@@ -135,6 +139,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<ExportCounts, Error> {
             favourite,
             tags,
             outside,
+            trashed,
             edits,
         });
     }
@@ -213,6 +218,14 @@ pub fn with_default_library<T>(action: impl FnOnce(&mut Connection) -> Result<T,
     action(&mut conn)
 }
 
+impl ExportedPicture {
+    /// The fingerprint to find the picture by where it has another path. None ("") for one in the trash: a file with
+    /// the same contents is then a copy that was kept, with marks of its own.
+    fn fingerprint_to_match(&self) -> &str {
+        if self.trashed { "" } else { &self.fingerprint }
+    }
+}
+
 /// The paths of the pictures that need an entry even where no scan looks: those in an album, and those that
 /// were outside the library's folders. Those whose files are here get their entries now, in the transaction
 /// that the rest of the import uses.
@@ -230,7 +243,7 @@ fn make_needed_entries<'c, 'f>(
     )?;
     let mut new_paths = vec![];
     for picture in export_file.pictures.iter().filter(|picture| needed_paths.contains(&*picture.path)) {
-        if !known_statement.exists([&picture.path, &picture.fingerprint])? {
+        if !known_statement.exists([&picture.path, picture.fingerprint_to_match()])? {
             new_paths.push(PathBuf::from(&picture.path));
         }
     }
@@ -241,11 +254,12 @@ fn make_needed_entries<'c, 'f>(
 /// fingerprint.)
 fn add_missing_picture(conn: &Connection, picture: &ExportedPicture) -> rusqlite::Result<i64> {
     let folder = Path::new(&picture.path).parent().and_then(super::path_as_text).unwrap_or_default();
+    let missing_since = if picture.trashed { super::marks::missing_since_when_removed() } else { now() };
     let is_outside = !super::is_in_scanned_folder(&super::roots(conn)?, Path::new(&picture.path));
     conn.execute(
-        "INSERT INTO pictures (path, folder, size, mtime, fingerprint, added, missing_since, outside)
-         VALUES (?1, ?2, 0, ?3, ?4, ?3, ?3, ?5)",
-        params![picture.path, folder, now(), picture.fingerprint, is_outside],
+        "INSERT INTO pictures (path, folder, size, mtime, fingerprint, added, missing_since, outside, trashed)
+         VALUES (?1, ?2, 0, ?3, ?4, ?3, ?5, ?6, ?7)",
+        params![picture.path, folder, now(), picture.fingerprint, missing_since, is_outside, picture.trashed],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -309,9 +323,9 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<ImportCounts, Error>
         for picture in &export_file.pictures {
             let id = match by_path.query_row([&picture.path], |row| row.get::<_, i64>(0)).optional()? {
                 Some(id) => Some(id),
-                None if !picture.fingerprint.is_empty() => {
+                None if !picture.fingerprint_to_match().is_empty() => {
                     let id = by_fingerprint
-                        .query_row([&picture.fingerprint], |row| row.get::<_, i64>(0))
+                        .query_row([picture.fingerprint_to_match()], |row| row.get::<_, i64>(0))
                         .optional()?;
                     counts.moved += id.is_some() as usize;
                     id
@@ -332,6 +346,12 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<ImportCounts, Error>
                 }
             };
             ids_by_path.insert(picture.path.clone(), id);
+            if picture.trashed {
+                tx.execute(
+                    "UPDATE pictures SET trashed = 1 WHERE id = ?1 AND missing_since IS NOT NULL",
+                    [id],
+                )?;
+            }
             if picture.rating > 0 {
                 tx.execute(
                     "UPDATE pictures SET rating = ?2 WHERE id = ?1",

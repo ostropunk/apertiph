@@ -377,6 +377,77 @@ fn a_trashed_picture_leaves_its_albums_until_it_is_back() {
     );
 }
 
+/// Exported while it is in the trash: the albums of the library that imports it don't show it as missing. It is
+/// there when its file is.
+#[test]
+fn a_trashed_picture_is_trashed_after_an_import_too() {
+    let from = setup("export-trash");
+    let files = [from.library_folder.join("a.png"), from.outside_folder.join("shot.png")];
+    from.add("Trip", &files);
+    mark_trashed(&from.conn, &files).unwrap();
+    let contents: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    files.iter().for_each(|file| std::fs::remove_file(file).unwrap());
+    let export_path = from.outside_folder.join("marks.toml");
+    transfer::export(&from.conn, &export_path).unwrap();
+
+    let mut conn = TABLES.open_in_memory().unwrap();
+    transfer::import(&mut conn, &export_path).unwrap();
+    let AlbumMatch::Single { id, .. } = find_album_by_name(&conn, "Trip").unwrap() else {
+        panic!("no album")
+    };
+    let shown_paths = |conn: &Connection| {
+        let shown =
+            pictures_in(conn, &View::Album(id), Sort { by: SortBy::Name, is_reversed: false }).unwrap();
+        shown.into_iter().map(|picture| picture.path).collect::<Vec<_>>()
+    };
+    assert_eq!(shown_paths(&conn), Vec::<PathBuf>::new());
+    files.iter().zip(contents).for_each(|(file, bytes)| std::fs::write(file, bytes).unwrap());
+    mark_present(&conn, &files).unwrap();
+    assert_eq!(shown_paths(&conn).len(), 2);
+}
+
+/// The kept copy of a trashed picture keeps its own marks in an import, and another picture that then takes the
+/// trashed one's name gets none.
+#[test]
+fn a_trashed_pictures_marks_go_to_no_other_picture() {
+    let from = setup("export-trashed-copy");
+    let (kept_file, trashed_file) = (from.library_folder.join("a.png"), from.library_folder.join("z.png"));
+    std::fs::copy(&kept_file, &trashed_file).unwrap();
+    from.scan();
+    set_rating(&from.conn, std::slice::from_ref(&kept_file), 5).unwrap();
+    set_rating(&from.conn, std::slice::from_ref(&trashed_file), 1).unwrap();
+    from.add("Trip", std::slice::from_ref(&trashed_file));
+    mark_trashed(&from.conn, std::slice::from_ref(&trashed_file)).unwrap();
+    std::fs::remove_file(&trashed_file).unwrap();
+    let export_path = from.outside_folder.join("marks.toml");
+    transfer::export(&from.conn, &export_path).unwrap();
+
+    let mut conn = TABLES.open_in_memory().unwrap();
+    add_root(&conn, &from.library_folder).unwrap();
+    scan_with(&conn, true, &Default::default()).unwrap();
+    // An import by an earlier Apertiph left it as missing: that is mended.
+    transfer::import(&mut conn, &export_path).unwrap();
+    conn.execute("UPDATE pictures SET trashed = 0", []).unwrap();
+    transfer::import(&mut conn, &export_path).unwrap();
+    let rating_of = |path: &Path| -> i64 {
+        conn.query_row(
+            "SELECT rating FROM pictures WHERE path = ?1 AND missing_since IS NULL",
+            [path.to_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(rating_of(&kept_file), 5);
+    let AlbumMatch::Single { id, .. } = find_album_by_name(&conn, "Trip").unwrap() else {
+        panic!("no album")
+    };
+    let sort = Sort { by: SortBy::Name, is_reversed: false };
+    assert_eq!(pictures_in(&conn, &View::Album(id), sort).unwrap(), []);
+    image::RgbImage::from_pixel(7, 5, image::Rgb([1, 2, 3])).save(&trashed_file).unwrap();
+    scan_with(&conn, true, &Default::default()).unwrap();
+    assert_eq!(rating_of(&trashed_file), 0);
+}
+
 /// Moved in Apertiph: always followed. Out of the library's folders it stays in its albums.
 #[test]
 fn a_move_in_apertiph_is_followed_anywhere() {
