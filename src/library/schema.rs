@@ -48,8 +48,42 @@ const SCHEMA_V2: &str = "
 /// Version 3: the folder an album copies pictures from outside the library into.
 const SCHEMA_V3: &str = "ALTER TABLE albums ADD COLUMN folder TEXT;";
 
+/// Version 9: the album that an album is in (`albums.rs`), and names that are one album's only in the same
+/// place. That takes a new table. The one with the albums' pictures is made anew first, as the old
+/// albums would take their pictures' places with them when they go. (Renaming a table changes what others
+/// say of it too.) No number is used again: Undo may still know an album that is gone. What another program
+/// left, of a picture or an album that isn't there, stays behind: the new tables wouldn't take it.
+const SCHEMA_V9: &str = "
+    CREATE TABLE new_albums (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE,
+        created INTEGER,
+        parent INTEGER REFERENCES new_albums(id) ON DELETE CASCADE
+    );
+    INSERT INTO new_albums (id, name, created) SELECT id, name, created FROM albums;
+    CREATE TABLE new_album_pictures (
+        album INTEGER NOT NULL REFERENCES new_albums(id) ON DELETE CASCADE,
+        picture INTEGER NOT NULL REFERENCES pictures(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        stands_in_for INTEGER REFERENCES pictures(id) ON DELETE SET NULL,
+        PRIMARY KEY (album, picture)
+    );
+    INSERT INTO new_album_pictures (album, picture, position, stands_in_for)
+        SELECT album, picture, position, (SELECT id FROM pictures WHERE id = stands_in_for) FROM album_pictures
+        WHERE album IN (SELECT id FROM albums) AND picture IN (SELECT id FROM pictures);
+    DROP TABLE album_pictures;
+    DROP TABLE albums;
+    ALTER TABLE new_albums RENAME TO albums;
+    ALTER TABLE new_album_pictures RENAME TO album_pictures;
+    CREATE UNIQUE INDEX albums_place ON albums(COALESCE(parent, 0), name);
+    CREATE INDEX album_pictures_picture ON album_pictures(picture);
+    CREATE INDEX album_pictures_position ON album_pictures(album, position);
+    CREATE INDEX album_pictures_stands_in_for ON album_pictures(stands_in_for)
+        WHERE stands_in_for IS NOT NULL;
+";
+
 /// The version of the tables that this Apertiph works with.
-pub(super) const VERSION: i64 = 8;
+pub(super) const VERSION: i64 = 9;
 
 /// Which Apertiph a library file is from.
 pub(super) enum Age {
@@ -123,7 +157,8 @@ pub(super) fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<(
                      svg TEXT NOT NULL,
                      fingerprint TEXT NOT NULL)",
             )?,
-            _ => albums_only_point(tx)?,
+            8 => albums_only_point(tx)?,
+            _ => tx.execute_batch(SCHEMA_V9)?,
         }
     }
     tx.pragma_update(None, "user_version", to)

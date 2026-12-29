@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{SavedEdits, clean_name, now};
+use super::{Called, SavedEdits, clean_name, now};
 
 /// The file's version; an import reads this one and older.
 const VERSION: u32 = 1;
@@ -66,6 +66,10 @@ struct Picture {
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 struct Album {
     name: String,
+    /// The names of the albums it is in, from the outermost. None: from an Apertiph where a name was one
+    /// album's only, and none was in another.
+    #[serde(default, rename = "in")]
+    inside: Option<Vec<String>>,
     /// Its pictures' paths, in the album's order.
     #[serde(default)]
     pictures: Vec<String>,
@@ -134,16 +138,14 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
             edits,
         });
     }
-    let mut st = conn.prepare("SELECT id, name FROM albums ORDER BY name COLLATE NOCASE")?;
-    let albums: Vec<(i64, String)> =
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     let mut in_album = conn.prepare(
         "SELECT p.path FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
          WHERE ap.album = ?1 ORDER BY ap.position",
     )?;
-    for (id, name) in albums {
-        let pictures = in_album.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        file.albums.push(Album { name, pictures });
+    for mut a in super::listed(&super::album_names(conn)?, None) {
+        let name = a.names.pop().unwrap_or_default();
+        let pictures = in_album.query_map([a.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        file.albums.push(Album { name, inside: Some(a.names), pictures });
     }
     let done = Exported { pictures: file.pictures.len(), albums: file.albums.len() };
     let text = format!(
@@ -250,6 +252,30 @@ fn add_edits(conn: &Connection, picture: i64, edits: &SavedEdits) -> rusqlite::R
             .exists(row)?)
 }
 
+/// The library's album at the same place, made if need be with those around it (and counted).
+fn album_for(conn: &Connection, a: &Album, made: &mut usize) -> rusqlite::Result<Option<i64>> {
+    if a.inside.is_none() {
+        if let Called::One { id, .. } = super::album_called(conn, &a.name)? {
+            return Ok(Some(id));
+        }
+    }
+    let mut at = None;
+    for name in a.inside.iter().flatten().chain([&a.name]) {
+        at = match super::album_at(conn, name, at)? {
+            Some(there) => Some(there),
+            None => {
+                let new = super::create_album_in(conn, name, at)?;
+                *made += usize::from(new.is_some());
+                new
+            }
+        };
+        if at.is_none() {
+            break; // no name
+        }
+    }
+    Ok(at)
+}
+
 /// Adds the marks in `from` to the library.
 pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
     let file: File = toml::from_str(&std::fs::read_to_string(from)?)?;
@@ -310,16 +336,7 @@ pub fn import(conn: &mut Connection, from: &Path) -> Result<Imported, Error> {
         }
     }
     for a in &file.albums {
-        let Some(name) = clean_name(&a.name) else { continue };
-        let album: i64 =
-            match tx.query_row("SELECT id FROM albums WHERE name = ?1", [&name], |r| r.get(0)).optional()? {
-                Some(id) => id,
-                None => {
-                    tx.execute("INSERT INTO albums (name, created) VALUES (?1, ?2)", params![name, now()])?;
-                    done.albums_made += 1;
-                    tx.last_insert_rowid()
-                }
-            };
+        let Some(album) = album_for(&tx, a, &mut done.albums_made)? else { continue };
         for path in &a.pictures {
             let id = match ids.get(path) {
                 Some(id) => Some(*id),

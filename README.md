@@ -63,6 +63,21 @@ pictures; **Make Album from Folder and Subfolders…** takes the pictures furthe
 folder, so it works on a folder that holds only sub-folders. In the grid a folder's sub-folders come
 first, as folders with four of their pictures on them.
 
+**Albums in albums.** An album can have sub-albums, as many levels as you like: *Comics* with *Hero* and
+*Robots* in it. Show an album and choose ☰ → **New Sub-Album…**, or right-click the album in the sidebar
+(or press Menu on it). **Move to Another Album…** puts an album that you have already into another, with
+all that is in it, or takes it out again.
+
+- **Pictures** in a sub-album are in the album around it too: *Comics* shows its sub-albums, then all
+  pictures in it and in them, each once. So does its slideshow. **Remove from This Album** in *Comics*
+  takes a picture out of *Hero* too, or it would still show; Undo puts it back in both.
+- **Names:** *Hero* and *Robots* can both have a *Covers*. Only albums side by side need different names.
+- **Deleting** an album deletes its sub-albums too. All their pictures stay in the album around it: with
+  *Hero* deleted, its pictures and those of its *Covers* are in *Comics*. With *Comics* deleted, they are
+  still in the library, and in any other album that has them. No file is touched.
+- **In a command,** write the way to the album: `apertiph --album Comics/Hero`. Its name alone
+  finds an album that is in no other, or the only one with that name.
+
 **Rotating** (r, Shift+r) rotates the file itself, so every app shows it rotated: in the viewer the
 picture rotates at once and its file once you stop pressing; in the grid, the chosen pictures (also
 the two rotate buttons at the left of the header bar). A
@@ -152,7 +167,7 @@ in), dragging moves a zoomed picture, a double click switches between fit and 10
 |---|---|
 | `apertiph [FILE\|FOLDER]…` | show them in the viewer |
 | `apertiph --album NAME` / `--folder PATH` | show an album / a library folder in the grid |
-| `apertiph add-to-album NAME FILE…` | put pictures into an album (made if needed), no window |
+| `apertiph add-to-album NAME FILE…` | put pictures into an album (made if needed, also in another: `Comics/Hero`), no window |
 | `apertiph slideshow [FOLDER\|FILE…\|--album NAME] [--interval SECONDS]` | a slideshow |
 | `apertiph export FILE` | write ratings, favourites, tags and albums to a TOML file |
 | `apertiph import FILE` | add the marks in such a file to the library (nothing is taken away) |
@@ -315,6 +330,7 @@ Or straight from the PKGBUILD, in a terminal: `cd packaging/arch && makepkg -si`
   exports what is cropped, tiles the edit page with large text, and holds Return and Ctrl+Z down;
   `tests/asking-shots.sh target/release/apertiph DIR OUT` turns the settings in ☰ on and off, and
   deletes an album and removes a folder, each first cancelled;
+  `tests/sub-albums-shots.sh target/release/apertiph DIR OUT` has albums in albums;
   `tests/albums-shots.sh target/release/apertiph DIR OUT` has pictures outside the library, a missing one,
   Find File… and a damaged library, also with large text in a narrow window;
   `tests/menus-shots.sh target/release/apertiph DIR OUT` opens the picture menu with quick keys and clicks on

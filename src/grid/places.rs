@@ -63,6 +63,14 @@ impl Place {
         }
     }
 
+    /// Whether it is this view, or has it further down.
+    pub(super) fn holds(&self, view: &View) -> bool {
+        match self {
+            Place::View { view: own, children, .. } => own == view || children.iter().any(|c| c.holds(view)),
+            _ => self.view().as_ref() == Some(view),
+        }
+    }
+
     /// Names the row across rebuilds, to keep open what was open.
     pub(super) fn key(&self) -> String {
         match self {
@@ -153,6 +161,15 @@ impl Tab {
     }
 }
 
+fn album_place(album: library::AlbumNode) -> Place {
+    Place::View {
+        view: View::Album(album.id),
+        label: album.name,
+        count: album.count,
+        children: album.children.into_iter().map(album_place).collect(),
+    }
+}
+
 /// The sidebar's rows for `tab`, from the library as it is now; and whether the library has no
 /// folders and nothing else either.
 pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
@@ -169,9 +186,8 @@ pub(super) fn places(conn: &Connection, tab: Tab) -> (Vec<Place>, bool) {
     match tab {
         Tab::Folders => return (roots, empty),
         Tab::Albums => {
-            let albums = library::albums(conn).unwrap_or_default();
-            let albums = albums.into_iter().map(|a| view(View::Album(a.id), &a.name, a.count)).collect();
-            return (albums, empty);
+            let albums = library::album_tree(conn).unwrap_or_default();
+            return (albums.into_iter().map(album_place).collect(), empty);
         }
         Tab::Dates => {
             let years = library::dates(conn)
@@ -226,11 +242,15 @@ pub(super) fn place_of(obj: &glib::Object) -> Option<Place> {
     Some(item.borrow::<Place>().clone())
 }
 
-/// A sub-folder in the grid, before the pictures: shown by up to four of the pictures in it or
-/// further down.
+/// A sub-folder in the grid, or an album in the album shown, before the pictures: shown by up to four of
+/// the pictures in it or further down.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct FolderTile {
+pub(super) struct Tile {
+    /// What tells it from the others: the folder's path; for an album one that no file has.
     pub path: PathBuf,
+    pub name: String,
+    /// Where it leads.
+    pub view: View,
     /// Pictures in it and below.
     pub total: usize,
     pub own: bool,
@@ -238,7 +258,7 @@ pub(super) struct FolderTile {
     pub previews: Vec<PathBuf>,
 }
 
-/// The grid's picture in a model item; None for a folder tile.
+/// The grid's picture in a model item; None for a tile.
 pub(super) fn picture_of(obj: &glib::Object) -> Option<Picture> {
     obj.downcast_ref::<glib::BoxedAnyObject>()?.try_borrow::<Picture>().ok().map(|p| p.clone())
 }
@@ -246,33 +266,33 @@ pub(super) fn picture_of(obj: &glib::Object) -> Option<Picture> {
 /// What a grid item shows, to compare the grid with what it should show.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Shown {
-    Folder(FolderTile),
+    Tile(Tile),
     Picture(Picture),
 }
 
 impl Shown {
     pub fn of(obj: &glib::Object) -> Option<Shown> {
-        picture_of(obj).map(Shown::Picture).or_else(|| folder_of(obj).map(Shown::Folder))
+        picture_of(obj).map(Shown::Picture).or_else(|| tile_of(obj).map(Shown::Tile))
     }
 
     pub fn path(&self) -> &Path {
         match self {
-            Shown::Folder(f) => &f.path,
+            Shown::Tile(f) => &f.path,
             Shown::Picture(p) => &p.path,
         }
     }
 
     pub fn object(self) -> glib::BoxedAnyObject {
         match self {
-            Shown::Folder(f) => glib::BoxedAnyObject::new(f),
+            Shown::Tile(f) => glib::BoxedAnyObject::new(f),
             Shown::Picture(p) => glib::BoxedAnyObject::new(p),
         }
     }
 }
 
-/// The grid's folder tile in a model item; None for a picture.
-pub(super) fn folder_of(obj: &glib::Object) -> Option<FolderTile> {
-    obj.downcast_ref::<glib::BoxedAnyObject>()?.try_borrow::<FolderTile>().ok().map(|f| f.clone())
+/// The grid's tile in a model item; None for a picture.
+pub(super) fn tile_of(obj: &glib::Object) -> Option<Tile> {
+    obj.downcast_ref::<glib::BoxedAnyObject>()?.try_borrow::<Tile>().ok().map(|f| f.clone())
 }
 
 pub fn date_text(unix: i64) -> String {

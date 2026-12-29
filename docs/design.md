@@ -84,9 +84,9 @@ and its bar takes two rows. Close and Maximize are always there.
 
 - **Library:** All Pictures, favourites, recently added (files that came to the computer in the last 30 days: their creation time on disk, not when Apertiph first saw them), by rating ("3 stars and
   up"), by tag. A heading shows only when it has something in it.
-- **Albums:** the albums, made in Apertiph.
+- **Albums:** the albums, made in Apertiph, as a tree.
 - **Folders:** the folders you added to the library (for example `~/Bilder`), as a tree.
-  A folder is an album: it holds what is in it, nothing more.
+  A folder shows its own pictures only, unlike an album.
 - **Dates:** year → month, by the date taken (else the file's date).
 
 A tab with nothing to list says so in the grid's place; the Albums tab has a New Album… button
@@ -100,6 +100,21 @@ the library: Apertiph then is just a viewer.
 - **Tags, rating (0–5), favourite:** on one picture or a selection.
 - **Gathered albums:** a named list of pictures from anywhere; one picture can be in many. An album never
   touches a file: see "Albums point to pictures". It shows in the grid's sort, like everything else.
+- **Albums in albums** (user, 2026-12-28): an album can be in one other album, to any depth. What is in it is a
+  part of the ones around it too: they show its pictures with their own, each once, and every number counts
+  so. The grid shows the sub-albums first, as tiles, then the pictures. An album can't go into itself or
+  into one that is in it.
+  - **Taken out** of an album, a picture is taken out of those in it too. The message says so, and Undo
+    knows each place (of an album deleted since: in the one they were taken out of).
+  - **Deleted** (user, 2026-12-29), an album takes the albums in it along, however deep, and all their pictures
+    move to the album around it. An outermost one has none: its pictures are then only in the library, and in
+    the other albums that have them. The question says how many albums go, and where the pictures stay.
+  - **Names** (user, 2026-12-28) differ only within the same place. The window knows an album by its id,
+    and lists say the way (“Comics › Hero”). Where a name is typed (the command line, D-Bus, the import
+    window), it is first read as the way (`Comics/Hero`), then as a name anywhere; if several have it, Apertiph
+    says which there are, and does nothing.
+  - **An export** says where each album is, and an import puts it there. One from before there were
+    sub-albums goes by the name alone.
 - **Where:** the picture menu (F10, or the ☰ button) and keys, in the grid for the chosen pictures
   (none chosen: the one with the focus, whose frame shows then) and in the viewer for the one
   shown. The question before the trash names the picture, or says how many. Each action says what it did in a short note at the bottom
@@ -345,8 +360,8 @@ To…), to a share hub named by a setting: by default the ostrobar bar's Share, 
   - `apertiph [FILE|FOLDER]…`: open in the running window (or start one).
   - `apertiph --album NAME` / `--folder PATH`: open the grid there (a folder outside the library opens
     in the viewer).
-  - `apertiph add-to-album NAME FILE…`: put pictures into an album (made if needed) without opening a
-    window. See "Albums point to pictures". The old `--copy`, `--add-folder` and `--to` are gone, and
+  - `apertiph add-to-album NAME FILE…`: put pictures into an album (made if needed; `Comics/Hero` is the
+    way to one in another) without opening a window. See "Albums point to pictures". The old `--copy`, `--add-folder` and `--to` are gone, and
     D-Bus' `how` and `to`. `--move` is still taken, and means nothing: the bar's "Apertiph album" gives it.
   - `apertiph slideshow [FOLDER|FILE…|--album NAME] [--interval SECONDS]`; without a target, what the
     window shows.

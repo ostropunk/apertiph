@@ -323,6 +323,29 @@ pub(super) fn folder_menu(folder: &Path, own: bool, below: bool) -> gio::Menu {
     menu
 }
 
+/// What can be done with an album itself.
+pub(super) fn album_menu(id: i64) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (label, action) in [
+        (t!("menu.new_sub_album"), "library.new-sub-album"),
+        (t!("menu.move_album"), "library.move-album"),
+        (t!("menu.rename_album"), "library.rename-album"),
+        (t!("menu.delete_album"), "library.delete-album"),
+    ] {
+        let item = gio::MenuItem::new(Some(&label), None);
+        item.set_action_and_target_value(Some(action), Some(&id.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
+}
+
+pub(super) fn tile_menu(tile: &Tile) -> gio::Menu {
+    match tile.view {
+        View::Album(id) => album_menu(id),
+        _ => folder_menu(&tile.path, tile.own, tile.below),
+    }
+}
+
 /// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
 fn tab_hints(switcher: &gtk::Widget) {
     let mut buttons = vec![];
@@ -423,11 +446,8 @@ pub(super) fn content_menu(state: &MenuState) -> gio::Menu {
     if let Some(f) = &state.folder {
         menu.append_section(None, &folder_menu(&f.path, state.pictures, f.below));
     }
-    if state.picture.in_album {
-        let album_section = gio::Menu::new();
-        album_section.append(Some(&t!("menu.rename_album")), Some("library.rename-album"));
-        album_section.append(Some(&t!("menu.delete_album")), Some("library.delete-album"));
-        menu.append_section(None, &album_section);
+    if let Some(id) = state.album {
+        menu.append_section(None, &album_menu(id));
     }
     if state.pictures {
         menu.append_section(None, &sort_menu());

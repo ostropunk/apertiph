@@ -264,7 +264,7 @@ fn an_old_library_is_brought_up_to_date() {
         c.query_row("SELECT added, rating FROM pictures", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((added, rating), (42, 0));
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 8);
+    assert_eq!(v, 9);
     drop(c);
     open(&db).unwrap(); // opening again changes nothing
 }
@@ -341,7 +341,14 @@ fn an_upgrade_that_fails_changes_nothing() {
     let version: i64 = old.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     assert_eq!((version, first.len()), (4, 1));
     let kept = backup::list(&db);
-    assert!(kept.contains(&first[0]) && kept.len() == 4, "{kept:?}");
+    // The first and the last three. (They get a second each, so most are from a time to come: the newest
+    // that isn't stays too, if a second began meanwhile.)
+    assert!(kept.contains(&first[0]) && (4..=5).contains(&kept.len()), "{kept:?}");
+    let albums_in = |b: &backup::Backup| {
+        Connection::open(&b.path).unwrap().query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0))
+    };
+    let albums: Vec<i64> = kept[..3].iter().map(|b| albums_in(b).unwrap()).collect();
+    assert_eq!(albums, [6, 5, 4]);
 }
 
 /// One from a newer Apertiph isn't written to: what this one doesn't know would be lost.
@@ -380,6 +387,7 @@ fn added_is_when_the_file_arrived() {
              DROP INDEX album_pictures_stands_in_for; ALTER TABLE album_pictures DROP COLUMN stands_in_for;
              ALTER TABLE pictures DROP COLUMN outside;
              ALTER TABLE pictures DROP COLUMN trashed;
+             DROP INDEX albums_place; ALTER TABLE albums DROP COLUMN parent;
              ALTER TABLE albums ADD COLUMN folder TEXT;
              PRAGMA user_version = 3;",
         )
@@ -458,7 +466,7 @@ fn undo_helpers() {
     assert_eq!(places.len(), 2);
     remove_from_album(&conn, id, &p[..2]).unwrap();
     assert_eq!(albums(&conn).unwrap()[0].count, 1);
-    put_back_in_album(&conn, id, &places).unwrap();
+    put_back_in_albums(&conn, id, &places).unwrap();
     assert_eq!(album_places(&conn, id, &p[..2]).unwrap(), places);
     add_tag(&conn, &p[..1], "Cat").unwrap();
     assert_eq!(with_tag(&conn, &p, " Cat ").unwrap(), &p[..1]);
@@ -957,10 +965,10 @@ fn changes_wait_for_the_lock_and_reading_never_does() {
         ("tag", &|c| add_tag(c, &p, "Cat").map(drop)),
         ("album", &|c| add_to_album(c, album, &p).map(drop)),
         ("back in the album", &|c| {
-            put_back_in_album(
+            put_back_in_albums(
                 c,
                 album,
-                &[AlbumPlace { path: p[0].clone(), position: 1, stands_in_for: None }],
+                &[AlbumPlace { album, path: p[0].clone(), position: 1, stands_in_for: None }],
             )
         }),
         ("moved", &|c| moved(c, &p[0], &p[0])),
@@ -1079,7 +1087,7 @@ fn a_library_of_version_6_loses_nothing() {
     let before: Vec<String> = then_all
         .iter()
         .map(|row| match row.split_once(':').unwrap().0 {
-            "albums" => row.strip_suffix(&folder).unwrap().to_string(),
+            "albums" => format!("{}, Null", row.strip_suffix(&folder).unwrap()), // in no other
             "pictures" => format!("{row}{new_columns}"),
             "album_pictures" => format!("{row}, Null"), // it stands in for none
             _ => row.clone(),

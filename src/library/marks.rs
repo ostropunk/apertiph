@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use super::albums::{STEP, with_those_in_it};
 use super::scan::WHOLE;
 use super::{REWRITE_SECS, begin, now, text};
 
@@ -74,27 +75,25 @@ pub(super) fn copy_marks(conn: &Connection, from: i64, to: i64) -> rusqlite::Res
 }
 
 /// Runs `sql` for each picture of `paths` the library holds (its id `?1`, then `args`), in one
-/// transaction: one write to disk, not one a picture. Gives how many pictures it holds, and how
-/// many rows changed.
+/// transaction: one write to disk, not one a picture. Gives how many pictures it holds.
 fn each_picture(
     conn: &Connection,
     paths: &[PathBuf],
     sql: &str,
     args: &[&dyn ToSql],
-) -> rusqlite::Result<(usize, usize)> {
+) -> rusqlite::Result<usize> {
     let tx = begin(conn)?;
     let ids = ids_of(&tx, paths)?;
-    let mut changed = 0;
     {
         let mut st = tx.prepare_cached(sql)?;
         for id in &ids {
             let all: Vec<&dyn ToSql> =
                 std::iter::once(id as &dyn ToSql).chain(args.iter().copied()).collect();
-            changed += st.execute(all.as_slice())?;
+            st.execute(all.as_slice())?;
         }
     }
     tx.commit()?;
-    Ok((ids.len(), changed))
+    Ok(ids.len())
 }
 
 /// Puts a picture (`?2`) at the end of an album (`?1`); nothing if it's in it already.
@@ -103,11 +102,11 @@ pub(super) const APPEND_TO_ALBUM: &str = "INSERT OR IGNORE INTO album_pictures (
 
 pub fn set_rating(conn: &Connection, paths: &[PathBuf], rating: u8) -> rusqlite::Result<usize> {
     let sql = "UPDATE pictures SET rating = ?2 WHERE id = ?1";
-    Ok(each_picture(conn, paths, sql, params![rating.min(5)])?.0)
+    each_picture(conn, paths, sql, params![rating.min(5)])
 }
 
 pub fn set_favourite(conn: &Connection, paths: &[PathBuf], on: bool) -> rusqlite::Result<usize> {
-    Ok(each_picture(conn, paths, "UPDATE pictures SET favourite = ?2 WHERE id = ?1", params![on])?.0)
+    each_picture(conn, paths, "UPDATE pictures SET favourite = ?2 WHERE id = ?1", params![on])
 }
 
 /// Trims, folds runs of spaces; empty is no name.
@@ -121,12 +120,12 @@ pub fn add_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Re
     conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
     let tag: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))?;
     let sql = "INSERT OR IGNORE INTO picture_tags (picture, tag) VALUES (?1, ?2)";
-    Ok(each_picture(conn, paths, sql, params![tag])?.0)
+    each_picture(conn, paths, sql, params![tag])
 }
 
 pub fn remove_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
     let sql = "DELETE FROM picture_tags WHERE picture = ?1 AND tag = (SELECT id FROM tags WHERE name = ?2)";
-    let (held, _) = each_picture(conn, paths, sql, params![name])?;
+    let held = each_picture(conn, paths, sql, params![name])?;
     // A tag no picture carries any more is gone.
     conn.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag FROM picture_tags)", [])?;
     Ok(held)
@@ -158,19 +157,6 @@ pub fn tags(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
     )
 }
 
-pub fn albums(conn: &Connection) -> rusqlite::Result<Vec<Named>> {
-    named(
-        conn,
-        &format!(
-            "SELECT a.id, a.name, COUNT(p.id) FROM albums a
-             LEFT JOIN album_pictures ap ON ap.album = a.id
-             LEFT JOIN pictures p ON p.id = ap.picture AND {}
-             GROUP BY a.id ORDER BY a.name COLLATE NOCASE",
-            is_shown_in("a.id", "p")
-        ),
-    )
-}
-
 pub fn has_albums(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS (SELECT 1 FROM albums)", [], |r| r.get(0))
 }
@@ -195,28 +181,6 @@ pub fn tags_of(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<Vec<(St
     Ok(counts)
 }
 
-pub fn create_album(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
-    let Some(name) = clean_name(name) else { return Ok(None) };
-    let n =
-        conn.execute("INSERT OR IGNORE INTO albums (name, created) VALUES (?1, ?2)", params![name, now()])?;
-    if n == 0 {
-        return Ok(None); // the name is taken
-    }
-    Ok(Some(conn.last_insert_rowid()))
-}
-
-/// False if the name is empty or another album has it.
-pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<bool> {
-    let Some(name) = clean_name(name) else { return Ok(false) };
-    let taken: Option<i64> =
-        conn.query_row("SELECT id FROM albums WHERE name = ?1", [&name], |r| r.get(0)).optional()?;
-    if taken.is_some_and(|t| t != id) {
-        return Ok(false);
-    }
-    conn.execute("UPDATE albums SET name = ?2 WHERE id = ?1", params![id, name])?;
-    Ok(true)
-}
-
 /// Whether the library's folders have this picture: one with the same `fingerprint` (which is only a
 /// part of the file), and then every byte of it.
 pub fn has_same_picture(conn: &Connection, file: &Path, fingerprint: &str) -> rusqlite::Result<bool> {
@@ -225,22 +189,6 @@ pub fn has_same_picture(conn: &Connection, file: &Path, fingerprint: &str) -> ru
     )?;
     let alike: Vec<String> = st.query_map([fingerprint], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(alike.iter().any(|p| crate::fsx::same_contents(file, Path::new(p)).unwrap_or(false)))
-}
-
-/// The album with this name (case doesn't matter).
-pub fn album_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<Named>> {
-    conn.query_row(
-        &format!(
-            "SELECT a.id, a.name, (SELECT COUNT(*) FROM album_pictures ap
-                                   JOIN pictures p ON p.id = ap.picture
-                                   WHERE ap.album = a.id AND {})
-             FROM albums a WHERE a.name = ?1",
-            is_shown_in("a.id", "p")
-        ),
-        [name.trim()],
-        |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize }),
-    )
-    .optional()
 }
 
 /// Whether the library can keep marks and quick edits of the picture at `path`: it has an entry, or is
@@ -270,12 +218,6 @@ pub fn known(conn: &Connection, path: &Path) -> rusqlite::Result<bool> {
         |r| r.get(0),
     )?;
     Ok(n > 0)
-}
-
-/// The album goes; its pictures stay where they are.
-pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM albums WHERE id = ?1", [id])?;
-    Ok(())
 }
 
 /// Puts pictures at the end of an album (those already in it stay where they are).
@@ -314,7 +256,7 @@ pub fn append_to_album(tx: &Connection, album: i64, paths: &[PathBuf]) -> rusqli
 
 /// The user puts a picture into an album where it only stands in for a missing one: it is to stay when that
 /// is back. Each has a place of its own from now on, and the missing one's doesn't show.
-fn keep_beside_original(tx: &Connection, album: i64, copy: i64) -> rusqlite::Result<()> {
+pub(super) fn keep_beside_original(tx: &Connection, album: i64, copy: i64) -> rusqlite::Result<()> {
     for sql in [
         "INSERT OR IGNORE INTO album_pictures (album, picture, position)
          SELECT album, stands_in_for, position FROM album_pictures
@@ -330,40 +272,48 @@ fn keep_beside_original(tx: &Connection, album: i64, copy: i64) -> rusqlite::Res
 /// A picture's place in an album.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlbumPlace {
+    pub album: i64,
     pub path: PathBuf,
     pub position: i64,
     /// The missing picture (its id) whose place it is, until that is back.
     pub stands_in_for: Option<i64>,
 }
 
-/// Where these pictures are in an album (for putting them back after taking them out).
+/// Where these pictures are in an album and in those in it (for putting them back after taking them out).
 pub fn album_places(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<Vec<AlbumPlace>> {
-    let mut st = conn.prepare_cached(
-        "SELECT ap.position, ap.stands_in_for FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
-         WHERE ap.album = ?1 AND p.path = ?2",
-    )?;
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT ap.album, ap.position, ap.stands_in_for
+         FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+         WHERE p.path = ?2 AND ap.album IN {} ORDER BY ap.album",
+        with_those_in_it(1)
+    ))?;
     let mut out = vec![];
     for path in paths {
         let place = |r: &rusqlite::Row| {
-            Ok(AlbumPlace { path: path.clone(), position: r.get(0)?, stands_in_for: r.get(1)? })
+            let (album, position, stands_in_for) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            Ok(AlbumPlace { album, path: path.clone(), position, stands_in_for })
         };
-        out.extend(st.query_row(params![album, path.to_string_lossy()], place).optional()?);
+        for place in st.query_map(params![album, path.to_string_lossy()], place)? {
+            out.push(place?);
+        }
     }
     Ok(out)
 }
 
-/// Puts pictures back into an album where they were.
-pub fn put_back_in_album(conn: &Connection, album: i64, places: &[AlbumPlace]) -> rusqlite::Result<()> {
+/// Puts pictures back into the albums they were in, where they were.
+/// Those of an album deleted since go into `around`, the one they were taken out of (all others were in it).
+pub fn put_back_in_albums(conn: &Connection, around: i64, places: &[AlbumPlace]) -> rusqlite::Result<()> {
     let tx = begin(conn)?;
     {
         // (A missing picture that was forgotten since is not coming back.)
         let mut st = tx.prepare_cached(
             "INSERT OR IGNORE INTO album_pictures (album, picture, position, stands_in_for)
-             VALUES (?1, ?2, ?3, (SELECT id FROM pictures WHERE id = ?4))",
+             SELECT id, ?2, ?3, (SELECT id FROM pictures WHERE id = ?4) FROM albums
+             WHERE id = ?1 OR id = ?5 AND NOT EXISTS (SELECT 1 FROM albums WHERE id = ?1)",
         )?;
         for place in places {
             if let Some(id) = id_of(&tx, &place.path)? {
-                st.execute(params![album, id, place.position, place.stands_in_for])?;
+                st.execute(params![place.album, id, place.position, place.stands_in_for, around])?;
             }
         }
     }
@@ -376,10 +326,13 @@ pub fn came_back(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<()> {
     each_picture(conn, paths, sql, &[]).map(|_| ())
 }
 
-/// How many albums have any of these pictures.
+/// How many albums show any of these pictures: those they were put in, and the ones around them.
 pub fn albums_with(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<usize> {
     let mut st = conn.prepare_cached(
-        "SELECT ap.album FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path = ?1",
+        "WITH RECURSIVE has(id) AS (
+            SELECT ap.album FROM album_pictures ap JOIN pictures p ON p.id = ap.picture WHERE p.path = ?1
+            UNION SELECT a.parent FROM has JOIN albums a ON a.id = has.id WHERE a.parent IS NOT NULL)
+         SELECT id FROM has",
     )?;
     let mut albums = HashSet::new();
     for p in paths {
@@ -392,7 +345,9 @@ pub fn albums_with(conn: &Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
 
 /// Whether nothing is in the album, missing pictures and ones in the trash counted.
 pub fn is_album_empty(conn: &Connection, album: i64) -> rusqlite::Result<bool> {
-    Ok(!conn.prepare("SELECT 1 FROM album_pictures WHERE album = ?1")?.exists([album])?)
+    let sql =
+        "SELECT 1 FROM album_pictures WHERE album = ?1 UNION ALL SELECT 1 FROM albums WHERE parent = ?1";
+    Ok(!conn.prepare(sql)?.exists([album])?)
 }
 
 /// Which of these pictures have this tag.
@@ -410,9 +365,16 @@ pub fn with_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::R
     Ok(out)
 }
 
-pub fn remove_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<usize> {
+/// Out of the album and all those in it, or they would still show in it.
+pub fn remove_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<()> {
+    let sql = format!("DELETE FROM album_pictures WHERE picture = ?1 AND album IN {}", with_those_in_it(2));
+    each_picture(conn, paths, &sql, params![album]).map(drop)
+}
+
+/// Out of the album alone: for taking back that they were put there.
+pub fn take_back_from_album(conn: &Connection, album: i64, paths: &[PathBuf]) -> rusqlite::Result<()> {
     let sql = "DELETE FROM album_pictures WHERE picture = ?1 AND album = ?2";
-    Ok(each_picture(conn, paths, sql, params![album])?.1)
+    each_picture(conn, paths, sql, params![album]).map(drop)
 }
 
 /// What only the library knows about one picture.
@@ -421,6 +383,7 @@ pub struct Marks {
     pub rating: u8,
     pub favourite: bool,
     pub tags: Vec<String>,
+    /// The ways to those it is in (“Comics › Hero”).
     pub albums: Vec<String>,
     /// It lies outside the library's folders.
     pub outside: bool,
@@ -460,7 +423,13 @@ pub fn marks(conn: &Connection, path: &Path) -> rusqlite::Result<Option<Marks>> 
             "SELECT t.name FROM tags t JOIN picture_tags pt ON pt.tag = t.id WHERE pt.picture = ?1 ORDER BY t.name COLLATE NOCASE",
         )?,
         albums: list(
-            "SELECT a.name FROM albums a JOIN album_pictures ap ON ap.album = a.id WHERE ap.picture = ?1 ORDER BY a.name COLLATE NOCASE",
+            &format!(
+                "WITH RECURSIVE up(way, parent) AS (
+                    SELECT a.name, a.parent FROM albums a JOIN album_pictures ap ON ap.album = a.id
+                    WHERE ap.picture = ?1
+                    UNION SELECT a.name || '{STEP}' || up.way, a.parent FROM up JOIN albums a ON a.id = up.parent)
+                 SELECT way FROM up WHERE parent IS NULL ORDER BY way COLLATE NOCASE"
+            ),
         )?,
     }))
 }

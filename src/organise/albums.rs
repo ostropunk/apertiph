@@ -17,13 +17,13 @@ impl Organiser {
         new_group.add(&entry);
         page.add(&new_group);
         let list = adw::PreferencesGroup::builder().title(t!("albums.albums")).build();
-        let albums = library::albums(&self.conn).unwrap_or_default();
+        let albums = library::listed(&library::album_tree(&self.conn).unwrap_or_default(), None);
         if albums.is_empty() {
             list.set_description(Some(&t!("albums.none_yet")));
         }
         for a in albums {
             let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&a.name))
+                .title(glib::markup_escape_text(&a.way()))
                 .subtitle(count(a.count))
                 .activatable(true)
                 .build();
@@ -31,16 +31,17 @@ impl Organiser {
             // to press.
             let add = ui::row_button(
                 "list-add-symbolic",
-                &t!("albums.add_to", name = a.name),
-                &t!("albums.add_to_spoken", name = a.name),
+                &t!("albums.add_to", name = a.way()),
+                &t!("albums.add_to_spoken", name = a.way()),
             );
             ui::row_presses(&row, &add);
+            let album = AlbumChoice::Picked { id: a.id, name: a.names.last().cloned().unwrap_or_default() };
             let (weak, d, files, done) = (Rc::downgrade(self), dialog.clone(), files.clone(), done.clone());
             add.connect_clicked(move |_| {
                 let Some(o) = weak.upgrade() else { return };
                 let done = done.borrow_mut().take();
                 d.close();
-                o.add_to_album(Plan { album: a.name.clone(), files: files.clone() }, done);
+                o.add_to_album(Plan { album: album.clone(), files: files.clone() }, done);
             });
             list.add(&row);
         }
@@ -61,13 +62,13 @@ impl Organiser {
         entry.connect_apply(move |e| {
             let Some(o) = weak.upgrade() else { return };
             let name = e.text().to_string();
-            match library::album_named(&o.conn, &name) {
+            match library::album_at(&o.conn, &name, None) {
                 _ if library::clean_name(&name).is_none() => o.tell(&t!("albums.needs_name")),
                 Ok(Some(_)) => o.tell(&t!("albums.name_taken")),
                 Ok(None) => {
                     let done = done.borrow_mut().take();
                     d.close();
-                    o.add_to_album(Plan { album: name, files: files.clone() }, done);
+                    o.add_to_album(Plan { album: AlbumChoice::New(name), files: files.clone() }, done);
                 }
                 Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
             }
@@ -83,7 +84,7 @@ impl Organiser {
             [one] => t!("albums.temporary_one", name = name_of(one)),
             _ => tn!("albums.temporary_many", files.len()),
         };
-        let album = library::clean_name(&plan.album).unwrap_or_default();
+        let album = plan.album.name();
         let body = tn!("albums.temporary_body", files.len(), album = album);
         let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         dialog.add_responses(&[("cancel", &t!("common.cancel")), ("save", &t!("albums.save"))]);
@@ -275,7 +276,7 @@ impl Organiser {
                 let Some(o) = weak.upgrade() else { return };
                 let (album, paths) = (name.clone(), paths.clone());
                 let change = move |c: &Connection| {
-                    let Some(id) = library::create_album(c, &album)? else { return Ok(None) };
+                    let Some(id) = library::create_album_in(c, &album, None)? else { return Ok(None) };
                     Ok(Some((id, library::add_to_album_listed(c, id, &paths)?)))
                 };
                 o.write(change, move |o, r| match r {

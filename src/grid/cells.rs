@@ -115,7 +115,7 @@ impl LibraryView {
             click.connect_pressed(move |g, _, _, _| {
                 let is_plain = (g.current_event_state() & gtk::accelerator_get_default_mod_mask()).is_empty();
                 let (Some(v), Some(it)) = (w.upgrade(), it.upgrade().filter(|_| is_plain)) else { return };
-                if it.item().is_some_and(|o| folder_of(&o).is_some()) {
+                if it.item().is_some_and(|o| tile_of(&o).is_some()) {
                     v.grid_sel.unselect_all();
                 }
             });
@@ -135,22 +135,28 @@ impl LibraryView {
             let Some(b) = item.child().and_downcast::<gtk::Box>() else { return };
             let Some((picture, tiles, label, marks)) = parts(&b) else { return };
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
-            item.set_selectable(folder_of(&obj).is_none());
-            if let Some(folder) = folder_of(&obj) {
-                v.tile_cells.borrow_mut().push((b.downgrade(), folder.clone()));
+            item.set_selectable(tile_of(&obj).is_none());
+            if let Some(tile) = tile_of(&obj) {
+                v.tile_cells.borrow_mut().push((b.downgrade(), tile.clone()));
                 picture.set_visible(false);
                 tiles.set_visible(true);
-                let name = name_of(&folder.path);
-                label.set_label(&name);
+                label.set_label(&tile.name);
                 clear(&marks);
-                marks.append(&small_icon("apertiph-folder-symbolic"));
-                item.set_accessible_label(&t!(
-                    "cell.folder_spoken",
-                    name = name,
-                    pictures = pictures_text(folder.total)
-                ));
+                let pictures = pictures_text(tile.total);
+                let (icon, spoken) = match tile.view {
+                    View::Album(_) => (
+                        "apertiph-album-symbolic",
+                        t!("cell.album_spoken", name = tile.name, pictures = pictures),
+                    ),
+                    _ => (
+                        "apertiph-folder-symbolic",
+                        t!("cell.folder_spoken", name = tile.name, pictures = pictures),
+                    ),
+                };
+                marks.append(&small_icon(icon));
+                item.set_accessible_label(&spoken);
                 for (i, slot) in preview_slots(&tiles).into_iter().enumerate() {
-                    match folder.previews.get(i) {
+                    match tile.previews.get(i) {
                         Some(path) => v.show_thumb(&slot, path, item.position()),
                         None => slot.set_paintable(None::<&gdk::Paintable>),
                     }
@@ -177,7 +183,7 @@ impl LibraryView {
             let (Some(obj), Some(b)) = (item.item(), item.child().and_downcast::<gtk::Box>()) else { return };
             v.tile_cells.borrow_mut().retain(|(c, _)| c.upgrade().is_some_and(|c| c != b));
             let Some((picture, tiles, ..)) = parts(&b) else { return };
-            let shown: Vec<(PathBuf, gtk::Picture)> = match (folder_of(&obj), picture_of(&obj)) {
+            let shown: Vec<(PathBuf, gtk::Picture)> = match (tile_of(&obj), picture_of(&obj)) {
                 (Some(f), _) => f.previews.into_iter().zip(preview_slots(&tiles)).collect(),
                 (_, Some(p)) => vec![(p.path, picture)],
                 _ => vec![],
@@ -196,10 +202,9 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         self.grid.connect_activate(move |_, pos| {
             let Some(v) = weak.upgrade() else { return };
-            // A sub-folder's tile: into the folder, as from the sidebar.
-            if let Some(folder) = v.pictures.item(pos).and_then(|o| folder_of(&o)) {
-                let name = name_of(&folder.path);
-                v.show_view(View::Folder(folder.path), name);
+            // A tile: into the folder or album, as from the sidebar.
+            if let Some(tile) = v.pictures.item(pos).and_then(|o| tile_of(&o)) {
+                v.show_view(tile.view, tile.name);
                 return;
             }
             if let Some(p) = v.pictures.item(pos).and_then(|o| picture_of(&o)).filter(|p| p.missing) {
@@ -315,11 +320,11 @@ impl LibraryView {
         if pos == gtk::INVALID_LIST_POSITION {
             return;
         }
-        if let Some(f) = self.pictures.item(pos).and_then(|o| folder_of(&o)) {
+        if let Some(f) = self.pictures.item(pos).and_then(|o| tile_of(&o)) {
             self.grid_sel.unselect_all();
             self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
             self.settle();
-            self.menu_over(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
+            self.menu_over(cell, &build::tile_menu(&f), x, y);
             return;
         }
         if !self.grid_sel.is_selected(pos) {
@@ -347,14 +352,14 @@ impl LibraryView {
             return false;
         }
         let (w, h) = (focus.width() as f64, focus.height() as f64);
-        // The focus on a sub-folder's tile: its folder menu.
+        // The focus on a sub-folder's tile: its own menu.
         let tile = self.tile_cells.borrow().iter().find_map(|(c, f)| {
             c.upgrade()
                 .filter(|c| c.is_ancestor(&focus) || *c == focus || focus.is_ancestor(c))
                 .map(|_| f.clone())
         });
         if let Some(f) = tile {
-            self.menu_over(&focus, &build::folder_menu(&f.path, f.own, f.below), w / 2.0, h / 2.0);
+            self.menu_over(&focus, &build::tile_menu(&f), w / 2.0, h / 2.0);
             return true;
         }
         // None chosen: the one with the focus is, as on a right click.

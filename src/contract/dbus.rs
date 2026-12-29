@@ -65,7 +65,7 @@ fn request(method: &str, params: &glib::Variant) -> Result<Request, String> {
         }
         "AddToAlbum" => {
             let (album, files) = params.get::<(String, Vec<String>)>().ok_or_else(bad)?;
-            Request::AddToAlbum(Plan { album, files: paths(files)? })
+            Request::AddToAlbum(Plan { album: (&*album).into(), files: paths(files)? })
         }
         "Slideshow" => {
             let (p, album, interval) = params.get::<(Vec<String>, String, u32)>().ok_or_else(bad)?;

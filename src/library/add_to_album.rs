@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use crate::fsx::name_of;
+use crate::library::Called;
 use crate::{folder, library};
 
 /// Why pictures couldn't be put into the album. Shown to the user as it says.
@@ -35,6 +36,10 @@ pub enum Error {
     Unreadable(PathBuf),
     #[error("{}", t!("add_to_album.name_taken"))]
     NameTaken,
+    #[error("{}", t!("albums.gone"))]
+    Gone,
+    #[error("{}", several(.0, .1))]
+    Several(String, Vec<String>),
     #[error("{}", t!("error.library", error = .0))]
     Library(#[from] rusqlite::Error),
 }
@@ -43,10 +48,42 @@ pub enum Error {
 /// read a little).
 const MOST_FILES: usize = 100_000;
 
+/// Which album pictures go into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum AlbumChoice {
+    /// The user is asked.
+    #[default]
+    Ask,
+    /// The one that this names (`library::album_called`), made if there is none.
+    Called(String),
+    /// A new one, in no other.
+    New(String),
+    /// Picked from a list.
+    Picked { id: i64, name: String },
+}
+
+/// What was typed, or sent; "": ask.
+impl From<&str> for AlbumChoice {
+    fn from(text: &str) -> AlbumChoice {
+        if text.is_empty() { AlbumChoice::Ask } else { AlbumChoice::Called(text.into()) }
+    }
+}
+
+impl AlbumChoice {
+    pub fn name(&self) -> String {
+        match self {
+            AlbumChoice::Ask => String::new(),
+            AlbumChoice::Called(name) | AlbumChoice::New(name) => {
+                library::clean_name(name).unwrap_or_default()
+            }
+            AlbumChoice::Picked { name, .. } => name.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plan {
-    /// "": ask which album.
-    pub album: String,
+    pub album: AlbumChoice,
     pub files: Vec<PathBuf>,
 }
 
@@ -65,6 +102,38 @@ pub enum Outcome {
     Temporary(Vec<PathBuf>),
 }
 
+/// Why a name isn't enough: `ways` lead to albums that have it.
+pub fn several(name: &str, ways: &[String]) -> String {
+    t!("albums.several", name = name, albums = ways.join(", "))
+}
+
+/// Err if several albums are called so.
+pub fn is_clear(conn: &Connection, text: &str) -> Result<(), Error> {
+    match library::album_called(conn, text)? {
+        Called::Several(ways) => Err(Error::Several(text.into(), ways)),
+        _ => Ok(()),
+    }
+}
+
+/// The album that pictures go into, its name, and whether it was made for them.
+pub fn find_or_make(conn: &Connection, album: &AlbumChoice) -> Result<(i64, String, bool), Error> {
+    let made = match album {
+        AlbumChoice::Ask => return Err(Error::NoName),
+        AlbumChoice::Picked { id, .. } => {
+            let (name, _) = library::album_and_parent(conn, *id)?.ok_or(Error::Gone)?;
+            return Ok((*id, name, false));
+        }
+        AlbumChoice::New(name) => library::create_album_in(conn, name, None)?.map(|id| (id, album.name())),
+        AlbumChoice::Called(text) => match library::album_called(conn, text)? {
+            Called::One { id, name } => return Ok((id, name, false)),
+            Called::Several(ways) => return Err(Error::Several(text.clone(), ways)),
+            Called::None => library::create_album_called(conn, text)?,
+        },
+    };
+    let (id, name) = made.ok_or(Error::NameTaken)?;
+    Ok((id, name, true))
+}
+
 /// Opens the library file and does what `plan` says: for a thread of its own.
 pub fn run_in_default_library(plan: &Plan) -> Result<Outcome, Error> {
     run(&library::open(&library::default_path())?, plan, &library::temporary_places())
@@ -72,7 +141,9 @@ pub fn run_in_default_library(plan: &Plan) -> Result<Outcome, Error> {
 
 /// Does what `plan` says: all of it, or nothing.
 pub fn run(conn: &Connection, plan: &Plan, temporary: &[PathBuf]) -> Result<Outcome, Error> {
-    let album_name = library::clean_name(&plan.album).ok_or(Error::NoName)?;
+    if plan.album.name().is_empty() {
+        return Err(Error::NoName);
+    }
     if plan.files.is_empty() {
         return Err(Error::NoPictures);
     }
@@ -97,6 +168,10 @@ pub fn run(conn: &Connection, plan: &Plan, temporary: &[PathBuf]) -> Result<Outc
         }
     }
     if !wont_last.is_empty() {
+        // (Before the user is asked where to save them.)
+        if let AlbumChoice::Called(text) = &plan.album {
+            is_clear(conn, text)?;
+        }
         return Ok(Outcome::Temporary(wont_last));
     }
     // Those the library doesn't know (just saved, or outside its folders): now.
@@ -106,13 +181,10 @@ pub fn run(conn: &Connection, plan: &Plan, temporary: &[PathBuf]) -> Result<Outc
             return Err(Error::Unreadable(p.clone()));
         }
     }
-    let (id, made) = match library::album_named(&tx, &album_name)? {
-        Some(a) => (a.id, false),
-        None => (library::create_album(&tx, &album_name)?.ok_or(Error::NameTaken)?, true),
-    };
+    let (id, album, made) = find_or_make(&tx, &plan.album)?;
     let new = library::append_to_album(&tx, id, &paths)?;
     tx.commit()?;
-    Ok(Outcome::Done { album: album_name, added: new.len(), album_id: id, new, made })
+    Ok(Outcome::Done { album, added: new.len(), album_id: id, new, made })
 }
 
 /// The path the library has, or will have, for the picture's file at `given`; or why it can't.

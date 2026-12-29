@@ -1,4 +1,4 @@
-//! The library page's own actions (`library.…`): add and remove folders, albums, select all.
+//! The library page's own actions (`library.…`): add and remove folders, select all.
 
 use super::*;
 use crate::library::transfer;
@@ -18,25 +18,6 @@ impl LibraryView {
         }));
         ui::on_activate(&self.remove_action, self, |v| v.confirm_remove());
         group.add_action(&self.remove_action);
-        add("new-album", |v| {
-            let weak = Rc::downgrade(v);
-            v.organiser.ask_name(&t!("albums.new_title"), &t!("albums.make"), "", move |name| {
-                let Some(v) = weak.upgrade() else { return };
-                let (album, weak) = (name.clone(), Rc::downgrade(&v));
-                v.organiser.write(
-                    move |c| library::create_album(c, &album),
-                    move |o, r| match r {
-                        Ok(Some(id)) => {
-                            let Some(v) = weak.upgrade() else { return };
-                            v.organiser.tell(&t!("albums.made", name = name));
-                            v.show_view(View::Album(id), name.clone());
-                        }
-                        Ok(None) => o.tell(&t!("albums.name_taken_short")),
-                        Err(e) => o.tell(&t!("albums.couldnt_make", error = e)),
-                    },
-                );
-            });
-        });
         // A folder's pictures (the folder's path the target: the ☰ menu's is the folder shown,
         // the sidebar's and the grid's the folder right-clicked): into an album, renamed,
         // exported; or with its sub-folders' pictures (below), into an album.
@@ -73,11 +54,7 @@ impl LibraryView {
             let tiles = v.tile_count();
             v.grid_sel.select_range(tiles, v.pictures.n_items() - tiles, true);
         });
-        let [rename, delete] = &self.album_actions;
-        ui::on_activate(rename, self, |v| v.rename_album_dialog());
-        ui::on_activate(delete, self, |v| v.confirm_delete_album());
-        group.add_action(rename);
-        group.add_action(delete);
+        self.add_album_actions(&group);
         // Sorting: by what (library.sort, "taken", "name" …) and turned round
         // (library.sort-reverse); remembered.
         let sort = self.sort.get();
@@ -150,67 +127,6 @@ impl LibraryView {
             {
                 v.add_root(path);
             }
-        });
-    }
-
-    fn rename_album_dialog(self: &Rc<Self>) {
-        let (View::Album(id), old) = self.current.borrow().clone() else { return };
-        let weak = Rc::downgrade(self);
-        self.organiser.ask_name(
-            &t!("albums.rename_title", name = old),
-            &t!("files.rename"),
-            &old,
-            move |name| {
-                if let Some(v) = weak.upgrade() {
-                    v.rename_album(id, name);
-                }
-            },
-        );
-    }
-
-    pub(super) fn rename_album(self: &Rc<Self>, id: i64, name: String) {
-        let (album, weak) = (name.clone(), Rc::downgrade(self));
-        self.organiser.write(
-            move |c| library::rename_album(c, id, &album),
-            move |o, r| match r {
-                Ok(true) => {
-                    let Some(v) = weak.upgrade() else { return };
-                    if v.current.borrow().0 == View::Album(id) {
-                        v.current.borrow_mut().1 = name.clone();
-                    }
-                    v.organiser.tell(&t!("albums.renamed", name = name));
-                    v.refresh();
-                }
-                Ok(false) => o.tell(&t!("albums.another_has_name")),
-                Err(e) => o.tell(&t!("files.couldnt_rename", error = e)),
-            },
-        );
-    }
-
-    fn confirm_delete_album(self: &Rc<Self>) {
-        let (View::Album(id), name) = self.current.borrow().clone() else { return };
-        let (weak, window) = (Rc::downgrade(self), self.window.clone());
-        glib::spawn_future_local(async move {
-            let (heading, body) = (t!("albums.delete_title", name = name), t!("albums.delete_body"));
-            if !ui::confirm(&window, &heading, &body, &t!("albums.delete"), ui::Return::Cancels).await {
-                return;
-            }
-            let Some(v) = weak.upgrade() else { return };
-            let weak = Rc::downgrade(&v);
-            v.organiser.write(
-                move |c| library::delete_album(c, id),
-                move |o, r| {
-                    if let Err(e) = r {
-                        return o.tell(&t!("marks.couldnt_save", error = e));
-                    }
-                    let Some(v) = weak.upgrade() else { return };
-                    if v.current.borrow().0 == View::Album(id) {
-                        v.go_to_place(View::All, t!("place.all"));
-                    }
-                    v.organiser.tell(&t!("albums.deleted", name = name));
-                    v.refresh();
-                },
-            );
         });
     }
 
@@ -359,9 +275,13 @@ impl LibraryView {
             }
             _ => None,
         };
+        let album = match self.current.borrow().0 {
+            View::Album(id) => Some(id),
+            _ => None,
+        };
         let picture = self.menu_for();
         let is_there = !picture.missing;
-        let state = MenuState { chosen, picture, pictures, folder };
+        let state = MenuState { chosen, picture, pictures, folder, album };
         if *self.menu_state.borrow() != state {
             self.menu_button.set_menu_model(Some(&build::content_menu(&state)));
             *self.menu_state.borrow_mut() = state;
@@ -375,9 +295,6 @@ impl LibraryView {
         self.remove_action.set_enabled(root);
         self.remove_button.set_visible(root);
         let album = self.in_album();
-        for a in &self.album_actions {
-            a.set_enabled(album);
-        }
         if let Some(group) = self.pic_actions.borrow().as_ref() {
             ui::enable(group, "remove-from-album", album);
         }

@@ -44,6 +44,7 @@ struct Naming {
     /// What is wrong with the pattern and the date, each under its field.
     pattern_fault: Fault,
     date_fault: Fault,
+    album_fault: Fault,
     /// Reads the faults out once the typing rests, and those read out last.
     fault_timer: RefCell<Option<glib::SourceId>>,
     faults_said: RefCell<String>,
@@ -263,6 +264,7 @@ impl Organiser {
             ))
             .build();
         let album = adw::EntryRow::builder().title(t!("names.into_album")).build();
+        let album_fault = Fault::of(&album);
         let moving = adw::SwitchRow::builder()
             .title(t!("names.move"))
             .subtitle(t!("names.move_sub"))
@@ -291,6 +293,7 @@ impl Organiser {
                 where_group.add(&folder_row);
                 where_group.add(&into);
                 where_group.add(&album);
+                where_group.add(&album_fault.row);
                 where_group.add(&moving);
             }
         }
@@ -379,6 +382,7 @@ impl Organiser {
             place: place.clone(),
             pattern_fault,
             date_fault,
+            album_fault,
             fault_timer: RefCell::default(),
             faults_said: RefCell::default(),
             go: go.clone(),
@@ -390,7 +394,7 @@ impl Organiser {
             folder_row: folder_row.clone(),
             roots,
             into: into.clone(),
-            album,
+            album: album.clone(),
             moving,
             size: size.clone(),
             edited: library::edited_pictures(&self.conn).unwrap_or_default(),
@@ -398,6 +402,14 @@ impl Organiser {
             typing: RefCell::default(),
         });
 
+        {
+            let n = Rc::downgrade(&n);
+            album.connect_changed(move |_| {
+                if let Some(n) = n.upgrade() {
+                    n.album_fault.show(None);
+                }
+            });
+        }
         for e in [&pattern, &date, &place] {
             let n = Rc::downgrade(&n);
             e.connect_changed(move |_| {
@@ -498,6 +510,15 @@ impl Organiser {
         if plan.is_empty() {
             return;
         }
+        // Before any file is copied or moved.
+        if let (Job::Import, Some(album)) = (&n.job, library::clean_name(&n.album.text())) {
+            if let Err(e) = add_to_album::is_clear(&self.conn, &album) {
+                n.album_fault.show(Some(&e.to_string()));
+                ui::announce(&n.dialog, &e.to_string());
+                n.album.grab_focus();
+                return;
+            }
+        }
         crate::settings::set_pattern(n.job.key(), &n.pattern.text());
         n.dialog.close();
         match n.job.clone() {
@@ -572,6 +593,7 @@ impl Organiser {
                 // Into the library now (not when the scanner gets to them), and the album.
                 let arrived: Vec<PathBuf> = batch.arrived().cloned().collect();
                 let in_library = library::open(&library::default_path())
+                    .map_err(add_to_album::Error::from)
                     .and_then(|conn| add_imported(&conn, &arrived, album.as_deref()));
                 (batch, in_library)
             })
@@ -583,7 +605,7 @@ impl Organiser {
                 (_, Ok(_)) => {}
                 // The pictures are there, and the scanner finds them; the album wasn't filled.
                 (_, Err(e)) => {
-                    text = t!("sentence.then", text = text, more = t!("error.library", error = e));
+                    text = t!("sentence.then", text = text, more = e);
                 }
             }
             let Batch { moved, copies, .. } = batch;
@@ -596,15 +618,15 @@ impl Organiser {
 
 /// Pictures just imported: into the library, and at the end of the album with this name (made if
 /// needed). True if there is an album they are in.
-fn add_imported(conn: &Connection, arrived: &[PathBuf], album: Option<&str>) -> rusqlite::Result<bool> {
+fn add_imported(
+    conn: &Connection,
+    arrived: &[PathBuf],
+    album: Option<&str>,
+) -> Result<bool, add_to_album::Error> {
     let folders = arrived.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     library::scan_with(conn, false, &folders)?;
     let Some(name) = album.filter(|_| !arrived.is_empty()) else { return Ok(false) };
-    let id = match library::album_named(conn, name)? {
-        Some(a) => Some(a.id),
-        None => library::create_album(conn, name)?,
-    };
-    let Some(id) = id else { return Ok(false) };
+    let (id, ..) = add_to_album::find_or_make(conn, &name.into())?;
     library::add_to_album_listed(conn, id, arrived)?;
     Ok(true)
 }
@@ -1018,6 +1040,40 @@ mod tests {
             let pictures = n.pictures.borrow();
             let paths: Vec<&PathBuf> = pictures.as_ref().unwrap().iter().map(|(p, _)| p).collect();
             assert_eq!((n.folder.borrow().as_ref(), paths), (Some(&other), vec![&other.join("0.png")]));
+        });
+    }
+
+    /// Two albums have the name that is typed: that is said, and no file is touched.
+    #[test]
+    fn window_import_asks_which_album_first() {
+        let folder = TempDir::new("import-which");
+        let path = folder.path().canonicalize().unwrap();
+        crate::testutil::in_a_window(async move |app| {
+            let (card, library) = (path.join("card"), path.join("library"));
+            std::fs::create_dir(&library).unwrap();
+            std::fs::create_dir(&card).unwrap();
+            std::fs::write(card.join("a.png"), b"x").unwrap();
+            let (editor, _) = crate::editor::window_tests::open(app, &library, (30, 20)).await;
+            let o = &editor.organiser;
+            for outer in ["Hero", "Robots"] {
+                let outer = library::create_album_in(&o.conn, outer, None).unwrap();
+                library::create_album_in(&o.conn, "Covers", outer).unwrap().unwrap();
+            }
+            let files = || std::fs::read_dir(&library).unwrap().count();
+            let before = files();
+            let n = o.naming_dialog(Job::Import).unwrap();
+            n.set_folder(card.clone());
+            glib::timeout_future(std::time::Duration::from_secs(1)).await;
+            n.pattern.set_text("{name}");
+            glib::timeout_future(std::time::Duration::from_secs(1)).await;
+            assert_eq!(n.plan().map(|p| p.len()), Some(1));
+            let (unclear, clear) = ("covers", "Hero/Covers");
+            n.album.set_text(unclear);
+            o.run_naming(&n);
+            assert!(n.album_fault.row.title().contains("Hero › Covers, Robots › Covers"));
+            assert!(n.dialog.is_mapped() && files() == before && card.join("a.png").exists());
+            n.album.set_text(clear);
+            assert!(!n.album_fault.row.is_visible());
         });
     }
 }

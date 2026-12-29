@@ -10,7 +10,7 @@ use gtk::{gio, glib};
 
 use crate::contract::cli::{self, Request};
 use crate::contract::{dbus, style};
-use crate::library::add_to_album::Outcome;
+use crate::library::add_to_album::{AlbumChoice, Outcome};
 use crate::library::{self, backup};
 use crate::window::{Reply, Window};
 use crate::{APP_ID, keys, organise};
@@ -67,7 +67,7 @@ impl App {
             Request::Export(_) | Request::Import(_) => return self.transfer(request, reply),
             Request::ListBackups => return reply(Ok((backup::list_text(&library::default_path()), 0))),
             Request::Restore(name) => return self.restore(name.clone(), reply),
-            Request::AddToAlbum(plan) if !plan.album.is_empty() => plan.clone(),
+            Request::AddToAlbum(plan) if plan.album != AlbumChoice::Ask => plan.clone(),
             _ => return self.window().handle(request, reply),
         };
         if let Some(w) = self.open_window() {

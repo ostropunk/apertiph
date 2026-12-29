@@ -2,7 +2,7 @@
 
 Everything Apertiph knows about your pictures is in one SQLite file: `~/.local/share/apertiph/library.db`
 (`$XDG_DATA_HOME/apertiph/library.db`, if you have set that). The pictures themselves aren't in it, only
-where they are. This page describes schema version 8 (`PRAGMA user_version`).
+where they are. This page describes schema version 9 (`PRAGMA user_version`).
 
 **Reading it is safe, also while Apertiph runs.** The file is in SQLite's WAL mode: one program can write
 while others read. Open it read-only:
@@ -15,7 +15,7 @@ What was written last may still be in `library.db-wal` beside it. SQLite reads b
 files next to it alone, and don't copy the library with `cp` while Apertiph runs.
 
 **Don't write to it.** Apertiph relies on rules that the file can't enforce by itself. The `sqlite3` shell,
-for one, has foreign keys switched off, so deleting an album there leaves its places behind. To change
+for one, has foreign keys switched off, so deleting an album there leaves its places and the albums in it behind. To change
 marks from outside, use `apertiph export` and `apertiph import`.
 
 ## How the tables connect
@@ -25,9 +25,9 @@ marks from outside, use `apertiph export` and `apertiph import`.
               picture, tag ─────────────────► id, name
                  │
                  ▼
- edits ──────► pictures ◄──── album_pictures ───► albums
- picture, svg    id, path      album, picture,     id, name
-                               position
+ edits ──────► pictures ◄──── album_pictures ───► albums ◄──┐
+ picture, svg    id, path      album, picture,     id, name, │
+                               position            parent ───┘
 
  roots         folders         places            (not tied to the others)
  path          path, mtime     lat, lon, name
@@ -83,8 +83,12 @@ One row for each tag that a picture has.
 | Column | Type | Means |
 |---|---|---|
 | `id` | INTEGER | the album's number. Never empty |
-| `name` | TEXT | its name; `Trip` and `trip` are the same album. Never empty |
+| `name` | TEXT | its name. Two albums in the same place (in the same album, or in none) can't have the same, and `Trip` and `trip` are the same. Never empty |
 | `created` | INTEGER | when it was made. Apertiph always sets it, though the table would let it be empty |
+| `parent` | INTEGER | the album it is in, `albums.id`. Empty for one that isn't in another |
+
+An album is never in itself, nor in one that is in it: Apertiph checks that at each move. A picture
+is in the albums around its album too; that isn't written down, but found by `parent`.
 
 ### `album_pictures`
 
@@ -146,6 +150,7 @@ must be unique.)
 | `pictures_folder` | `pictures(folder)` | the pictures of a folder |
 | `pictures_fingerprint` | `pictures(fingerprint)` | finding a file that was moved |
 | `pictures_outside` | `pictures(path)`, only those outside | looking after the pictures outside the library's folders |
+| `albums_place` | `albums(COALESCE(parent, 0), name)`, unique | no two albums with the same name in the same place |
 | `album_pictures_picture` | `album_pictures(picture)` | the albums a picture is in |
 | `album_pictures_position` | `album_pictures(album, position)` | the last place in an album |
 | `album_pictures_stands_in_for` | `album_pictures(stands_in_for)`, only those that do | giving a picture that is back its place |
@@ -175,7 +180,7 @@ starts with `missing:`.
 | a picture's row | its rows in `picture_tags`, `album_pictures` and `edits` go with it |
 | a tag from its last picture | the tag's row goes too |
 | a tag's row | its rows in `picture_tags` go; the pictures stay |
-| an album | its rows in `album_pictures` go; the pictures and their files stay |
+| an album | its rows in `album_pictures` go; the pictures and their files stay. The albums in it go too. Apertiph first gives all their pictures rows for the album around it, if there is one |
 | a folder from the library | its row in `roots` goes. Its pictures count as missing; those in albums stay, with `outside` set |
 
 A picture's row isn't removed because its file is gone. It goes only when nothing would be lost with it:
@@ -198,6 +203,7 @@ opened.
 | 6 | `places` |
 | 7 | `edits` |
 | 8 | `outside` and `trashed` in `pictures`, `stands_in_for` in `album_pictures`, four indexes; `folder` in `albums` is gone, as albums only point to pictures |
+| 9 | `parent` in `albums`, whose names are unique in the same place only; for that `albums` and `album_pictures` are made anew, with all that is in them |
 
 Before that, Apertiph makes a backup of the library as it was, and changes nothing if it can't. (Apertiph has
 done so since version 8.) `apertiph backups` lists the backups, and `apertiph restore` goes back to one; an
@@ -228,7 +234,7 @@ ones, a tag each; long paths and quick edits take more).
 These only read. Type them after the `sqlite3` line above, with your own names in place of the made-up
 ones.
 
-The pictures in an album, in the order they were put in:
+The pictures in an album, but for those that are only in its sub-albums, in the order they were put in:
 
 ```sql
 SELECT p.path
@@ -239,7 +245,10 @@ WHERE a.name = 'Trip'
 ORDER BY ap.position;
 ```
 
-The albums a picture is in:
+(If several albums have that name, this mixes them: find the right one's `id` in `albums`, and ask for
+`a.id = 12` instead.)
+
+The albums a picture was put in (not those around them):
 
 ```sql
 SELECT a.name

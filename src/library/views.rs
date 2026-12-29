@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use super::albums::with_those_in_it;
 use super::marks::{is_shown, is_shown_in};
 use super::{now, roots};
 use crate::folder;
@@ -121,7 +122,14 @@ pub fn first_pictures_in(
             ("", "p.folder = ?1 AND NOT p.outside".into(), V::Text(f.to_string_lossy().into_owned()))
         }
         View::Album(id) => {
-            ("JOIN album_pictures ap ON ap.picture = p.id", "ap.album = ?1".into(), V::Integer(*id))
+            // Those of the albums in it too, each once.
+            let filter = format!(
+                "p.id IN (SELECT ap.picture FROM album_pictures ap JOIN pictures inner_p ON inner_p.id = ap.picture
+                          WHERE ap.album IN {} AND {})",
+                with_those_in_it(1),
+                is_shown_in("ap.album", "inner_p")
+            );
+            ("", filter, V::Integer(*id))
         }
         View::Tag(id) => ("JOIN picture_tags pt ON pt.picture = p.id", "pt.tag = ?1".into(), V::Integer(*id)),
         View::Favourites => ("", "p.favourite = 1".into(), V::Null),
@@ -157,7 +165,7 @@ pub fn first_pictures_in(
         _ => String::new(),
     };
     let shown = match view {
-        View::Album(_) => is_shown_in("ap.album", "p"),
+        View::Album(_) => "1".into(), // (it says so itself)
         _ => is_shown("p"),
     };
     let sql = format!(

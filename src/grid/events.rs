@@ -219,12 +219,13 @@ pub(super) fn focused_row(list: &gtk::ListView) -> Option<gtk::TreeListRow> {
 }
 
 /// The menu for a sidebar row, if anything can be done with it: a folder with pictures can
-/// become an album.
+/// become an album; an album.
 fn place_menu(row: &glib::Object) -> Option<gio::Menu> {
     match place_of(row)? {
         Place::Folder { node, .. } if node.total() > 0 => {
             Some(build::folder_menu(&node.path, node.count > 0, !node.children.is_empty()))
         }
+        Place::View { view: View::Album(id), .. } => Some(build::album_menu(id)),
         _ => None,
     }
 }

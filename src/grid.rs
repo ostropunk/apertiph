@@ -2,6 +2,7 @@
 //! right. Choosing a picture opens it in the viewer.
 
 mod actions;
+mod album_actions;
 #[cfg(test)]
 mod album_window_tests;
 mod build;
@@ -18,7 +19,7 @@ mod thumb_loader;
 mod window_tests;
 
 pub use places::date_text;
-use places::{FolderTile, Place, Shown, Tab, folder_of, picture_of, pictures_text, place_of, places};
+use places::{Place, Shown, Tab, Tile, picture_of, pictures_text, place_of, places, tile_of};
 use target::Target;
 use thumb_loader::{EditsOf, KEEP_THUMBS, Thumb, ThumbLoader};
 
@@ -50,6 +51,8 @@ struct MenuState {
     pictures: bool,
     /// The folder shown, if it or its sub-folders hold pictures.
     folder: Option<ShownFolder>,
+    /// The album shown.
+    album: Option<i64>,
 }
 
 /// The folder the grid shows.
@@ -118,7 +121,6 @@ pub struct LibraryView {
     /// What the grid shows, and its name.
     current: RefCell<(View, String)>,
     sort: Cell<library::Sort>,
-    album_actions: [gio::SimpleAction; 2],
     pic_actions: RefCell<Option<gio::SimpleActionGroup>>,
     rebuilding: Cell<bool>,
     loader: ThumbLoader,
@@ -147,7 +149,7 @@ pub struct LibraryView {
     /// Pictures no thumbnail could be made of.
     unreadable: RefCell<HashSet<PathBuf>>,
     /// The sub-folders' tiles bound to cells, for the Menu key on the one with the focus.
-    tile_cells: RefCell<Vec<(glib::WeakRef<gtk::Box>, FolderTile)>>,
+    tile_cells: RefCell<Vec<(glib::WeakRef<gtk::Box>, Tile)>>,
     /// The ☰ menu (made again for what can be done) and the rotate buttons (only with a choice).
     menu_button: gtk::MenuButton,
     rotate: gtk::Revealer,
@@ -225,10 +227,6 @@ impl LibraryView {
             watch: focus::Watch::default(),
             current: RefCell::new((View::All, t!("place.all"))),
             sort: Cell::new(crate::settings::sort()),
-            album_actions: [
-                gio::SimpleAction::new("rename-album", None),
-                gio::SimpleAction::new("delete-album", None),
-            ],
             pic_actions: RefCell::default(),
             rebuilding: Cell::new(false),
             loader,
@@ -297,10 +295,12 @@ impl LibraryView {
 
     /// Shows an album by name. Err says why not.
     pub fn show_album(&self, name: &str) -> Result<(), String> {
-        let a = library::album_named(&self.conn, name)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| t!("albums.no_such", name = name.trim()))?;
-        self.show_view(View::Album(a.id), a.name);
+        let (id, name) = match library::album_called(&self.conn, name).map_err(|e| e.to_string())? {
+            library::Called::One { id, name } => (id, name),
+            library::Called::None => return Err(t!("albums.no_such", name = name.trim())),
+            library::Called::Several(ways) => return Err(library::add_to_album::several(name.trim(), &ways)),
+        };
+        self.show_view(View::Album(id), name);
         Ok(())
     }
 
@@ -424,12 +424,12 @@ impl LibraryView {
                         Place::Folder { root, .. } => *root,
                         _ => false,
                     };
-                // The way down to the folder or month shown.
+                // The way down to the folder, month or album shown.
                 let on_way = match (&place, &current) {
                     (Place::Folder { node, .. }, View::Folder(c)) => {
                         c.starts_with(&node.path) && c != &node.path
                     }
-                    (Place::View { view: View::Year(y), .. }, View::Month(cy, _)) => y == cy,
+                    (Place::View { children, .. }, current) => children.iter().any(|c| c.holds(current)),
                     (Place::Group { id, .. }, v) => {
                         matches!((*id, v), ("tags", View::Tag(_)) | ("ratings", View::Rated(_)))
                     }
@@ -440,6 +440,10 @@ impl LibraryView {
                 }
                 if select.is_none() && place.view().as_ref() == Some(&current) {
                     select = Some(i);
+                    // (Its name may be another now.)
+                    if let View::Album(_) = current {
+                        self.current.borrow_mut().1 = place.label();
+                    }
                 }
             }
             i += 1;
@@ -548,6 +552,7 @@ impl LibraryView {
         let list = library::pictures_in(&self.conn, &view, sort).unwrap_or_default();
         let tiles = match &view {
             View::Folder(f) => self.folder_tiles(f, sort),
+            View::Album(id) => self.album_tiles(*id, sort),
             _ => vec![],
         };
         let n = list.len();
@@ -555,17 +560,17 @@ impl LibraryView {
         let subtitle = if tiles.is_empty() {
             pictures_text(n)
         } else {
-            t!(
-                "count.folders_pictures",
-                folders = tn!("count.folders", tiles.len()),
-                pictures = pictures_text(n)
-            )
+            let tiles = match view {
+                View::Album(_) => tn!("count.albums", tiles.len()),
+                _ => tn!("count.folders", tiles.len()),
+            };
+            t!("count.tiles_pictures", tiles = tiles, pictures = pictures_text(n))
         };
         self.title.set_subtitle(&subtitle);
         self.content_page.set_title(&name);
         // Sub-folders first, then the pictures.
         let items: Vec<Shown> =
-            tiles.into_iter().map(Shown::Folder).chain(list.into_iter().map(Shown::Picture)).collect();
+            tiles.into_iter().map(Shown::Tile).chain(list.into_iter().map(Shown::Picture)).collect();
         let is_empty = items.is_empty();
         self.set_items(items);
         if is_empty {
@@ -589,12 +594,14 @@ impl LibraryView {
     }
 
     /// The tiles of a folder's sub-folders (those with pictures, in them or further down).
-    fn folder_tiles(&self, folder: &Path, sort: library::Sort) -> Vec<FolderTile> {
+    fn folder_tiles(&self, folder: &Path, sort: library::Sort) -> Vec<Tile> {
         let Ok(Some(node)) = library::folder_node(&self.conn, folder) else { return vec![] };
         node.children
             .iter()
-            .map(|c| FolderTile {
+            .map(|c| Tile {
                 path: c.path.clone(),
+                name: crate::fsx::name_of(&c.path),
+                view: View::Folder(c.path.clone()),
                 total: c.total(),
                 own: c.count > 0,
                 below: !c.children.is_empty(),
@@ -603,10 +610,28 @@ impl LibraryView {
             .collect()
     }
 
-    /// How many sub-folder tiles the grid starts with.
+    /// The tiles of the albums in an album.
+    fn album_tiles(&self, album: i64, sort: library::Sort) -> Vec<Tile> {
+        let Ok(Some(node)) = library::album_node(&self.conn, album) else { return vec![] };
+        node.children
+            .iter()
+            .map(|c| Tile {
+                // (No picture has this path: they are whole, from `/`.)
+                path: format!("album:{}", c.id).into(),
+                name: c.name.clone(),
+                view: View::Album(c.id),
+                total: c.count,
+                own: c.count > 0,
+                below: !c.children.is_empty(),
+                previews: library::album_preview(&self.conn, c.id, 4, sort).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// How many tiles (sub-folders, or albums in the album) the grid starts with.
     pub(super) fn tile_count(&self) -> u32 {
         (0..self.pictures.n_items())
-            .take_while(|&i| self.pictures.item(i).and_then(|o| folder_of(&o)).is_some())
+            .take_while(|&i| self.pictures.item(i).and_then(|o| tile_of(&o)).is_some())
             .count() as u32
     }
 }

@@ -46,7 +46,7 @@ pub(super) struct Watch {
 }
 
 fn listed(list: &[Shown]) -> Vec<Listed<'_>> {
-    list.iter().map(|s| Listed { path: s.path(), is_folder: matches!(s, Shown::Folder(_)) }).collect()
+    list.iter().map(|s| Listed { path: s.path(), is_tile: matches!(s, Shown::Tile(_)) }).collect()
 }
 
 fn is_in_menu(widget: &gtk::Widget) -> bool {
@@ -186,7 +186,7 @@ impl LibraryView {
                 // In its item, without telling the list: that costs the more, the more there are
                 // (seconds for 5,000 pictures).
                 Shown::Picture(p) => drop(item.replace(p.clone())),
-                Shown::Folder(_) => self.pictures.splice(i, 1, &[new.clone().object()]),
+                Shown::Tile(_) => self.pictures.splice(i, 1, &[new.clone().object()]),
             }
         }
         let Choice { paths: choose, is_focus_moved } = self.target.borrow_mut().list_changes(
@@ -363,7 +363,7 @@ impl LibraryView {
         let action = self.target.borrow_mut().action_for(InGrid {
             chosen,
             focused: focused.as_ref().map(Shown::path),
-            is_folder_focused: matches!(focused, Some(Shown::Folder(_))),
+            is_tile_focused: matches!(focused, Some(Shown::Tile(_))),
             in_sight: &self.pictures_in_sight(),
         });
         match action {

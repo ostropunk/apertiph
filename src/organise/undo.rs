@@ -38,8 +38,8 @@ pub(super) enum Step {
         paths: Vec<PathBuf>,
         made: bool,
     },
-    /// The pictures taken out, with their places in it.
-    OutOfAlbum {
+    /// The pictures taken out of `album`, with their places in it and in those in it.
+    OutOfAlbums {
         album: i64,
         places: Vec<library::AlbumPlace>,
     },
@@ -285,16 +285,16 @@ impl Organiser {
             }
             Step::IntoAlbum { album, paths, made } => {
                 let take_out = move |c: &Connection| {
-                    library::remove_from_album(c, album, &paths)?;
+                    library::take_back_from_album(c, album, &paths)?;
                     // An album made for these pictures goes with them.
                     let empty = library::is_album_empty(c, album)?;
                     if made && empty { library::delete_album(c, album) } else { Ok(()) }
                 };
                 self.write(take_out, move |o, r| done(o, r, vec![]));
             }
-            Step::OutOfAlbum { album, places } => {
+            Step::OutOfAlbums { album, places } => {
                 let paths = places.iter().map(|p| p.path.clone()).collect();
-                let put_back = move |c: &Connection| library::put_back_in_album(c, album, &places);
+                let put_back = move |c: &Connection| library::put_back_in_albums(c, album, &places);
                 self.write(put_back, move |o, r| done(o, r, paths));
             }
             Step::PointedTo(before) => {
@@ -721,8 +721,9 @@ mod tests {
             library::set_rating(&conn, std::slice::from_ref(&path), 4).unwrap();
             o.tell_done("rated", Step::Rating(vec![(path.clone(), 0)]));
             // Its album is gone.
-            let place = library::AlbumPlace { path: path.clone(), position: 1, stands_in_for: None };
-            o.tell_done("out", Step::OutOfAlbum { album: 77, places: vec![place] });
+            let place =
+                library::AlbumPlace { album: 77, path: path.clone(), position: 1, stands_in_for: None };
+            o.tell_done("out", Step::OutOfAlbums { album: 77, places: vec![place] });
             // The library can't keep edits any more.
             o.tell_done("edited", Step::Edited { path: path.clone(), before: None });
             conn.execute_batch(

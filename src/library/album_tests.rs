@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::add_to_album::{Error, Outcome, Plan, run};
+use super::add_to_album::{AlbumChoice, Error, Outcome, Plan, run};
 use super::*;
 use crate::testutil::TempDir;
 
@@ -101,7 +101,7 @@ fn no_album_action_touches_a_file() {
     let second = s.add("Second", &[shot.clone(), a.clone()]);
     let places = album_places(&s.conn, trip, std::slice::from_ref(&shot)).unwrap();
     remove_from_album(&s.conn, trip, std::slice::from_ref(&shot)).unwrap();
-    put_back_in_album(&s.conn, trip, &places).unwrap();
+    put_back_in_albums(&s.conn, trip, &places).unwrap();
     rename_album(&s.conn, second, "Third").unwrap();
     set_rating(&s.conn, std::slice::from_ref(&shot), 4).unwrap();
     let undo = point_to(&s.conn, &shot, &other).unwrap().unwrap();
@@ -213,6 +213,7 @@ fn an_upgrade_finds_the_pictures_of_a_folder_taken_out() {
              UPDATE pictures SET missing_since = 1 WHERE outside;
              DROP INDEX album_pictures_stands_in_for; ALTER TABLE album_pictures DROP COLUMN stands_in_for;
              ALTER TABLE pictures DROP COLUMN outside; ALTER TABLE pictures DROP COLUMN trashed;
+             DROP INDEX albums_place; ALTER TABLE albums DROP COLUMN parent;
              ALTER TABLE albums ADD COLUMN folder TEXT; PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -275,7 +276,7 @@ fn a_missing_picture_stays_in_its_album() {
     assert_eq!(missing_of(&s.conn, &[shot.clone(), a.clone()]).unwrap().len(), 2);
     // Its marks can still be changed, and it can be taken out.
     assert_eq!(set_rating(&s.conn, std::slice::from_ref(&shot), 2).unwrap(), 1);
-    assert_eq!(remove_from_album(&s.conn, id, std::slice::from_ref(&a)).unwrap(), 1);
+    remove_from_album(&s.conn, id, std::slice::from_ref(&a)).unwrap();
     // The disk is there again.
     std::fs::rename(&away, &s.out).unwrap();
     s.scan();
@@ -763,7 +764,7 @@ fn a_copy_that_stands_in_can_be_taken_out_or_kept() {
         if is_back_first {
             is_away(false);
         }
-        put_back_in_album(&s.conn, id, &places).unwrap();
+        put_back_in_albums(&s.conn, id, &places).unwrap();
         if is_back_first {
             s.scan();
         } else {
@@ -870,4 +871,327 @@ fn a_file_reached_through_another_mount_is_one_picture() {
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// The ways to all albums, as the sidebar lists them.
+fn ways(conn: &Connection) -> Vec<String> {
+    listed(&album_tree(conn).unwrap(), None).iter().map(ListedAlbum::way).collect()
+}
+
+/// Albums at these ways (`Comics/Hero`), those around them made too; their ids.
+fn albums_at<const N: usize>(conn: &Connection, ways: [&str; N]) -> [i64; N] {
+    ways.map(|way| {
+        way.split('/').fold(None, |at, name| {
+            album_at(conn, name, at).unwrap().or_else(|| create_album_in(conn, name, at).unwrap())
+        })
+    })
+    .map(Option::unwrap)
+}
+
+fn count(conn: &Connection, id: i64) -> usize {
+    album_tree(conn).unwrap().iter().find_map(|a| a.find(id)).unwrap().count
+}
+
+#[test]
+fn an_album_has_what_is_in_its_sub_albums() {
+    let s = setup("sub-albums");
+    let (a, shot, other) = (s.lib.join("a.png"), s.out.join("shot.png"), s.out.join("other.png"));
+    let before = [&a, &shot, &other].map(|p| std::fs::read(p).unwrap());
+    let [comics, hero, old] = albums_at(&s.conn, ["Comics", "Comics/Hero", "Comics/Hero/Old"]);
+    let [elsewhere] = albums_at(&s.conn, ["Elsewhere"]);
+    s.add("Hero", &[a.clone(), shot.clone()]);
+    s.add("Comics/Hero/Old", &[shot.clone(), other.clone()]);
+    s.add("Elsewhere", std::slice::from_ref(&other));
+    let shown = |id| {
+        let paths = s.paths(View::Album(id));
+        assert_eq!(count(&s.conn, id), paths.len());
+        paths
+    };
+    // One that is in two of them shows once.
+    let all = [a.clone(), other.clone(), shot.clone()];
+    assert_eq!((shown(comics), shown(hero)), (all.to_vec(), all.to_vec()));
+    assert_eq!(shown(old), [other.clone(), shot.clone()]);
+    let by_name = Sort { by: SortBy::Name, reverse: false };
+    assert_eq!(album_preview(&s.conn, comics, 2, by_name).unwrap(), all[..2]);
+    assert_eq!(marks(&s.conn, &shot).unwrap().unwrap().albums, ["Comics › Hero", "Comics › Hero › Old"]);
+
+    // Taken out of the outermost: out of those in it, not out of another. And back where it was.
+    let both = [shot.clone(), other.clone()];
+    let places = album_places(&s.conn, comics, &both).unwrap();
+    assert_eq!(places.iter().map(|p| p.album).collect::<Vec<_>>(), [hero, old, old]);
+    remove_from_album(&s.conn, comics, &both).unwrap();
+    assert_eq!((shown(comics), shown(old), shown(elsewhere)), (vec![a], vec![], vec![other.clone()]));
+    put_back_in_albums(&s.conn, comics, &places).unwrap();
+    assert_eq!((shown(comics), shown(old).len()), (all.to_vec(), 2));
+    assert_eq!(album_places(&s.conn, comics, &both).unwrap(), places);
+    // Put into it as well, and that taken back: the one further down keeps it.
+    s.add("Comics", &both[..1]);
+    take_back_from_album(&s.conn, comics, &both[..1]).unwrap();
+    assert_eq!(shown(comics), all);
+
+    // One moved away takes its own along.
+    assert_eq!(move_album(&s.conn, old, None).unwrap(), Move::Done);
+    assert_eq!(
+        (shown(comics), shown(old)),
+        (all[..1].iter().chain(&all[2..]).cloned().collect(), both_sorted(&both))
+    );
+    assert_eq!(move_album(&s.conn, old, Some(hero)).unwrap(), Move::Done);
+    // Deleted: those in it go too, and all pictures stay in the one around it, in order.
+    albums_at(&s.conn, ["Comics/Hero/Old/Older", "Comics/Robots"]);
+    delete_album(&s.conn, hero).unwrap();
+    assert_eq!(ways(&s.conn), ["Comics", "Comics › Robots", "Elsewhere"]);
+    assert_eq!(shown(comics), all);
+    let mut places = album_places(&s.conn, comics, &all).unwrap();
+    places.sort_by_key(|p| p.position);
+    assert_eq!(places.iter().map(|p| &p.path).collect::<Vec<_>>(), [&all[0], &shot, &other]);
+    // The outermost: all in it go, and no picture is lost to the library or to another album.
+    delete_album(&s.conn, comics).unwrap();
+    assert_eq!(ways(&s.conn), ["Elsewhere"]);
+    assert_eq!(shown(elsewhere), std::slice::from_ref(&other));
+    assert_eq!([&all[0], &shot, &other].map(|p| std::fs::read(p).unwrap()), before);
+}
+
+fn both_sorted(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut paths = paths.to_vec();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn a_name_is_one_albums_only_in_the_same_place() {
+    let s = setup("sub-album-names");
+    let all = ["Comics/Hero/Covers", "Comics/Robots/Covers", "Covers", "Comics/Comics"];
+    let [hero, robots, top, inner] = albums_at(&s.conn, all);
+    let [comics, hero_album] = albums_at(&s.conn, ["Comics", "Comics/Hero"]);
+    assert_eq!(albums(&s.conn).unwrap().len(), 7);
+    // Beside each other they can't, whatever the case; nor in none.
+    for (name, parent) in [("covers", Some(hero_album)), ("COVERS", None), ("New", Some(77)), (" ", None)] {
+        assert_eq!(create_album_in(&s.conn, name, parent).unwrap(), None, "{name}");
+    }
+    assert!(
+        !rename_album(&s.conn, hero_album, "robots").unwrap()
+            && !rename_album(&s.conn, comics, "Covers").unwrap()
+    );
+    assert!(rename_album(&s.conn, hero_album, "HERO").unwrap(), "its own, written in another way");
+    assert!(rename_album(&s.conn, hero_album, "Hero").unwrap());
+
+    // By name: the outermost, else the only one; else the user has to say which.
+    let called = |text: &str| match album_called(&s.conn, text).unwrap() {
+        Called::One { id, .. } => vec![id.to_string()],
+        Called::Several(ways) => ways,
+        Called::None => vec![],
+    };
+    assert_eq!((called("covers"), called(" Comics ")), (vec![top.to_string()], vec![comics.to_string()]));
+    assert_eq!(called("comics/robots/COVERS"), [robots.to_string()]);
+    assert_eq!((called("Hero"), called("Robots/Covers")), (vec![hero_album.to_string()], vec![]));
+    delete_album(&s.conn, top).unwrap();
+    assert_eq!(called("Covers"), ["Comics › Hero › Covers", "Comics › Robots › Covers"]);
+    let a = [s.lib.join("a.png")];
+    let said = s.run("Covers", &a).unwrap_err().to_string();
+    assert!(said.contains("Comics › Hero › Covers, Comics › Robots › Covers"), "{said}");
+    assert_eq!(s.add("Comics/Hero/Covers", &a), hero);
+    // Made where the way says, if that is there; else it is a name with a stroke in it.
+    s.add("comics/hero/Drafts", &a);
+    s.add("AC/DC", &a);
+    let now = ways(&s.conn);
+    assert!(now.contains(&"Comics › Hero › Drafts".into()) && now.contains(&"AC/DC".into()), "{now:?}");
+    let picked = AlbumChoice::Picked { id: robots, name: "Covers".into() };
+    let into = |album| run(&s.conn, &Plan { album, files: a.to_vec() }, &[]);
+    assert!(matches!(into(picked), Ok(Outcome::Done { album_id, made: false, .. }) if album_id == robots));
+    let gone = AlbumChoice::Picked { id: 77, name: "Covers".into() };
+    assert!(matches!(into(gone), Err(Error::Gone)));
+    let Ok(Outcome::Done { album_id: new, made: true, .. }) = into(AlbumChoice::New("Covers".into())) else {
+        panic!("a new one in none, though others have the name")
+    };
+    assert!(matches!(into(AlbumChoice::New("covers".into())), Err(Error::NameTaken)));
+
+    // Moving: never into itself or what is in it, nor beside one with the name.
+    for (id, parent) in [(comics, comics), (comics, hero_album), (comics, hero), (hero, 77), (77, comics)] {
+        assert_eq!(move_album(&s.conn, id, Some(parent)).unwrap(), Move::Impossible, "{id} in {parent}");
+    }
+    assert_eq!(move_album(&s.conn, robots, Some(hero_album)).unwrap(), Move::NameTaken);
+    assert_eq!(move_album(&s.conn, robots, None).unwrap(), Move::NameTaken);
+    assert_eq!(move_album(&s.conn, robots, Some(inner)).unwrap(), Move::Done);
+    assert_eq!(move_album(&s.conn, robots, Some(inner)).unwrap(), Move::Done, "where it is");
+    let goes_to = |id| listed(&album_tree(&s.conn).unwrap(), Some(id)).len();
+    assert_eq!((goes_to(comics), goes_to(hero_album)), (2, 6), "neither itself nor what is in it");
+
+    // Deleted, with those in it: albums with their names elsewhere stay.
+    delete_album(&s.conn, comics).unwrap();
+    assert_eq!(ways(&s.conn), ["AC/DC", "Covers"]);
+    assert_eq!(count(&s.conn, new), 1);
+    let [outer, _] = albums_at(&s.conn, ["Same", "Same/Same"]);
+    delete_album(&s.conn, outer).unwrap();
+    assert_eq!(ways(&s.conn), ["AC/DC", "Covers"]);
+}
+
+#[test]
+fn an_export_brings_sub_albums_along() {
+    let s = setup("sub-albums-export");
+    let a = [s.lib.join("a.png")];
+    let shot = [s.out.join("shot.png")];
+    albums_at(&s.conn, ["Z/Covers", "Z/Middle/Covers", "Covers", "Z/Empty"]);
+    s.add("Z/Covers", &a);
+    s.add("Z/Middle/Covers", &shot);
+    let file = s.d.path().join("export.toml");
+    transfer::export(&s.conn, &file).unwrap();
+    let mut other = open(&s.d.path().join("other/library.db")).unwrap();
+    let got = transfer::import(&mut other, &file).unwrap();
+    assert_eq!((ways(&other), got.albums_made), (ways(&s.conn), 6));
+    let has = |c: &Connection, way: &str| {
+        let Called::One { id, .. } = album_called(c, way).unwrap() else { panic!("{way}") };
+        pictures_in(c, &View::Album(id), Sort::default()).unwrap().len()
+    };
+    assert_eq!(["Z", "Z/Covers", "Z/Middle/Covers", "Covers"].map(|w| has(&other, w)), [2, 1, 1, 0]);
+    // Again: nothing more.
+    assert_eq!(transfer::import(&mut other, &file).unwrap().albums_made, 0);
+
+    // From before there were sub-albums: into the one with that name, wherever the user has put it since.
+    let old = format!(
+        "snaps_export = 1\n[[picture]]\npath = '{0}'\n[[album]]\nname = 'Middle'\npictures = ['{0}']\n\
+         [[album]]\nname = 'New'\n[[album]]\nname = ' '\nin = ['Z', '']\n",
+        a[0].display()
+    );
+    std::fs::write(&file, old).unwrap();
+    assert_eq!(transfer::import(&mut other, &file).unwrap().albums_made, 1);
+    assert_eq!((has(&other, "Z/Middle"), has(&other, "New")), (2, 0));
+}
+
+/// Speed: what the window reads each time something changes.
+#[test]
+fn many_albums_cost_little_time() {
+    let s = setup("many-albums");
+    s.conn
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 20999)
+             INSERT INTO pictures (id, path, folder, size, mtime, fingerprint, added)
+             SELECT i, '/disk/' || i || '.jpg', '/disk', i, i, 'f' || i, i FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+             INSERT INTO albums (id, name, parent) SELECT i, 'a' || i, IIF(i = 1, NULL, i / 5 + 1) FROM n WHERE i != 1
+             UNION ALL SELECT 1, 'a1', NULL ORDER BY 1;
+             INSERT INTO album_pictures (album, picture, position) SELECT id % 300 + 1, id, id FROM pictures WHERE id >= 1000;",
+        )
+        .unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(count(&s.conn, 1), 20_000);
+    assert_eq!(first_pictures_in(&s.conn, &View::Album(1), Sort::default(), None).unwrap().len(), 20_000);
+    println!("{:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+}
+
+#[test]
+fn undo_after_an_album_is_gone_loses_no_picture() {
+    let s = setup("sub-album-gone");
+    let (a, shot) = (s.lib.join("a.png"), s.out.join("shot.png"));
+    let both = [a.clone(), shot.clone()];
+    let [comics, hero] = albums_at(&s.conn, ["Comics", "Comics/Hero"]);
+    s.add("Comics", &both[..1]);
+    s.add("Comics/Hero", &both);
+    assert_eq!(albums_with(&s.conn, &both[1..]).unwrap(), 2, "the one around it too");
+    let places = album_places(&s.conn, comics, &both).unwrap();
+    remove_from_album(&s.conn, comics, &both).unwrap();
+    delete_album(&s.conn, hero).unwrap();
+    // A new album doesn't take the old one's number, or it would get the pictures.
+    let new = create_album_in(&s.conn, "Unrelated", None).unwrap().unwrap();
+    assert_ne!(new, hero);
+    put_back_in_albums(&s.conn, comics, &places).unwrap();
+    assert_eq!((s.paths(View::Album(comics)), count(&s.conn, new)), (both.to_vec(), 0));
+    // All gone: nothing to put them in, and nothing goes wrong.
+    delete_album(&s.conn, comics).unwrap();
+    put_back_in_albums(&s.conn, comics, &places).unwrap();
+}
+
+#[test]
+fn an_albums_name_can_be_typed_with_other_spaces() {
+    let s = setup("album-spaces");
+    let a = [s.lib.join("a.png")];
+    let [trip, hero, stroke] = albums_at(&s.conn, ["My Trip", "Comics/Hero", "AC/DC"]);
+    for (typed, album) in
+        [(" My  Trip", trip), ("Comics / Hero", hero), ("comics/  hero ", hero), ("AC / DC", stroke)]
+    {
+        assert_eq!(s.add(typed, &a), album, "{typed}");
+    }
+    // Two at the same way as it is typed: the user has to say which.
+    create_album_in(&s.conn, "AC/DC", None).unwrap().unwrap();
+    assert_eq!(
+        album_called(&s.conn, "AC/DC").unwrap(),
+        Called::Several(vec!["AC › DC".into(), "AC/DC".into()])
+    );
+    // Said before the user is asked where to save one that won't last.
+    let temporary = [s.out.canonicalize().unwrap()];
+    let plan = |album: &str| Plan { album: album.into(), files: vec![s.out.join("shot.png")] };
+    assert!(matches!(run(&s.conn, &plan("AC/DC"), &temporary), Err(Error::Several(..))));
+    assert!(matches!(run(&s.conn, &plan("My Trip"), &temporary), Ok(Outcome::Temporary(_))));
+}
+
+/// A picture that stands in for a missing one in one album, and was put in the other itself: with one of
+/// them deleted, both the picture and the missing one stay.
+#[test]
+fn a_stand_in_and_its_original_survive_a_deletion() {
+    for stands_in_the_outer in [true, false] {
+        let s = setup("sub-album-stand-in");
+        let [comics, hero] = albums_at(&s.conn, ["Comics", "Comics/Hero"]);
+        let both = [s.lib.join("a.png"), s.out.join("shot.png")];
+        s.add("Comics", &both[..1]);
+        s.add("Comics/Hero", &both[..1]);
+        let id = |p: &PathBuf| -> i64 {
+            s.conn
+                .query_row("SELECT id FROM pictures WHERE path = ?1", [p.to_string_lossy()], |r| r.get(0))
+                .unwrap()
+        };
+        s.add("Other", &both[1..]);
+        let in_album = if stands_in_the_outer { comics } else { hero };
+        s.conn
+            .execute(
+                "UPDATE album_pictures SET stands_in_for = ?1 WHERE album = ?2 AND picture = ?3",
+                [id(&both[1]), in_album, id(&both[0])],
+            )
+            .unwrap();
+        delete_album(&s.conn, hero).unwrap();
+        assert_eq!(s.paths(View::Album(comics)), both);
+        assert!(album_places(&s.conn, comics, &both).unwrap().iter().all(|p| p.stands_in_for.is_none()));
+    }
+}
+
+/// Version 9 makes the albums' tables anew: all that is in them stays, and what another program left
+/// behind doesn't stop it.
+#[test]
+fn an_upgrade_to_sub_albums_loses_nothing() {
+    let d = TempDir::new("album-version-9");
+    let db = d.path().join("library.db");
+    let old = Connection::open(&db).unwrap();
+    super::schema::upgrade(&old, 0, 8).unwrap();
+    old.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO pictures (id, path, folder, size, mtime, fingerprint, missing_since)
+             VALUES (1, '/x/a.png', '/x', 1, 1, 'f', NULL), (2, '/x/b.png', '/x', 1, 1, 'g', 5);
+         INSERT INTO albums (id, name, created) VALUES (3, 'Trip', 7), (9, 'Åre', NULL), (10, 'åre', 8);
+         INSERT INTO album_pictures (album, picture, position, stands_in_for)
+             VALUES (3, 1, 4, 2), (3, 2, 1, NULL), (10, 1, 2, 77), (3, 88, 3, NULL), (99, 1, 1, NULL);",
+    )
+    .unwrap();
+    drop(old);
+    let c = open(&db).unwrap();
+    let rows = |sql: &str| -> Vec<String> {
+        let mut st = c.prepare(sql).unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(
+        rows("SELECT concat_ws('|', id, name, created, parent) FROM albums ORDER BY id"),
+        ["3|Trip|7", "9|Åre", "10|åre|8"]
+    );
+    assert_eq!(
+        rows("SELECT concat_ws('|', album, picture, position, stands_in_for) FROM album_pictures ORDER BY 1"),
+        ["10|1|2", "3|1|4|2", "3|2|1"]
+    );
+    assert!(rows("SELECT \"table\" FROM pragma_foreign_key_check").is_empty());
+    // Numbers go on after the last.
+    assert_eq!(create_album_in(&c, "New", Some(3)).unwrap(), Some(11));
+    delete_album(&c, 3).unwrap();
+    assert_eq!(rows("SELECT name FROM albums ORDER BY id"), ["Åre", "åre"]);
+    assert_eq!(album_pictures_of(&c, 3), 0);
+}
+
+fn album_pictures_of(conn: &Connection, album: i64) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM album_pictures WHERE album = ?1", [album], |r| r.get(0)).unwrap()
 }

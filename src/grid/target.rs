@@ -40,7 +40,7 @@ pub(super) struct InGrid<'a> {
     pub chosen: Vec<PathBuf>,
     /// The picture or folder with the focus; None with the focus elsewhere.
     pub focused: Option<&'a Path>,
-    pub is_folder_focused: bool,
+    pub is_tile_focused: bool,
     /// The pictures that can be seen.
     pub in_sight: &'a HashSet<PathBuf>,
 }
@@ -49,7 +49,7 @@ pub(super) struct InGrid<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Listed<'a> {
     pub path: &'a Path,
-    pub is_folder: bool,
+    pub is_tile: bool,
 }
 
 /// What the grid is to have chosen in its new list. (`Target::focus`: what is to have the focus.)
@@ -183,7 +183,7 @@ impl Target {
         let (kept, gone): (Vec<_>, Vec<_>) = chosen.into_iter().chain(gone).partition(has);
         self.gone = gone;
 
-        let pictures: HashSet<&Path> = new.iter().filter(|l| !l.is_folder).map(|l| l.path).collect();
+        let pictures: HashSet<&Path> = new.iter().filter(|l| !l.is_tile).map(|l| l.path).collect();
         let nearest = |to: Option<&PathBuf>, among: &dyn Fn(&Path) -> bool| {
             let at = to.and_then(|to| old.iter().position(|p| p == to))?;
             let is_one = |p: &&PathBuf| among(p);
@@ -236,7 +236,7 @@ impl Target {
     /// What an action is to do now. Told once that something is in the way, the user can do it by
     /// repeating it.
     pub fn action_for(&mut self, now: InGrid) -> ActionFor {
-        let InGrid { chosen, focused, is_folder_focused, in_sight } = now;
+        let InGrid { chosen, focused, is_tile_focused, in_sight } = now;
         if !chosen.is_empty() {
             // The one to scroll to, if there is none to be seen.
             let out_of_sight = || {
@@ -264,7 +264,7 @@ impl Target {
             Some(path)
                 if self.gone.is_empty()
                     && self.instead_of.is_none()
-                    && !is_folder_focused
+                    && !is_tile_focused
                     && self.focus() == Some(path) =>
             {
                 let path = path.to_path_buf();
@@ -298,12 +298,12 @@ mod tests {
         names.split_whitespace().map(PathBuf::from).collect()
     }
 
-    fn is_folder(path: &Path) -> bool {
+    fn is_tile(path: &Path) -> bool {
         path.to_string_lossy().chars().all(char::is_uppercase)
     }
 
     fn listed(paths: &[PathBuf]) -> Vec<Listed<'_>> {
-        paths.iter().map(|path| Listed { path, is_folder: is_folder(path) }).collect()
+        paths.iter().map(|path| Listed { path, is_tile: is_tile(path) }).collect()
     }
 
     impl Grid {
@@ -379,7 +379,7 @@ mod tests {
             self.target.action_for(InGrid {
                 chosen: self.chosen.clone(),
                 focused: self.focus.as_deref(),
-                is_folder_focused: self.focus.as_deref().is_some_and(is_folder),
+                is_tile_focused: self.focus.as_deref().is_some_and(is_tile),
                 in_sight: &in_sight,
             })
         }

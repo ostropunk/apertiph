@@ -18,6 +18,7 @@ mod undo;
 mod work;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -27,7 +28,7 @@ use rusqlite::Connection;
 
 use crate::fsx::{self, name_of};
 use crate::library;
-use crate::library::add_to_album::{self, Outcome, Plan};
+use crate::library::add_to_album::{self, AlbumChoice, Outcome, Plan};
 use crate::turn_log::{TurnLog, Turns};
 use crate::ui;
 
@@ -460,11 +461,20 @@ impl Organiser {
                 let paths = t.clone();
                 let change = move |c: &Connection| {
                     let places = library::album_places(c, id, &paths)?;
-                    let step = (!places.is_empty()).then_some(undo::Step::OutOfAlbum { album: id, places });
-                    Ok((library::remove_from_album(c, id, &paths)?, step))
+                    library::remove_from_album(c, id, &paths)?;
+                    let taken: HashSet<&PathBuf> = places.iter().map(|p| &p.path).collect();
+                    let (n, further_down) = (taken.len(), places.iter().any(|p| p.album != id));
+                    Ok((n, further_down, (n > 0).then_some(undo::Step::OutOfAlbums { album: id, places })))
                 };
                 o.write(change, move |o, r| {
-                    o.report(r, |k| t!("marks.taken_out_of_album", pictures = which(&t, k)));
+                    let further_down = r.as_ref().is_ok_and(|r| r.1);
+                    o.report(r.map(|(n, _, step)| (n, step)), |k| {
+                        let pictures = which(&t, k);
+                        match further_down {
+                            true => t!("marks.taken_out_of_albums", pictures = pictures),
+                            false => t!("marks.taken_out_of_album", pictures = pictures),
+                        }
+                    });
                 });
             }),
         );

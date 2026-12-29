@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
-use crate::library::add_to_album::Plan;
+use crate::library::add_to_album::{AlbumChoice, Plan};
 
 // Every help text is a key in the language files (cli.…).
 #[derive(Parser, Debug)]
@@ -130,8 +130,8 @@ impl Cli {
         let abs = |v: Vec<PathBuf>| v.iter().map(|p| absolute(cwd, p)).collect::<Vec<_>>();
         match self.command {
             Some(Command::AddToAlbum { name, files, choose, _move }) => Request::AddToAlbum(Plan {
-                // With --choose the first is a picture too, and the album "" (asked for).
-                album: if choose { String::new() } else { name.to_string_lossy().into_owned() },
+                // With --choose the first is a picture too, and the album is asked for.
+                album: if choose { AlbumChoice::Ask } else { (&*name.to_string_lossy()).into() },
                 files: abs(if choose { std::iter::once(name).chain(files).collect() } else { files }),
             }),
             Some(Command::Slideshow { paths, album, interval }) => {
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(
             req("add-to-album --choose s.png t.png"),
             Request::AddToAlbum(Plan {
-                album: String::new(),
+                album: AlbumChoice::Ask,
                 files: vec![p("/home/u/s.png"), p("/home/u/t.png")],
             })
         );
@@ -213,7 +213,7 @@ mod tests {
         // --move, which means nothing any more.
         assert_eq!(
             req("add-to-album --choose --move -- -odd.png"),
-            Request::AddToAlbum(Plan { album: String::new(), files: vec![p("/home/u/-odd.png")] })
+            Request::AddToAlbum(Plan { album: AlbumChoice::Ask, files: vec![p("/home/u/-odd.png")] })
         );
         assert!(fails("add-to-album --choose"));
     }

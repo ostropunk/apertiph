@@ -28,6 +28,12 @@ impl Opened {
         (item.accessible_label().to_string(), under)
     }
 
+    /// An item of an album's menu.
+    fn album_act(&self, action: &str, album: &str) {
+        let id = library::album_named(&self.view.conn, album).unwrap().unwrap().id;
+        self.view.page.activate_action(&format!("library.{action}"), Some(&id.to_variant())).unwrap();
+    }
+
     fn shows(&self, text: &str) -> bool {
         let is_it = |w: &gtk::Widget| {
             w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label().contains(text))
@@ -132,7 +138,7 @@ fn window_albums_follow_a_file_outside_the_library() {
         o.act("remove-from-album");
         o.a_moment().await;
         assert_eq!(o.names(), ["p03.png"]);
-        view.page.activate_action("library.delete-album", None).unwrap();
+        o.album_act("delete-album", "Trip");
         o.a_moment().await;
         o.press(&t!("albums.delete")).await;
         assert!(library::albums(&view.conn).unwrap().is_empty());
@@ -204,5 +210,166 @@ fn window_albums_the_trash_says_how_many() {
         o.undo().await;
         assert_eq!(o.names(), ["p00.png", "p01.png", "p02.png"]);
         assert_eq!(library::marks(&view.conn, &o.paths[1]).unwrap().unwrap().albums, ["One", "Two"]);
+    });
+}
+
+/// Albums in an album: made there, listed below it, shown as tiles before its own pictures, moved, and
+/// kept when the one around them is deleted.
+#[test]
+fn window_albums_in_albums() {
+    with_the_grid(async |o| {
+        let view = &o.view;
+        let rows = || {
+            let model = view.sidebar_sel.model().and_downcast::<gtk::TreeListModel>().unwrap();
+            let rows = (0..model.n_items()).filter_map(|i| model.row(i));
+            rows.map(|r| (r.depth(), place_of(r.upcast_ref()).unwrap().label())).collect::<Vec<_>>()
+        };
+        let row = |depth, name: &str| (depth, name.to_string());
+        let tiles = || {
+            let tiles = (0..view.tile_count()).filter_map(|i| tile_of(&view.pictures.item(i).unwrap()));
+            tiles.map(|t| (t.name, t.total, t.previews.len())).collect::<Vec<_>>()
+        };
+        let shown = || view.title.title().to_string();
+        let name_it = async |name: &str| {
+            let entry = find(o.window.upcast_ref(), &|w| w.is_mapped() && w.is::<gtk::Entry>());
+            entry.and_downcast::<gtk::Entry>().expect("a place for the name").set_text(name);
+            o.press(&t!("albums.make")).await;
+        };
+        let choose_album = async |way: &str| {
+            let is_it = |w: &gtk::Widget| {
+                w.is_mapped() && w.downcast_ref::<adw::ActionRow>().is_some_and(|r| r.title() == way)
+            };
+            let row = find(o.window.upcast_ref(), &is_it).and_downcast::<adw::ActionRow>();
+            let button = row.and_then(|r| r.activatable_widget()).and_downcast::<gtk::Button>();
+            button.unwrap_or_else(|| panic!("a row “{way}”")).emit_clicked();
+            o.a_moment().await;
+        };
+        for (album, pictures) in [("Comics", 0..1), ("Hero", 1..4)] {
+            let plan = Plan { album: album.into(), files: o.paths[pictures].to_vec() };
+            view.organiser.add_to_album(plan, None);
+        }
+        o.a_moment().await;
+        view.show_album("Comics").unwrap();
+        o.a_moment().await;
+        assert_eq!(rows(), [row(0, "Comics"), row(0, "Hero")]);
+
+        // A new one in the album shown: it shows, below the one it is in.
+        o.album_act("new-sub-album", "Comics");
+        o.a_moment().await;
+        assert!(o.shows(&t!("albums.new_sub_title", name = "Comics")));
+        name_it("Zorro").await;
+        assert_eq!(
+            (shown(), rows()),
+            ("Zorro".into(), vec![row(0, "Comics"), row(1, "Zorro"), row(0, "Hero")])
+        );
+
+        // One there was before goes in too.
+        o.album_act("move-album", "Hero");
+        o.a_moment().await;
+        assert!(!o.shows(&t!("albums.in_none")), "it is in none already");
+        choose_album("Comics").await;
+        view.show_album("Comics").unwrap();
+        o.a_moment().await;
+        assert_eq!(rows(), [row(0, "Comics"), row(1, "Hero"), row(1, "Zorro")]);
+        assert_eq!(tiles(), [("Hero".into(), 3, 3), ("Zorro".into(), 0, 0)]);
+        assert_eq!(o.names(), ["p00.png", "p01.png", "p02.png", "p03.png"], "those of the albums in it too");
+        let says =
+            t!("count.tiles_pictures", tiles = tn!("count.albums", 2), pictures = tn!("count.pictures", 4));
+        assert_eq!(view.title.subtitle(), says);
+        view.page.activate_action("library.select-all", None).unwrap();
+        assert_eq!(view.selected_paths(), o.paths[..4], "no tile is chosen");
+        // Out of the outer one: out of the inner too, or it would still show. And back with Undo.
+        o.choose(3);
+        o.a_moment().await;
+        o.act("remove-from-album");
+        o.a_moment().await;
+        assert_eq!((o.names().len(), tiles()[0].1), (3, 2));
+        assert!(o.shows(&t!("marks.taken_out_of_albums", pictures = t!("count.named", name = "p01.png"))));
+        o.undo().await;
+        assert_eq!((o.names().len(), tiles()[0].1), (4, 3));
+
+        // Into one by its tile.
+        view.grid.emit_by_name::<()>("activate", &[&0u32]);
+        o.a_moment().await;
+        assert_eq!((shown(), o.names().len(), view.tile_count()), ("Hero".into(), 3, 0));
+        // Renamed from the outside: the one shown stays.
+        let zorro = library::album_named(&view.conn, "Zorro").unwrap().unwrap().id;
+        view.rename_album(zorro, "Zorro 2".into());
+        o.a_moment().await;
+        assert_eq!((shown(), rows()[2].clone()), ("Hero".into(), row(1, "Zorro 2")));
+
+        // Deleted while one in it shows: both go, the pictures stay, and the one around them shows.
+        o.album_act("new-sub-album", "Hero");
+        o.a_moment().await;
+        name_it("Inner").await;
+        assert_eq!((shown(), rows()[2].clone()), ("Inner".into(), row(2, "Inner")));
+        o.album_act("delete-album", "Hero");
+        o.a_moment().await;
+        assert!(o.shows(&tn!("albums.delete_those_in_it", 1)));
+        assert!(o.shows(&t!("albums.delete_keeps_in", name = "Comics")));
+        o.press(&t!("albums.delete")).await;
+        assert_eq!((shown(), rows()), ("Comics".into(), vec![row(0, "Comics"), row(1, "Zorro 2")]));
+        assert_eq!(o.names().len(), 4);
+        // Without pictures or one around it, nothing is said of them.
+        o.album_act("delete-album", "Zorro 2");
+        o.a_moment().await;
+        assert!(!o.shows(&t!("albums.delete_keeps_in", name = "Comics")));
+        assert!(!o.shows(&tn!("albums.delete_those_in_it", 1)));
+        o.press(&t!("albums.delete")).await;
+        o.album_act("delete-album", "Comics");
+        o.a_moment().await;
+        o.press(&t!("albums.delete")).await;
+        assert_eq!((shown(), rows()), (Tab::Albums.title(), vec![]), "no album is left");
+        view.show_view(View::All, t!("place.all"));
+        o.a_moment().await;
+        assert_eq!(o.names().len(), o.paths.len(), "every picture is in the library still");
+        for (album, pictures) in [("Hero", 1..4), ("Zorro 2", 0..0)] {
+            let id = library::create_album_in(&view.conn, album, None).unwrap().unwrap();
+            library::add_to_album(&view.conn, id, &o.paths[pictures]).unwrap();
+        }
+        view.refresh();
+        view.show_album("Hero").unwrap();
+        o.a_moment().await;
+
+        // And out of one again.
+        o.album_act("move-album", "Zorro 2");
+        o.a_moment().await;
+        choose_album("Hero").await;
+        o.album_act("move-album", "Zorro 2");
+        o.a_moment().await;
+        assert!(o.shows(&t!("albums.now_in", name = "Hero")));
+        choose_album(&t!("albums.in_none")).await;
+        assert_eq!(rows(), [row(0, "Hero"), row(0, "Zorro 2")]);
+
+        // The same name in two albums; asked for by name, the user is told the ways.
+        for album in ["Hero", "Zorro 2"] {
+            o.album_act("new-sub-album", album);
+            o.a_moment().await;
+            name_it("Covers").await;
+            assert_eq!(shown(), "Covers");
+        }
+        assert_eq!(rows(), [row(0, "Hero"), row(1, "Covers"), row(0, "Zorro 2"), row(1, "Covers")]);
+        assert!(view.show_album("Covers").unwrap_err().contains("Hero › Covers, Zorro 2 › Covers"));
+        view.show_album("Hero/Covers").unwrap();
+        o.album_act("move-album", "Hero/Covers");
+        o.a_moment().await;
+        choose_album("Zorro 2").await;
+        assert!(o.shows(&t!("albums.name_taken_in", to = "Zorro 2", name = "Covers")));
+        // Picked in the list, pictures go into that one.
+        view.show_album("Hero").unwrap();
+        o.choose(1);
+        o.a_moment().await;
+        o.act("add-to-album");
+        o.a_moment().await;
+        choose_album("Zorro 2 › Covers").await;
+        let count = |way| library::album_named(&view.conn, way).unwrap().unwrap().count;
+        assert_eq!(["Hero/Covers", "Zorro 2/Covers", "Zorro 2"].map(count), [0, 1, 1]);
+        // Deleted, it leaves its picture to the one around it, and the question says so.
+        o.album_act("delete-album", "Zorro 2/Covers");
+        o.a_moment().await;
+        assert!(o.shows(&t!("albums.delete_keeps_in", name = "Zorro 2")));
+        o.press(&t!("albums.delete")).await;
+        assert_eq!((shown(), count("Zorro 2")), ("Hero".into(), 1));
+        assert!(o.paths.iter().all(|p| p.exists()));
     });
 }

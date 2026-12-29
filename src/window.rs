@@ -340,7 +340,7 @@ impl Window {
                 self.present();
             }
             // No album named: asked, in the window.
-            Request::AddToAlbum(plan) if plan.album.is_empty() => {
+            Request::AddToAlbum(plan) if plan.album == crate::library::add_to_album::AlbumChoice::Ask => {
                 self.present();
                 // Picked in the window: what came of it is told there too.
                 let o = self.organiser.clone();

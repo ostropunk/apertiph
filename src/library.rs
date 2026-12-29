@@ -8,6 +8,7 @@
 //! - [`views`]: what the grid and the sidebar show
 //! - [`writer`]: the window's writes, off its thread
 //! - [`marks`]: what only the library knows: ratings, favourites, tags, albums
+//! - [`albums`]: albums in albums
 //! - [`outside`]: pictures outside the library's folders, which have entries of their own
 //! - [`add_to_album`]: putting pictures into an album by name
 //! - [`backup`]: copies of the library file
@@ -18,6 +19,7 @@
 pub mod add_to_album;
 #[cfg(test)]
 mod album_tests;
+mod albums;
 pub mod backup;
 #[cfg(test)]
 mod database_page_tests;
@@ -31,6 +33,7 @@ pub mod transfer;
 mod views;
 mod writer;
 
+pub use albums::*;
 pub use marks::*;
 pub use outside::*;
 pub use scan::*;
