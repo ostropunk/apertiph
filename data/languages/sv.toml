@@ -10,8 +10,8 @@ none_yet = "Inga än"
 
 [count]
 folders = { one = "{count} mapp", other = "{count} mappar" }
-tiles_pictures = "{tiles}, {pictures}"
 albums = { one = "{count} album", other = "{count} album" }
+folders_pictures = "{folders}, {pictures}"
 named = "”{name}”"
 pictures = { one = "{count} bild", other = "{count} bilder" }
 
@@ -29,6 +29,7 @@ folder_export = "Exportera bilderna…"
 folder_rename = "Byt namn på bilderna…"
 folder_to_album = "Skapa album av mappen…"
 folder_tree_to_album = "Skapa album av mappen och undermapparna…"
+go_to_album = "Gå till album"
 import = "Importera bibliotek…"
 import_move = "Flytta vid import"
 import_pictures = "Importera bilder…"
@@ -78,6 +79,7 @@ add_title = { one = "Lägg {count} bild i ett album", other = "Lägg {count} bil
 add_to = "Lägg i ”{name}”"
 add_to_spoken = "Lägg i albumet {name}"
 albums = "Album"
+all_in = "Allt i ”{name}”"
 another_has_name = "Ett annat album på samma ställe heter så"
 cancelled = "Avbrutet: inget lades till"
 couldnt_make = "Kunde inte skapa albumet: {error}"
@@ -107,6 +109,7 @@ moved_out = "”{name}” ligger inte längre i något annat album"
 name_taken = "Ett album heter redan så: välj det i listan"
 name_taken_in = "”{to}” har redan ett album som heter ”{name}”"
 name_taken_short = "Ett album heter redan så"
+narrow_spoken = "Visar: {album}"
 needs_name = "Ett album behöver ett namn"
 new_album = "Nytt album"
 new_sub_title = "Nytt album i ”{name}”"
@@ -268,7 +271,6 @@ rating = "Betyg"
 taken = "Datum tagen"
 
 [cell]
-album_spoken = "Albumet {name}, {pictures}"
 folder_spoken = "Mappen {name}, {pictures}"
 and = "{text}, {more}"
 edited = "redigerad"

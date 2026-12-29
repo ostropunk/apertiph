@@ -12,6 +12,7 @@ mod focus;
 #[cfg(test)]
 pub(crate) mod key_tests;
 mod list_change;
+mod narrowing;
 mod places;
 mod target;
 mod thumb_loader;
@@ -53,6 +54,8 @@ struct MenuState {
     folder: Option<ShownFolder>,
     /// The album shown.
     album: Option<i64>,
+    /// Those the chosen picture is in, to go to.
+    albums: Vec<library::ListedAlbum>,
 }
 
 /// The folder the grid shows.
@@ -155,6 +158,10 @@ pub struct LibraryView {
     rotate: gtk::Revealer,
     /// Rename… and Export… (only with more than one chosen).
     many: gtk::Revealer,
+    narrow: gtk::MenuButton,
+    narrow_action: gio::SimpleAction,
+    /// Those in its menu.
+    narrow_albums: RefCell<Vec<library::ListedAlbum>>,
     /// What the ☰ menu was last made for.
     menu_state: RefCell<MenuState>,
 }
@@ -195,6 +202,7 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
+            narrow,
         } = build::widgets();
         let tab = crate::settings::tab().and_then(|k| Tab::from_key(&k)).unwrap_or(Tab::Library);
         tabs.set_visible_child_name(tab.key());
@@ -245,6 +253,13 @@ impl LibraryView {
             menu_button,
             rotate,
             many,
+            narrow,
+            narrow_albums: RefCell::default(),
+            narrow_action: gio::SimpleAction::new_stateful(
+                "narrow-to",
+                Some(glib::VariantTy::INT64),
+                &0i64.to_variant(),
+            ),
             is_outdated: Cell::new(false),
             cells: RefCell::default(),
             edits: RefCell::default(),
@@ -476,6 +491,7 @@ impl LibraryView {
             self.empty_folder.set_description(Some(&text));
             self.new_album.set_visible(tab == Tab::Albums);
             self.stack.set_visible_child_name("empty");
+            self.narrow.set_visible(false);
             self.title.set_title(&tab.title());
             self.title.set_subtitle("");
             self.content_page.set_title(&tab.title());
@@ -484,6 +500,7 @@ impl LibraryView {
         if empty {
             self.set_items(vec![]);
             self.stack.set_visible_child_name("welcome");
+            self.narrow.set_visible(false);
             self.welcome_button.grab_focus();
             self.title.set_title(&t!("library.pictures"));
             self.title.set_subtitle("");
@@ -522,6 +539,11 @@ impl LibraryView {
         }
         self.go_to_place(view, label);
         self.refresh();
+        // The sidebar shows where that is.
+        let row = self.sidebar_sel.selected();
+        if row != gtk::INVALID_LIST_POSITION {
+            self.sidebar_list.scroll_to(row, gtk::ListScrollFlags::NONE, None);
+        }
     }
 
     /// The sidebar's choice into the grid: at once, unless it changed a moment ago (the keys
@@ -547,12 +569,12 @@ impl LibraryView {
     }
 
     pub(super) fn show_pictures(&self) {
+        self.update_narrowing();
         let (view, name) = self.current.borrow().clone();
         let sort = self.sort.get();
         let list = library::pictures_in(&self.conn, &view, sort).unwrap_or_default();
         let tiles = match &view {
             View::Folder(f) => self.folder_tiles(f, sort),
-            View::Album(id) => self.album_tiles(*id, sort),
             _ => vec![],
         };
         let n = list.len();
@@ -560,11 +582,8 @@ impl LibraryView {
         let subtitle = if tiles.is_empty() {
             pictures_text(n)
         } else {
-            let tiles = match view {
-                View::Album(_) => tn!("count.albums", tiles.len()),
-                _ => tn!("count.folders", tiles.len()),
-            };
-            t!("count.tiles_pictures", tiles = tiles, pictures = pictures_text(n))
+            let folders = tn!("count.folders", tiles.len());
+            t!("count.folders_pictures", folders = folders, pictures = pictures_text(n))
         };
         self.title.set_subtitle(&subtitle);
         self.content_page.set_title(&name);
@@ -601,7 +620,6 @@ impl LibraryView {
             .map(|c| Tile {
                 path: c.path.clone(),
                 name: crate::fsx::name_of(&c.path),
-                view: View::Folder(c.path.clone()),
                 total: c.total(),
                 own: c.count > 0,
                 below: !c.children.is_empty(),
@@ -610,25 +628,7 @@ impl LibraryView {
             .collect()
     }
 
-    /// The tiles of the albums in an album.
-    fn album_tiles(&self, album: i64, sort: library::Sort) -> Vec<Tile> {
-        let Ok(Some(node)) = library::album_node(&self.conn, album) else { return vec![] };
-        node.children
-            .iter()
-            .map(|c| Tile {
-                // (No picture has this path: they are whole, from `/`.)
-                path: format!("album:{}", c.id).into(),
-                name: c.name.clone(),
-                view: View::Album(c.id),
-                total: c.count,
-                own: c.count > 0,
-                below: !c.children.is_empty(),
-                previews: library::album_preview(&self.conn, c.id, 4, sort).unwrap_or_default(),
-            })
-            .collect()
-    }
-
-    /// How many tiles (sub-folders, or albums in the album) the grid starts with.
+    /// How many tiles (sub-folders) the grid starts with.
     pub(super) fn tile_count(&self) -> u32 {
         (0..self.pictures.n_items())
             .take_while(|&i| self.pictures.item(i).and_then(|o| tile_of(&o)).is_some())

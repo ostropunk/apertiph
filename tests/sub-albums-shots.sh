@@ -2,10 +2,10 @@
 # Albums in albums, in a running Wayland session with its own empty home:
 #   sub-albums-shots.sh APERTIPH-BINARY PICTURE-FOLDER OUT-FOLDER
 # PICTURE-FOLDER as made by make-pictures.sh. A sub-album is made from the menu, an album that was there
-# is moved into another, one is opened by its tile, and two are deleted with those in them; checks what a
-# screen reader hears, the library, an export, and that no file is touched. Needs grim, wtype,
-# python-gobject; types into the session, so run it in a test machine. Lines starting with FAIL are
-# failed checks.
+# is moved into another, the pictures are narrowed down to one of them, a picture's menu leads to its
+# album, and two are deleted with those in them; checks what a screen reader hears, the library, an
+# export, and that no file is touched. Needs grim, wtype, python-gobject; types into the session, so run
+# it in a test machine. Lines starting with FAIL are failed checks.
 B=$(realpath "${1:?binary}"); P=$(realpath "${2:?pictures}"); O=${3:?out}; T=$(dirname "$0")
 mkdir -p "$O"; rm -f "$O"/apertiph-sub-*.png; : >"$O/apertiph.log"
 H=$(mktemp -d ~/.cache/apertiph-home.XXXXXX)
@@ -41,12 +41,25 @@ menu "Move to Another Album…"; shot sub-move-album 0.3
 press "Move to Comics"; sleep 1
 want "Comics<-, Hero<Comics, Robots<Comics" "an album moved into another"
 start --album Comics; sleep 2; shot sub-album-with-sub-albums 0.5
-hears "Album Hero, 4 pictures" "a sub-album's tile"
-hears "2 albums, 6 pictures" "the title: those in the sub-albums too"
+hears "6 pictures" "the title: those in the sub-albums too"
+python3 "$T/a11y.py" 2>/dev/null | grep -qF "Album Hero" && fail "a tile for a sub-album"
+hears "Showing: All in “Comics”" "the button above the pictures"
 for _ in $(seq 20); do python3 "$T/a11y.py" --focus | grep -q "table cell" && break; k -k Tab; done
-k -k Home; k -k Return; sleep 1.5; shot sub-in-a-sub-album 0.2
-hears "02-plasma" "in the sub-album, opened by its tile"
-python3 "$T/a11y.py" 2>/dev/null | grep -qF "Album Hero, 4" && fail "the tile still shows"
+press "Showing: All in “Comics”"; shot sub-narrowing 0.3
+k -k Down; k -k Return; sleep 1.5; shot sub-in-a-sub-album 0.2
+hears "Showing: Hero" "narrowed down to a sub-album"
+python3 "$T/a11y.py" --focus | grep -qF "Showing: Hero" || fail "the button with the focus isn't named: $(python3 "$T/a11y.py" --focus)"
+hears "4 pictures" "the sub-album's pictures alone"
+for _ in $(seq 20); do python3 "$T/a11y.py" --focus | grep -q "table cell" && break; k -k Tab; done
+k -k Home; k -M shift -k F10 -m shift; shot sub-picture-menu 0.4; k -k Escape
+start --album Comics; sleep 1.5
+for _ in $(seq 20); do python3 "$T/a11y.py" --focus | grep -q "table cell" && break; k -k Tab; done
+k -k End; k -M shift -k F10 -m shift; sleep 0.4
+hears "Go to Album" "the menu of a picture that is in a sub-album"; shot sub-go-to-album 0.2
+press "Go to Album"; shot sub-go-to-which 0.3
+press "Comics › Robots"; sleep 1.5; shot sub-gone-to 0.2
+hears "Showing: Robots" "the album the picture was put in"
+[ "$(python3 "$T/a11y.py" --selected)" = "selected: 1" ] || fail "the picture isn't chosen there"
 "$B" export "$H/marks.toml" >/dev/null || fail "export"
 [ "$(grep -cF 'in = ["Comics"]' "$H/marks.toml")" = 2 ] || fail "the export doesn't say where the albums are"
 # The same name in two albums.
@@ -59,7 +72,7 @@ hears "The album in it goes too." "the question before one with a sub-album is d
 hears "The pictures stay in “Comics”." "where its pictures stay"
 press "Delete Album"; sleep 1.5; shot sub-deleted 0.2
 want "Comics<-, Covers<Robots, Robots<Comics" "a sub-album deleted, with the one in it"
-hears "1 album, 6 pictures" "the one around it shows, with all pictures"
+hears "6 pictures" "the one around it shows, with all pictures"
 menu "Delete Album…"
 hears "The 2 albums in it go too." "the question before the outermost is deleted"
 press "Delete Album"; sleep 1

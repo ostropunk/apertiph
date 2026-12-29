@@ -68,8 +68,10 @@ first, as folders with four of their pictures on them.
 (or press Menu on it). **Move to Another Album…** puts an album that you have already into another, with
 all that is in it, or takes it out again.
 
-- **Pictures** in a sub-album are in the album around it too: *Comics* shows its sub-albums, then all
-  pictures in it and in them, each once. So does its slideshow. **Remove from This Album** in *Comics*
+- **Pictures** in a sub-album are in the album around it too: *Comics* shows all pictures in it and in its
+  sub-albums together, each once. So does its slideshow. To see only those of *Hero*, choose it in the
+  sidebar, or with the button above the pictures (**All in “Comics”**). Right-click a picture and choose
+  **Go to Album** for the album it was put in. **Remove from This Album** in *Comics*
   takes a picture out of *Hero* too, or it would still show; Undo puts it back in both.
 - **Names:** *Hero* and *Robots* can both have a *Covers*. Only albums side by side need different names.
 - **Deleting** an album deletes its sub-albums too. All their pictures stay in the album around it: with

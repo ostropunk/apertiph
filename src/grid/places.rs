@@ -242,15 +242,12 @@ pub(super) fn place_of(obj: &glib::Object) -> Option<Place> {
     Some(item.borrow::<Place>().clone())
 }
 
-/// A sub-folder in the grid, or an album in the album shown, before the pictures: shown by up to four of
-/// the pictures in it or further down.
+/// A sub-folder in the grid, before the pictures: shown by up to four of the pictures in it or further
+/// down.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Tile {
-    /// What tells it from the others: the folder's path; for an album one that no file has.
     pub path: PathBuf,
     pub name: String,
-    /// Where it leads.
-    pub view: View,
     /// Pictures in it and below.
     pub total: usize,
     pub own: bool,

@@ -11,8 +11,8 @@ none_yet = "None yet"
 
 [count]
 folders = { one = "{count} folder", other = "{count} folders" }
-tiles_pictures = "{tiles}, {pictures}"
 albums = { one = "{count} album", other = "{count} albums" }
+folders_pictures = "{folders}, {pictures}"
 named = "“{name}”"
 pictures = { one = "{count} picture", other = "{count} pictures" }
 
@@ -30,6 +30,7 @@ folder_export = "Export Pictures…"
 folder_rename = "Rename Pictures…"
 folder_to_album = "Make Album from Folder…"
 folder_tree_to_album = "Make Album from Folder and Subfolders…"
+go_to_album = "Go to Album"
 import = "Import Library…"
 import_move = "Move When Importing"
 import_pictures = "Import Pictures…"
@@ -79,6 +80,7 @@ add_title = { one = "Add {count} picture to an Album", other = "Add {count} pict
 add_to = "Add to “{name}”"
 add_to_spoken = "Add to album {name}"
 albums = "Albums"
+all_in = "All in “{name}”"
 another_has_name = "Another album in the same place has that name"
 cancelled = "Cancelled: nothing was added"
 couldnt_make = "Couldn't make the album: {error}"
@@ -108,6 +110,7 @@ moved_out = "“{name}” is now in no other album"
 name_taken = "An album has that name already: pick it from the list"
 name_taken_in = "“{to}” has an album called “{name}” already"
 name_taken_short = "An album has that name already"
+narrow_spoken = "Showing: {album}"
 needs_name = "An album needs a name"
 new_album = "New album"
 new_sub_title = "New Album in “{name}”"
@@ -269,7 +272,6 @@ rating = "Rating"
 taken = "Date Taken"
 
 [cell]
-album_spoken = "Album {name}, {pictures}"
 folder_spoken = "Folder {name}, {pictures}"
 and = "{text}, {more}"
 edited = "edited"

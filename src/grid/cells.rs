@@ -143,18 +143,8 @@ impl LibraryView {
                 label.set_label(&tile.name);
                 clear(&marks);
                 let pictures = pictures_text(tile.total);
-                let (icon, spoken) = match tile.view {
-                    View::Album(_) => (
-                        "apertiph-album-symbolic",
-                        t!("cell.album_spoken", name = tile.name, pictures = pictures),
-                    ),
-                    _ => (
-                        "apertiph-folder-symbolic",
-                        t!("cell.folder_spoken", name = tile.name, pictures = pictures),
-                    ),
-                };
-                marks.append(&small_icon(icon));
-                item.set_accessible_label(&spoken);
+                marks.append(&small_icon("apertiph-folder-symbolic"));
+                item.set_accessible_label(&t!("cell.folder_spoken", name = tile.name, pictures = pictures));
                 for (i, slot) in preview_slots(&tiles).into_iter().enumerate() {
                     match tile.previews.get(i) {
                         Some(path) => v.show_thumb(&slot, path, item.position()),
@@ -202,9 +192,9 @@ impl LibraryView {
         let weak = Rc::downgrade(self);
         self.grid.connect_activate(move |_, pos| {
             let Some(v) = weak.upgrade() else { return };
-            // A tile: into the folder or album, as from the sidebar.
+            // A tile: into the folder, as from the sidebar.
             if let Some(tile) = v.pictures.item(pos).and_then(|o| tile_of(&o)) {
-                v.show_view(tile.view, tile.name);
+                v.show_view(View::Folder(tile.path), tile.name);
                 return;
             }
             if let Some(p) = v.pictures.item(pos).and_then(|o| picture_of(&o)).filter(|p| p.missing) {
@@ -235,7 +225,7 @@ impl LibraryView {
     }
 
     fn picture_menu(&self) -> gio::Menu {
-        crate::organise::picture_menu(self.menu_for())
+        crate::organise::picture_menu(self.menu_for(), &self.albums_to_go_to())
     }
 
     /// A picture's pencil, heart and stars, on screen and spoken.
@@ -324,7 +314,7 @@ impl LibraryView {
             self.grid_sel.unselect_all();
             self.grid.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
             self.settle();
-            self.menu_over(cell, &build::tile_menu(&f), x, y);
+            self.menu_over(cell, &build::folder_menu(&f.path, f.own, f.below), x, y);
             return;
         }
         if !self.grid_sel.is_selected(pos) {
@@ -359,7 +349,7 @@ impl LibraryView {
                 .map(|_| f.clone())
         });
         if let Some(f) = tile {
-            self.menu_over(&focus, &build::tile_menu(&f), w / 2.0, h / 2.0);
+            self.menu_over(&focus, &build::folder_menu(&f.path, f.own, f.below), w / 2.0, h / 2.0);
             return true;
         }
         // None chosen: the one with the focus is, as on a right click.

@@ -213,8 +213,8 @@ fn window_albums_the_trash_says_how_many() {
     });
 }
 
-/// Albums in an album: made there, listed below it, shown as tiles before its own pictures, moved, and
-/// kept when the one around them is deleted.
+/// Albums in an album: made there, listed below it, their pictures shown in it, moved, and deleted with
+/// the one around them.
 #[test]
 fn window_albums_in_albums() {
     with_the_grid(async |o| {
@@ -225,10 +225,16 @@ fn window_albums_in_albums() {
             rows.map(|r| (r.depth(), place_of(r.upcast_ref()).unwrap().label())).collect::<Vec<_>>()
         };
         let row = |depth, name: &str| (depth, name.to_string());
-        let tiles = || {
-            let tiles = (0..view.tile_count()).filter_map(|i| tile_of(&view.pictures.item(i).unwrap()));
-            tiles.map(|t| (t.name, t.total, t.previews.len())).collect::<Vec<_>>()
+        // What the button above the pictures says, and its menu.
+        let narrowing = || {
+            let menu = view.narrow.menu_model().filter(|_| view.narrow.is_visible())?;
+            let label = |i| menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None)?.get::<String>();
+            Some((
+                view.narrow.label()?.to_string(),
+                (0..menu.n_items()).filter_map(label).collect::<Vec<_>>(),
+            ))
         };
+        let count_of = |way| library::album_named(&view.conn, way).unwrap().unwrap().count;
         let shown = || view.title.title().to_string();
         let name_it = async |name: &str| {
             let entry = find(o.window.upcast_ref(), &|w| w.is_mapped() && w.is::<gtk::Entry>());
@@ -271,27 +277,60 @@ fn window_albums_in_albums() {
         view.show_album("Comics").unwrap();
         o.a_moment().await;
         assert_eq!(rows(), [row(0, "Comics"), row(1, "Hero"), row(1, "Zorro")]);
-        assert_eq!(tiles(), [("Hero".into(), 3, 3), ("Zorro".into(), 0, 0)]);
         assert_eq!(o.names(), ["p00.png", "p01.png", "p02.png", "p03.png"], "those of the albums in it too");
-        let says =
-            t!("count.tiles_pictures", tiles = tn!("count.albums", 2), pictures = tn!("count.pictures", 4));
-        assert_eq!(view.title.subtitle(), says);
+        assert_eq!((view.tile_count(), view.title.subtitle()), (0, tn!("count.pictures", 4).into()));
         view.page.activate_action("library.select-all", None).unwrap();
-        assert_eq!(view.selected_paths(), o.paths[..4], "no tile is chosen");
+        assert_eq!(view.selected_paths(), o.paths[..4]);
         // Out of the outer one: out of the inner too, or it would still show. And back with Undo.
-        o.choose(3);
+        o.choose(1);
         o.a_moment().await;
         o.act("remove-from-album");
         o.a_moment().await;
-        assert_eq!((o.names().len(), tiles()[0].1), (3, 2));
+        assert_eq!((o.names().len(), count_of("Hero")), (3, 2));
         assert!(o.shows(&t!("marks.taken_out_of_albums", pictures = t!("count.named", name = "p01.png"))));
         o.undo().await;
-        assert_eq!((o.names().len(), tiles()[0].1), (4, 3));
+        assert_eq!((o.names().len(), count_of("Hero")), (4, 3));
 
-        // Into one by its tile.
-        view.grid.emit_by_name::<()>("activate", &[&0u32]);
+        // Narrowed down to one of them, and back: the button stays, the sidebar follows.
+        let all = t!("albums.all_in", name = "Comics");
+        let choices = vec![all.clone(), "Hero".into(), "Zorro".into()];
+        assert_eq!(narrowing(), Some((all.clone(), choices.clone())));
+        let id = |way| library::album_named(&view.conn, way).unwrap().unwrap().id;
+        let go = |action: &str, way| view.page.activate_action(action, Some(&id(way).to_variant())).unwrap();
+        go("library.narrow-to", "Hero");
         o.a_moment().await;
-        assert_eq!((shown(), o.names().len(), view.tile_count()), ("Hero".into(), 3, 0));
+        assert_eq!(
+            (shown(), o.names().len(), narrowing()),
+            ("Hero".into(), 3, Some(("Hero".into(), choices)))
+        );
+        assert_eq!(view.selected_place().unwrap().label(), "Hero");
+        assert_eq!(view.narrow_action.state().unwrap().get(), Some(id("Hero")));
+        // Its menu stays open while the library changes.
+        view.narrow.popup();
+        o.a_moment().await;
+        view.refresh();
+        o.a_moment().await;
+        assert!(view.narrow.popover().unwrap().is_mapped());
+        view.narrow.popdown();
+        o.a_moment().await;
+        go("library.narrow-to", "Comics");
+        o.a_moment().await;
+        assert_eq!((shown(), narrowing().unwrap().0), ("Comics".into(), all));
+        // From a picture to the album it was put in, where it is still chosen.
+        o.choose(0);
+        o.a_moment().await;
+        assert!(view.albums_to_go_to().is_empty(), "only in the one shown");
+        o.choose(2);
+        o.a_moment().await;
+        assert_eq!(view.albums_to_go_to().iter().map(|a| a.way()).collect::<Vec<_>>(), ["Comics › Hero"]);
+        go("library.go-to-album", "Hero");
+        o.a_moment().await;
+        assert_eq!((shown(), view.selected_paths()), ("Hero".into(), o.paths[2..3].to_vec()));
+        view.show_view(View::All, t!("place.all"));
+        o.a_moment().await;
+        assert_eq!(narrowing(), None);
+        view.show_album("Hero").unwrap();
+        o.a_moment().await;
         // Renamed from the outside: the one shown stays.
         let zorro = library::album_named(&view.conn, "Zorro").unwrap().unwrap().id;
         view.rename_album(zorro, "Zorro 2".into());
@@ -357,7 +396,7 @@ fn window_albums_in_albums() {
         assert!(o.shows(&t!("albums.name_taken_in", to = "Zorro 2", name = "Covers")));
         // Picked in the list, pictures go into that one.
         view.show_album("Hero").unwrap();
-        o.choose(1);
+        o.choose(0);
         o.a_moment().await;
         o.act("add-to-album");
         o.a_moment().await;

@@ -9,11 +9,12 @@ type AlbumFn = fn(&Rc<LibraryView>, i64);
 impl LibraryView {
     pub(super) fn add_album_actions(self: &Rc<Self>, group: &gio::SimpleActionGroup) {
         group.add_action(&ui::action("new-album", self, |v| v.new_album_dialog(None)));
-        let actions: [(&str, AlbumFn); 4] = [
+        let actions: [(&str, AlbumFn); 5] = [
             ("new-sub-album", |v, id| v.new_album_dialog(Some(id))),
             ("move-album", |v, id| v.move_album_dialog(id)),
             ("rename-album", |v, id| v.rename_album_dialog(id)),
             ("delete-album", |v, id| v.confirm_delete_album(id)),
+            ("go-to-album", |v, id| v.go_to_album_with_picture(id)),
         ];
         for (name, f) in actions {
             let action = gio::SimpleAction::new(name, Some(glib::VariantTy::INT64));
@@ -28,7 +29,7 @@ impl LibraryView {
     }
 
     /// The album's name and the one it is in. None, and the user is told, if it is gone.
-    fn album_now(&self, id: i64) -> Option<(String, Option<library::Parent>)> {
+    pub(super) fn album_now(&self, id: i64) -> Option<(String, Option<library::Parent>)> {
         let album = library::album_and_parent(&self.conn, id).ok().flatten();
         if album.is_none() {
             self.organiser.tell(&t!("albums.gone"));

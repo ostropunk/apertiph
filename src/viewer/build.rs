@@ -57,7 +57,7 @@ const LEAST_WIDTH: i32 = 440;
 /// The viewer's ☰ menu: the picture menu with a picture open (Rotate only while it's shown), the
 /// slideshow with more than one, and the rest.
 pub(super) fn menu(state: MenuState) -> gio::Menu {
-    let menu = if state.file { organise::picture_menu(state.menu_for()) } else { gio::Menu::new() };
+    let menu = if state.file { organise::picture_menu(state.menu_for(), &[]) } else { gio::Menu::new() };
     if state.many {
         menu.append_section(None, &slideshow_menu());
     }

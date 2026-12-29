@@ -30,6 +30,7 @@ pub(super) struct Widgets {
     pub menu_button: gtk::MenuButton,
     pub rotate: gtk::Revealer,
     pub many: gtk::Revealer,
+    pub narrow: gtk::MenuButton,
 }
 
 /// The library page's own look: sub-folders' tiles drawn as folders in the accent colour. At
@@ -224,6 +225,17 @@ pub(super) fn widgets() -> Widgets {
     content_header.pack_start(&many);
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
+    // In an album with others in it: which of its pictures to show (see `narrowing.rs`).
+    let narrow = gtk::MenuButton::builder()
+        .halign(gtk::Align::Center)
+        .margin_top(3)
+        .margin_bottom(6)
+        .css_classes(["flat"])
+        .always_show_arrow(true)
+        .can_shrink(true)
+        .visible(false)
+        .build();
+    content_toolbar.add_top_bar(&narrow);
     content_toolbar.set_content(Some(&stack));
     content_toolbar.add_bottom_bar(&tab_bar);
     // The tabs' names are never cut short: in less room (or with larger text: sp) the names go
@@ -299,6 +311,7 @@ pub(super) fn widgets() -> Widgets {
         menu_button,
         rotate,
         many,
+        narrow,
     }
 }
 
@@ -337,13 +350,6 @@ pub(super) fn album_menu(id: i64) -> gio::Menu {
         menu.append_item(&item);
     }
     menu
-}
-
-pub(super) fn tile_menu(tile: &Tile) -> gio::Menu {
-    match tile.view {
-        View::Album(id) => album_menu(id),
-        _ => folder_menu(&tile.path, tile.own, tile.below),
-    }
 }
 
 /// Each tab button says its key (Alt+1…4) in its tooltip and to a screen reader.
@@ -442,7 +448,8 @@ fn welcome_page(pictures_dir: Option<&Path>) -> (adw::StatusPage, gtk::Button) {
 /// the album's in an album, an album from a folder, sorting, the slideshow and Select All with
 /// pictures shown; and the rest.
 pub(super) fn content_menu(state: &MenuState) -> gio::Menu {
-    let menu = if state.chosen { organise::picture_menu(state.picture) } else { gio::Menu::new() };
+    let menu =
+        if state.chosen { organise::picture_menu(state.picture, &state.albums) } else { gio::Menu::new() };
     if let Some(f) = &state.folder {
         menu.append_section(None, &folder_menu(&f.path, state.pictures, f.below));
     }

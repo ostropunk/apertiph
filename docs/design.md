@@ -102,7 +102,10 @@ the library: Apertiph then is just a viewer.
   touches a file: see "Albums point to pictures". It shows in the grid's sort, like everything else.
 - **Albums in albums** (user, 2026-12-28): an album can be in one other album, to any depth. What is in it is a
   part of the ones around it too: they show its pictures with their own, each once, and every number counts
-  so. The grid shows the sub-albums first, as tiles, then the pictures. An album can't go into itself or
+  so. An album is one place, not a folder to go through (user, 2026-12-29): the grid
+  shows all its pictures together, without tiles for the sub-albums. The sidebar leads to those, and so do
+  a button above the pictures, which lists all albums in the outermost one and stays the same in each, and
+  Go to Album in a picture's menu, which lists the albums it was put in. An album can't go into itself or
   into one that is in it.
   - **Taken out** of an album, a picture is taken out of those in it too. The message says so, and Undo
     knows each place (of an album deleted since: in the one they were taken out of).

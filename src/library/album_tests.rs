@@ -911,8 +911,8 @@ fn an_album_has_what_is_in_its_sub_albums() {
     let all = [a.clone(), other.clone(), shot.clone()];
     assert_eq!((shown(comics), shown(hero)), (all.to_vec(), all.to_vec()));
     assert_eq!(shown(old), [other.clone(), shot.clone()]);
-    let by_name = Sort { by: SortBy::Name, reverse: false };
-    assert_eq!(album_preview(&s.conn, comics, 2, by_name).unwrap(), all[..2]);
+    let put_in: Vec<_> = albums_of(&s.conn, &shot).unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(put_in, [hero, old], "not those around them");
     assert_eq!(marks(&s.conn, &shot).unwrap().unwrap().albums, ["Comics › Hero", "Comics › Hero › Old"]);
 
     // Taken out of the outermost: out of those in it, not out of another. And back where it was.
@@ -1151,6 +1151,29 @@ fn a_stand_in_and_its_original_survive_a_deletion() {
         assert_eq!(s.paths(View::Album(comics)), both);
         assert!(album_places(&s.conn, comics, &both).unwrap().iter().all(|p| p.stands_in_for.is_none()));
     }
+}
+
+/// A copy stands in for one missing picture in an album, and for another in the one around it.
+#[test]
+fn a_copy_that_stands_in_for_two_survives_a_deletion() {
+    let s = setup("sub-album-two-stand-ins");
+    let [comics, hero] = albums_at(&s.conn, ["Comics", "Comics/Hero"]);
+    let files = [s.lib.join("a.png"), s.out.join("other.png"), s.out.join("shot.png")];
+    s.add("Comics", &files[..1]);
+    s.add("Comics/Hero", &files[..1]);
+    s.add("Elsewhere", &files[1..]);
+    let stands_in = "UPDATE album_pictures SET stands_in_for = (SELECT id FROM pictures WHERE path = ?1) WHERE album = ?2";
+    for (missing, album) in [(&files[1], comics), (&files[2], hero)] {
+        s.conn.execute(stands_in, rusqlite::params![missing.to_string_lossy(), album]).unwrap();
+    }
+    delete_album(&s.conn, hero).unwrap();
+    let places = album_places(&s.conn, comics, &files).unwrap();
+    let of = |p: &PathBuf| places.iter().find(|place| place.path == *p).map(|p| p.stands_in_for.is_some());
+    assert_eq!(
+        (of(&files[0]), of(&files[2])),
+        (Some(true), Some(false)),
+        "it stands in for one, the other is in it"
+    );
 }
 
 /// Version 9 makes the albums' tables anew: all that is in them stays, and what another program left

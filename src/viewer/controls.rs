@@ -301,7 +301,7 @@ impl Viewer {
             return;
         }
         let what = self.menu_state.get().menu_for();
-        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(what), x, y);
+        let menu = organise::popup_menu(&self.overlay, &organise::picture_menu(what, &[]), x, y);
         self.controls.picture_menu.replace(Some(menu.clone()));
         // Closed: the focus goes back where it was (`popup_menu`); if that was nowhere, to the
         // picture, so that the keys work.

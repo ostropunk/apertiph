@@ -3,15 +3,15 @@
 //! place can't have the same name; elsewhere they can, so an album is told apart by its id, or by the
 //! way to it (“Comics › Hero”; `Comics/Hero` where it is typed).
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[cfg(test)]
 use super::Named;
 use super::marks::{is_shown_in, keep_beside_original};
-use super::{Sort, View, begin, clean_name, first_pictures_in, now};
+use super::{begin, clean_name, now};
 
 /// An album in the sidebar's tree.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +49,12 @@ pub(super) const STEP: &str = " › ";
 impl ListedAlbum {
     /// “Comics › Hero”.
     pub fn way(&self) -> String {
-        self.names.join(STEP)
+        self.way_from(0)
+    }
+
+    /// Without the names of the `n` outermost.
+    pub fn way_from(&self, n: usize) -> String {
+        self.names[n..].join(STEP)
     }
 }
 
@@ -209,10 +214,22 @@ pub fn album_at(conn: &Connection, name: &str, parent: Option<i64>) -> rusqlite:
         .optional()
 }
 
-/// Up to `n` pictures to show an album by. Only such as have their file, among its first.
-pub fn album_preview(conn: &Connection, album: i64, n: usize, sort: Sort) -> rusqlite::Result<Vec<PathBuf>> {
-    let first = first_pictures_in(conn, &View::Album(album), sort, Some(8 * n))?;
-    Ok(first.into_iter().filter(|p| !p.missing).map(|p| p.path).take(n).collect())
+/// The albums a picture was put in, and shows in.
+pub fn albums_of(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<ListedAlbum>> {
+    let ids: HashSet<i64> = conn
+        .prepare_cached(&format!(
+            "SELECT ap.album FROM album_pictures ap JOIN pictures p ON p.id = ap.picture
+                 WHERE p.path = ?1 AND {}",
+            is_shown_in("ap.album", "p")
+        ))?
+        .query_map([path.to_string_lossy()], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut all = listed(&album_names(conn)?, None);
+    all.retain(|a| ids.contains(&a.id));
+    Ok(all)
 }
 
 /// What came of moving an album.
@@ -280,18 +297,21 @@ pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 
 /// Puts the pictures of an album at the end of another.
 fn move_pictures(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
-    // In one it stands in for a missing picture, in the other it was put itself: both stay.
-    let in_both: Vec<i64> = tx
+    // In one it stands in for a missing picture, in the other it was put itself, or stands in for another:
+    // all stay.
+    let in_both: Vec<(i64, bool)> = tx
         .prepare(
-            "SELECT there.picture FROM album_pictures there JOIN album_pictures ap ON ap.picture = there.picture
+            "SELECT there.picture, there.stands_in_for IS NOT NULL AND ap.stands_in_for IS NOT NULL FROM album_pictures there JOIN album_pictures ap ON ap.picture = there.picture
              WHERE there.album = ?2 AND ap.album = ?1
-               AND (there.stands_in_for IS NULL) != (ap.stands_in_for IS NULL)",
+               AND there.stands_in_for IS NOT ap.stands_in_for",
         )?
-        .query_map([from, to], |r| r.get(0))?
+        .query_map([from, to], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    for picture in in_both {
+    for (picture, stands_in_for_two) in in_both {
         keep_beside_original(tx, from, picture)?;
-        keep_beside_original(tx, to, picture)?;
+        if !stands_in_for_two {
+            keep_beside_original(tx, to, picture)?;
+        }
     }
     tx.execute(
         "INSERT OR IGNORE INTO album_pictures (album, picture, position, stands_in_for)

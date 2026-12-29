@@ -55,6 +55,7 @@ impl LibraryView {
             v.grid_sel.select_range(tiles, v.pictures.n_items() - tiles, true);
         });
         self.add_album_actions(&group);
+        self.add_narrowing(&group);
         // Sorting: by what (library.sort, "taken", "name" …) and turned round
         // (library.sort-reverse); remembered.
         let sort = self.sort.get();
@@ -281,7 +282,8 @@ impl LibraryView {
         };
         let picture = self.menu_for();
         let is_there = !picture.missing;
-        let state = MenuState { chosen, picture, pictures, folder, album };
+        let albums = self.albums_to_go_to();
+        let state = MenuState { chosen, picture, pictures, folder, album, albums };
         if *self.menu_state.borrow() != state {
             self.menu_button.set_menu_model(Some(&build::content_menu(&state)));
             *self.menu_state.borrow_mut() = state;

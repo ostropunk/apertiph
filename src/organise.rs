@@ -94,8 +94,9 @@ pub struct MenuFor {
     pub misnamed: bool,
 }
 
-/// The picture menu's items (`pic.*`), for a page's menu.
-pub fn picture_menu(what: MenuFor) -> gio::Menu {
+/// The picture menu's items (`pic.*`), for a page's menu. The page that gives `albums`, those to go to from
+/// the picture, has the action for them (`library.go-to-album`).
+pub fn picture_menu(what: MenuFor, albums: &[library::ListedAlbum]) -> gio::Menu {
     let MenuFor { in_album, many, missing, rotate, edit, misnamed } = what;
     let n = if many { 2 } else { 1 };
     let menu = gio::Menu::new();
@@ -127,6 +128,15 @@ pub fn picture_menu(what: MenuFor) -> gio::Menu {
     marks.append(Some(&t!("menu.add_to_album")), Some("pic.add-to-album"));
     if in_album {
         marks.append(Some(&t!("menu.remove_from_album")), Some("pic.remove-from-album"));
+    }
+    if !albums.is_empty() {
+        let go_to = gio::Menu::new();
+        for a in albums {
+            let item = gio::MenuItem::new(Some(&a.way().replace('_', "__")), None);
+            item.set_action_and_target_value(Some("library.go-to-album"), Some(&a.id.to_variant()));
+            go_to.append_item(&item);
+        }
+        marks.append_submenu(Some(&t!("menu.go_to_album")), &go_to);
     }
     menu.append_section(None, &marks);
     if missing {
