@@ -1,205 +1,403 @@
 # Apertiph: specs
 
-What Apertiph is built from. What it does is in [design.md](design.md).
+This page says what Apertiph is built from: versions, licences, the structure of the code, limits, file paths and
+memory. What Apertiph does is in [design.md](design.md).
+
+**On this page:** [Language and toolkit](#language-and-toolkit) · [Crates](#crates) · [The code](#the-code) ·
+[Names in the code](#names-in-the-code) · [Limits](#limits) · [The library file](#the-library-file) ·
+[Paths](#paths) · [Settings](#settings) · [D-Bus](#d-bus) · [Icons](#icons) ·
+[Memory and speed](#memory-and-speed) · [License](#license)
 
 ## Language and toolkit
 
-| Part | Version (2026-12-07) | License | Why |
+Building Apertiph needs at least Rust 1.85, GTK 4.14, libadwaita 1.8 and GLib 2.80. The table has the versions
+that it was built with in December 2026.
+
+| Part | Version | License | Why |
 |---|---|---|---|
-| Rust | 1.100 (edition 2024) | MIT OR Apache-2.0 | |
-| GTK | 4.24 | LGPL-2.1-or-later | Wayland, AT-SPI (Orca), fast list views for the grid |
-| libadwaita | 1.10 | LGPL-2.1-or-later | light/dark, accent, adaptive layout |
-| libheif (system, shared) | 1.23 | LGPL-3.0-or-later | HEIC and AVIF (its decoders: libde265, aom/dav1d) |
-| LibRaw (system, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | camera RAW previews, through Apertiph's own few lines of FFI (`raw.rs`): the Rust LibRaw crates bundle their own LibRaw, and `rawler` (LGPL-2.1, compiled in) would put LGPL terms on Apertiph's binary |
-| librsvg (system, shared) | 2.63 | LGPL-2.1-or-later | drawing quick edits (SVG); GTK needs it already |
-| crate `gtk4` | 0.11 | MIT | Rust bindings |
-| crate `libadwaita` | 0.9 | MIT | Rust bindings |
-| crate `glib` | 0.22 | MIT | main loop, async tasks |
+| Rust | 1.100 (edition 2024) | MIT OR Apache-2.0 | the language |
+| GTK | 4.24 | LGPL-2.1-or-later | Wayland, screen readers (AT-SPI, which Orca uses), and fast list views for the grid |
+| libadwaita | 1.10 | LGPL-2.1-or-later | light and dark style, the accent colour, a layout that adapts to the window |
+| libheif (the system's, shared) | 1.23 | LGPL-3.0-or-later | HEIC and AVIF (its decoders: libde265, aom or dav1d) |
+| LibRaw (the system's, shared) | 0.22 | LGPL-2.1-only OR CDDL-1.0 | the previews in camera RAW files |
+| librsvg (the system's, shared) | 2.63 | LGPL-2.1-or-later | drawing quick edits (SVG). GTK needs it already |
+| crate `gtk4` | 0.11 | MIT | GTK from Rust |
+| crate `libadwaita` | 0.9 | MIT | libadwaita from Rust |
+| crate `glib` | 0.22 | MIT | the main loop and asynchronous tasks |
+
+**Why LibRaw is called directly.** Apertiph has a few lines of its own that call LibRaw's C functions
+(`core/src/raw.rs`). The Rust crates for LibRaw bundle their own copy of it. Another crate, `rawler`, is LGPL-2.1
+and compiled in, which would put the terms of the LGPL on Apertiph's program.
 
 ## Crates
 
 | Crate | Version | License | For |
 |---|---|---|---|
-| `image` | 0.25 | MIT OR Apache-2.0 | decoding JPEG, PNG, WebP, GIF, BMP, TIFF; thumbnails |
-| `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation, place |
-| `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library |
-| [`tiph`](https://github.com/ostropunk/tiph) (with `notify`, CC0-1.0, for watching folders) | 0.1 | MIT | what Apertiph has in common with Digistiph, a sample browser: texts, opening the library, its backups, careful file handling, folder watching, changing the settings file. From GitHub, a fixed version |
-| `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints, whether an SVG sidecar is as Apertiph wrote it |
-| `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
-| `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
-| `moxcms` | 0.7 | BSD-3-Clause OR Apache-2.0 | the colours of a copy, from the picture's colour profile to sRGB. (In the program before too: `image` uses it) |
-| `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Apertiph, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
+| `image` | 0.25 | MIT OR Apache-2.0 | decoding JPEG, PNG, WebP, GIF, BMP, TIFF, ICO, TGA, QOI and PNM; thumbnails |
+| `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation and place |
+| `rusqlite` (with SQLite bundled: public domain) | 0.43 | MIT | the library |
+| [`tiph`](https://github.com/ostropunk/tiph) (with `notify`, CC0-1.0, for watching folders) | 0.1 | MIT | what Apertiph shares with Digistiph, a sample browser: texts, opening the library, backups of it, careful file handling, watching folders, changing the settings file. It comes from GitHub, in a fixed version |
+| `md-5` | 0.11 | MIT OR Apache-2.0 | the thumbnails' file names (the specification uses the MD5 of the URI), fingerprints, and whether an SVG sidecar is as Apertiph wrote it |
+| `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the URI and the date in thumbnails |
+| `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner's and the thumbnails' threads to the window |
+| `moxcms` | 0.7 | BSD-3-Clause OR Apache-2.0 | converting a copy's colours from the picture's colour profile to sRGB. `image` needs it too |
+| `gio` | 0.22 (feature `v2_80`) | MIT | handing the command line to the Apertiph that is running, and the D-Bus interface. Both use GApplication's own connection, so there is no second D-Bus library |
+| `cairo-rs` | 0.22 | MIT | the surface that librsvg draws quick edits on |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
-| `toml` | 0.9 | MIT OR Apache-2.0 | settings; export/import |
-| `serde` (feature `derive`) | 1 | MIT OR Apache-2.0 | the export file's shape |
-| `quick-xml` | 0.41 | MIT | XMP sidecars: reading one that is there, writing it back with only rating and tags changed; reading quick edits (SVG) |
+| `toml` | 0.9 | MIT OR Apache-2.0 | settings, export and import |
+| `serde` (feature `derive`) | 1 | MIT OR Apache-2.0 | the structure of the export file |
+| `quick-xml` | 0.41 | MIT | reading XMP sidecars and writing them back with only rating and tags changed; reading quick edits (SVG) |
 | `libheif-rs` (feature `v1_17`) | 3 | MIT | libheif from Rust |
 | `librsvg-rebind` | 0.3 | MIT | the system's librsvg from Rust |
-| `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
-| `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
-| `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`add_to_album::Error`) |
-| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks: the lock while Snaps' files are copied, LibRaw's types; limits on file sizes in tests. (In the program before too: most crates here use it) |
-| `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
-
+| `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | rotating JPEG files without loss |
+| `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (place names online) |
+| `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the core |
+| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks: the lock while Snaps' files are copied, and, in tests, limits on file sizes. Most crates here need it too |
+| `glib-build-tools` | 0.22 | MIT | only when building: packs the icons into the program |
 
 ## The code
 
-Three layers. The lower ones never use the higher ones.
+The code has three layers. A lower layer never uses a higher one.
 
-They are two packages: the core is `apertiph-core`, in `core/`, and the rest is `apertiph`, in `src/`. GTK isn't among
-the core's dependencies, so nothing in it can come to need a window or a screen.
+1. **The core** does everything that needs no window.
+2. **The window** has the pages and the dialogs.
+3. **Starting, and the outside** begins the program and takes requests from other programs.
 
-**1. The core, without GTK** (`core/src/`; unit tests in `cargo test`):
+The core is a package of its own, `apertiph-core`, in `core/`. The other two layers are the package `apertiph`, in
+`src/`. The core doesn't depend on GTK, so nothing in it can come to need a window or a screen.
+
+### 1. The core
+
+In `core/src/`. `cargo test` runs its unit tests.
+
+**The library:**
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `add_to_album` (pictures into an album by name: only entries, no file touched), `outside` (pictures outside the library's folders: their entries, finding their files again, pointing one out), `transfer` (export and import, TOML); `tests.rs`. From the package `tiph`: opening and upgrading the file, `backup` (copies of it), `Writer` (the window's changes, on a thread of their own) |
-| `scanner.rs` | the scanner's thread: scans when asked and when the folders change (watched by `tiph`) |
-| `colour_profile.rs` | what a file says of its colours, and making a copy's sRGB |
-| `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
-| `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
-| `sidecars.rs` | a picture's files beside it (XMP, the edits' SVG): moving and copying a picture with them |
-| `folder.rs`, `decode.rs`, `info.rs`, `thumbs.rs`, `zoom.rs` | folder order, decoding (one table of formats, names and endings), EXIF (read in one place: `info::shot`, `exif_of`), the thumbnail cache, zoom arithmetic |
-| `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
-| `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `sidecar` (the drawing as a file next to the picture); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
-| `turn_log.rs` | how far each file was turned while Apertiph runs, so that a picture read meanwhile is read again |
-| `fsx`, from the package `tiph` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
-| `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
-| `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
-| `from_snaps.rs` | the first start after Snaps: copies its library (by SQLite's backup API, also while Snaps runs), backups, settings, style and languages, in a folder of its own first. If something can't be copied, Apertiph says so and doesn't start: it would make an empty library, and the copying wouldn't be done again. A library that is damaged or gone comes as it is, and Apertiph asks about it as always |
+| `library.rs`, `library/` | the library file: see the next table |
+| `scanner.rs` | the scanner's thread. It scans when asked, and when the folders change (`tiph` watches them) |
+| `turn_log.rs` | how far each file has been rotated while Apertiph runs, so that a picture that was read meanwhile is read again |
+| `from_snaps.rs` | the first start after Snaps: see below |
+
+| In `library/` | What |
+|---|---|
+| `schema` | the tables, and upgrading them |
+| `scan` | the library's folders, and scanning them |
+| `views` | what the grid and the sidebar show |
+| `marks` | ratings, favourites, tags and albums |
+| `albums` | albums in albums |
+| `add_to_album` | putting pictures in an album by name. It only makes entries, and touches no file |
+| `outside` | pictures outside the library's folders: their entries, finding their files again, and pointing one out |
+| `transfer` | export and import (TOML) |
+| `tests`, `album_tests`, `database_page_tests` | the tests. The last one compares [database.md](database.md) with a real library |
+
+Three parts of the library are in the package `tiph`: opening and upgrading the file, `backup`, and `Writer`, which
+makes the window's changes on a thread of its own.
+
+**Pictures and their files:**
+
+| Where | What |
+|---|---|
+| `folder.rs` | which pictures a folder holds, and in which order |
+| `decode.rs` | decoding. One table has the formats, their names and their file endings |
+| `heif.rs`, `raw.rs` | HEIC and AVIF through libheif; RAW previews, dates and cameras through LibRaw. (The EXIF reader doesn't know RAF and CR3 files) |
+| `info.rs` | what the camera recorded. EXIF is read only here (`info::camera_facts`) |
+| `colour_profile.rs` | what a file says of its colours, and converting a copy to sRGB |
+| `thumbnails.rs` | the thumbnail cache |
+| `zoom.rs` | the arithmetic of zooming |
+| `turn.rs` | rotating picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
+| `sidecars.rs` | the files beside a picture (XMP, and the SVG of its edits), which are moved and copied with it |
+| `xmp.rs` | XMP sidecars (`NAME.EXT.xmp`): only the rating and the tags (`dc:subject`). The rest of the file is kept |
+| `names.rs` | name patterns: the tokens, filling them in from a picture's date, position and camera, and names that don't clash |
+| `places.rs`, `data/places.tsv` | place names: see below |
+| `fsx`, from the package `tiph` | all moving, copying and replacing of files: see below |
+
+**Quick edits:**
+
+| Where | What |
+|---|---|
+| `edits.rs` | the items, rotating them, undo and redo |
+| `edits/crop.rs` | the crop, its shapes and its size |
+| `edits/svg.rs` | reading and writing the drawing |
+| `edits/draw.rs` | the picture with its edits, as pixels |
+| `edits/touch.rs` | where the items are, for choosing, moving and sizing them |
+| `edits/finished.rs` | a picture file with its edits, for Send To… and Export… |
+| `edits/save.rs` | writing a copy with only pixels |
+| `edits/sidecar.rs` | the drawing as a file beside the picture |
+
+**Commands, settings and texts:**
+
+| Where | What |
+|---|---|
 | `cli.rs` | the command line, and the request that it makes |
-| `commands.rs` | what the commands do when they need no window: export, import, backups, restore, pictures into an album. The window does the same through these |
-| `settings.rs` | `settings.toml` |
-| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`). How a text is found and filled in, and the texts about files and backups: the package `tiph`. `src/lang_tests.rs` tests that the code and all languages agree with English |
+| `commands.rs` | the commands that need no window: export, import, backups, restore, and pictures into an album. The window uses the same code |
+| `settings.rs` | the settings file |
+| `lang.rs`, `data/languages/` | every text by its key (`t!` and `tn!`), in one TOML file for each language, built into the program. `tiph` finds a text and fills it in, and has a few texts about files and backups. The tests in `src/lang_tests.rs` check that the code and all languages agree with English |
 
-**2. The window** (`src/`, GTK; checked by the VM tests):
+**Files.** `fsx` handles a file's name as text, moves and copies files without ever writing over another, and replaces
+a file in one step. It is the only code that removes a user's file. It does so only after comparing every byte with
+the copy on the disk.
+
+**Place names.** The built-in list has about 65,000 of GeoNames' towns (2.3 MB). A picture gets the biggest town whose
+reach covers its position, or else the nearest town within 50 km. The reach grows with the population, so a part of a
+big city gets the city's name. Nominatim is asked through `curl`, with one question a second. If it refuses, Apertiph
+asks no more until it is started again. Its answers are kept in the library's table `places`.
+
+**The first start after Snaps.** Apertiph copies Snaps' library, backups, settings, style and languages. SQLite copies
+the library, so this works while Snaps runs too. The copies are made in a folder of their own first.
+
+- If something can't be copied, Apertiph says so and doesn't start. Otherwise it would make an empty library, and
+  the copying wouldn't be done again.
+- A library that is damaged or gone is taken as it is, and Apertiph then asks about it as it always does.
+
+### 2. The window
+
+In `src/`, with GTK. `tests/grid.sh` and the scripts in `tests/` check it.
 
 | Where | What |
 |---|---|
-| `window.rs` | the window: the two pages, their window actions, the requests from outside |
-| `grid.rs`, `grid/` | the library page: `build` (widgets), `places` (sidebar rows), `cells` (thumbnails in the grid), `thumb_loader`, `actions`, `events`, `target` (the rule for the focus, the choice, and which pictures an action is for), `focus` (GTK's side of it, and the focus when the layout changes), `list_change` (only what differs in the list changes) |
-| `fitted.rs` | a large picture no larger than the screens show it, for the viewer and the edit page |
-| `viewer.rs`, `viewer/` | the viewer page: `build`, `loading`, `animation`, `zooming`, `slideshow`, `info_panel`, `input`, `turning` (on screen at once, the file after a rest) |
-| `editor.rs`, `editor/` | the edit page: `build` (widgets, actions), `input` (pointer and keys), `tools` (what they make, and how it looks), `cropping` (the Crop tool), `writing` (the text field); the steps, asking about unfinished edits. The canvas draws text, lines and shapes itself (librsvg, at the screen's size), so they follow the pointer; only what is hidden is put into the picture's pixels, off the main thread |
-| `organise.rs`, `organise/` | the picture menu's actions for both pages: `tags`, `albums` (and the question about pictures that won't last, Find File), `damaged` (a damaged library, and going back to a backup), `files`, `naming` (the Rename, Import and Export dialog), `sidecars` (written after a change of marks, if chosen), `turning` (off the main thread, Undo), `editing` (opens the edit page once files being turned are done; keeps edits, turns them with their file), `work` (work on files goes on to its end when the window is closed) |
-| `ui.rs` | small pieces the pages and dialogs share: actions, icon buttons, the ☰ button, words for a screen reader, asking before something is taken away |
-| `keys.rs`, `keys/` | every key, in one table: bindings and the shortcuts window come from it; `held` (which presses are repeats of a key held down, and what those may not do) |
+| `window.rs` | the window: its pages, its actions, and requests from outside |
+| `grid.rs`, `grid/` | the library page |
+| `viewer.rs`, `viewer/` | the viewer page |
+| `editor.rs`, `editor/` | the edit page |
+| `organise.rs`, `organise/` | the picture menu's actions, for both the grid and the viewer |
 | `canvas.rs` | the widget that draws the picture |
+| `fitted.rs` | makes a large picture no larger than the screens show it, for the viewer and the edit page |
+| `keys.rs`, `keys/` | every key in one table, which the bindings and the shortcuts window are made from. `held` tells which presses are repeats of a key that is held down, and what those may not do |
+| `ui.rs` | small parts that the pages and dialogs share: actions, icon buttons, the ☰ button, words for a screen reader, and the question before something is taken away |
 
-**3. Starting, and the outside** (`src/`):
+| In `grid/` | What |
+|---|---|
+| `build`, `cells` | the widgets and menus; the thumbnails and tiles in the grid |
+| `sidebar` | the tabs, and the rows in the sidebar |
+| `sub_album_button` | the button above the pictures of an album that has others in it |
+| `thumbnail_loader` | makes thumbnails on threads of their own |
+| `actions`, `album_actions` | the page's own actions, and those for an album |
+| `events` | what the page does when something happens |
+| `focus_and_choice` | the rule for the focus, the choice, and which pictures an action is for |
+| `focus` | GTK's side of that rule, and the focus when the layout changes |
+| `list_change` | finds what differs in a new list, so that only that changes |
+
+| In `viewer/` | What |
+|---|---|
+| `build`, `controls`, `info_panel` | the widgets, the bar over the picture, the information panel |
+| `input`, `zooming` | keys and pointer; zooming and moving |
+| `loading`, `animation`, `slideshow` | reading pictures, playing animations, the slideshow |
+| `turning` | rotates the picture on the screen at once, and its file after a moment without keys |
+
+| In `editor/` | What |
+|---|---|
+| `build` | the widgets and actions |
+| `input` | the pointer and the keys |
+| `tools` | what the tools make, and how it looks |
+| `cropping` | the Crop tool |
+| `writing` | the text field |
+
+`editor.rs` itself has undo and redo, and the question about unfinished edits. The canvas draws text, lines and shapes
+itself, with librsvg and at the size of the screen, so they follow the pointer. Only what is hidden is put into the
+picture's pixels, off the main thread.
+
+| In `organise/` | What |
+|---|---|
+| `tags`, `albums` | the dialogs for tags and albums. `albums` also has the question about files that won't last, and Find File |
+| `files`, `send` | rename, copy, move and trash; Send To… |
+| `naming` | the dialog for Rename, Import and Export |
+| `turning` | rotating files, off the main thread, with Undo |
+| `editing` | opens the edit page once the file isn't being rotated any more, saves the edits, and rotates them with their file |
+| `sidecars` | writes sidecars after a change, if that is switched on |
+| `undo` | the list of changes |
+| `damaged` | a damaged library, and going back to a backup |
+| `work` | lets work on files go on to its end when the window is closed |
+
+### 3. Starting, and the outside
+
+In `src/`.
 
 | Where | What |
 |---|---|
-| `main.rs` | checks the command line, then runs `app`, or `without_screen` |
-| `app.rs` | one Apertiph per session; requests from the command line and D-Bus; makes the window when needed |
-| `without_screen.rs` | a command where there is no screen, and no Apertiph running to give it to: the core's `commands` carries it out, and GTK isn't started. It has Apertiph's name on D-Bus meanwhile, as always, so there is still one at a time |
-| `contract/` | `dbus` (the interface), `style` (the user stylesheet) |
+| `main.rs` | checks the command line, and then runs `app` or `without_screen` |
+| `app.rs` | keeps to one Apertiph in each session, takes requests from the command line and D-Bus, and makes the window when it is needed |
+| `without_screen.rs` | runs a command where there is no screen and no Apertiph running to hand it to. The core's `commands` does the work, and GTK isn't started. Meanwhile it holds Apertiph's name on D-Bus, so there is still only one at a time |
+| `contract.rs`, `contract/` | what other programs can use: `dbus` (the interface) and `style` (the user's stylesheet) |
 
-Test helpers that both packages use are in the core's `testutil.rs`, behind its feature `testing`. Only the window's
-tests turn that on (`[dev-dependencies]`), never the program.
+### Tests
 
-How the parts are written:
+Helpers that both packages use in their tests are in the core's `testutil.rs`, behind its feature `testing`. Only the
+window's tests switch that on (`[dev-dependencies]`), never the program. Helpers for tests with a window are in
+`src/testutil.rs`. How to run the tests is in the [README](../README.md#testing).
 
-- A page is a plain struct (`Viewer`, `LibraryView`, `Organiser`) held in an `Rc`. Its widgets are
-  built in its `build.rs`; its methods are spread over the files in its folder by topic (one
-  `impl` block per file).
-- Callbacks hold the page weakly, so closing the window frees it: `let weak = Rc::downgrade(self);`
-  then, first thing in the callback, `let Some(v) = weak.upgrade() else { return };`. (Not
-  `glib::clone!`: formatted, it is no shorter, and async callbacks must upgrade after their
-  `await`, not before.)
-- The pages hear about changes through the organiser's `Change` events (marks, moved or trashed
-  files, folders added); the window connects the rest (`connect_open`, `connect_current`).
-- The core's errors are typed (`rusqlite::Error`, `add_to_album::Error`); the window turns them into
-  sentences in a toast, the command line and D-Bus send them back as text.
+### How the parts are written
+
+- **A page is a plain struct held in an `Rc`:** `LibraryPage`, `Viewer` and `Editor`. `Organiser` is written in the
+  same way. A page's widgets are built in its `build.rs`. Its methods are in the files of its folder, by topic, with
+  one `impl` block in each file.
+- **Callbacks hold the page weakly,** so that closing the window frees it. They have `let weak = Rc::downgrade(self);`
+  and then, first in the callback, `let Some(page) = weak.upgrade() else { return };`. `glib::clone!` isn't used: once
+  formatted it is no shorter, and asynchronous callbacks must upgrade after their `await`, not before.
+- **The pages hear of changes from `Organiser`,** as `Change` events: marks, moved or trashed files, rotated files,
+  edits, Undo and a replaced library. The window connects the rest.
+- **The core's errors are typed,** such as `rusqlite::Error` and `add_to_album::Error`. The window turns them into
+  sentences in a message. The command line and D-Bus send them back as text.
+
+## Names in the code
+
+How functions, variables and types are named, and which word is used for what, is in [names.md](names.md).
 
 ## Limits
 
-What a picture would take in memory is counted from its header before any of it is decoded
-(`decode.rs`), as every file in a folder that is shown gets a thumbnail:
+Every file in a folder that is shown gets a thumbnail, so a file that would take too much memory must be found before
+it is decoded. Apertiph therefore reads the picture's size from the start of the file, and counts from that what it
+would take (`decode.rs`).
 
-| Limit | Is | Because |
+| Limit on | Is | Why |
 |---|---|---|
-| a picture's pixels, 4 bytes each | 1 GiB (268 megapixels) | the biggest cameras give 151, phones 200 |
-| its decoder, pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
-| a PNG's colour profile, unpacked | 16 MiB, and 4 times the file | it is packed: 2 MB in the file can unpack to 2 GB. A larger one is left out, and the picture shown (its copies then take the numbers as sRGB's). In JPEG, WebP, TIFF and HEIC/AVIF it isn't packed, so never larger than the file |
-| a frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
-| an animation kept whole | 256 MiB of frames | a longer one plays too: its frames are read, one ahead, while it plays |
-| pictures decoded at once, together | 2 GiB (one alone always goes) | the others wait, first come, first served; the pictures the user waits for (the viewer's, one being rotated) go before thumbnails and exports, each of which lets fewer than 64 pass |
+| a picture's pixels, at 4 bytes each | 1 GiB (268 megapixels) | the biggest cameras give 151 megapixels, and phones 200 |
+| its decoder, with pixels as the file has them | 2 GiB | 151 megapixels of 16-bit RGB are 870 MiB |
+| the colour profile in a PNG, unpacked | 16 MiB plus 4 times the size of the file | it is compressed: 2 MB in the file can become 2 GB |
+| one frame of an animation | 256 MiB (67 megapixels) | a 4K screen is 32 MiB |
+| an animation kept whole in memory | 256 MiB of frames | a longer one plays too: its frames are read while it plays, one ahead |
+| all pictures being decoded at the same time | 2 GiB | the others wait. One picture alone is always let through |
 
-A picture over a limit says so in the viewer and has the plain icon in the grid. Turning a file
-has the same limits, but for TIFF, where only the tag changes.
+- **A picture over a limit** says so in the viewer, and has the plain icon in the grid.
+- **A PNG with a larger colour profile** is shown without it. Copies of it are then made as if its colours were sRGB.
+  In JPEG, WebP, TIFF, HEIC and AVIF the profile isn't compressed, so it is never larger than the file.
+- **Who waits:** the first to come is served first. The pictures that the user waits for (the viewer's, and one being
+  rotated) go before thumbnails and exports. Each of those lets fewer than 64 others pass.
+- **Rotating a file** has the same limits, except for TIFF, where only the tag changes.
+
+Other limits:
+
+| Limit | Is |
+|---|---|
+| changes that Undo can take back | 50 |
+| files put in an album at once | 100,000 |
+| seconds for each picture in a slideshow | 1 to 3600 (the menu offers 3, 5, 10 and 30) |
 
 ## The library file
 
-SQLite. Its tables, their columns, the versions and how to read it from outside: [database.md](database.md).
+The library is an SQLite file. Its tables and columns, its versions and how to read it from outside are in
+[database.md](database.md).
 
-Writing waits its turn, and never for long: a scan reads the
-files first and has the library locked only while it writes what it found, some hundred pictures at a
-time. The window's own connection only reads (`query_only`); its changes go through `library::Writer`,
-one after the other, so the window never waits for the lock. A scan that fails is done again.
+**Writing.** Only one part of Apertiph can write at a time, and none keeps the others waiting for long:
+
+- A scan reads the files first. It locks the library only while it writes what it found, after every 200 files or
+  every second.
+- The window's own connection only reads (`query_only`). Its changes go through `library::Writer`, one after the
+  other, so the window never waits for the lock.
+- A scan that fails is done again.
+
+**Fingerprints.** A fingerprint is an MD5 of the file's size, its first 64 KiB and its last 64 KiB. Quick edits also have
+an MD5 of the whole file. One file reached by two paths is known by its device and inode.
 
 ## Paths
 
 | What | Where |
 |---|---|
 | Library | `~/.local/share/apertiph/library.db` |
-| Its backups | `~/.local/share/apertiph/backups/` (0700): `library-YYYY-MM-DD-HHMMSS.db` (UTC; the day's), `…-before-upgrade.db`, `…-before-restore.db`; `damaged-….db`: a damaged library as it was (files 0600). Copied by SQLite's backup API, `PRAGMA integrity_check`, then renamed into place |
-| Settings | `~/.config/apertiph/settings.toml` (`slideshow-interval`, seconds; `share-command`, a list of words; `sort`: `taken`, `name`, `rating` or `added`; `sort-reverse`, true or false; `tab`, the library tab shown last; `xmp-sidecars`, true or false, off unless chosen; `rename-pattern`, `import-pattern`, `export-pattern`, the patterns used last; `import-move`, `places-online`, true or false, off unless chosen; `export-size`, the longest side, 0 the file as it is; `export-folder`; `language`, a language code, else the system's) |
-| User stylesheet | `~/.config/apertiph/style.css` |
+| Backups of it | `~/.local/share/apertiph/backups/` |
+| Your own languages | `~/.local/share/apertiph/languages/` |
+| Settings | `~/.config/apertiph/settings.toml` |
+| Your own stylesheet | `~/.config/apertiph/style.css` |
+| Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (the freedesktop specification) |
+| Copies to send, with quick edits | `~/.cache/apertiph/sent/`, removed after a day |
 | Snaps' folders | `~/.local/share/snaps/` and `~/.config/snaps/`: copied from at the first start, and never changed |
-| Thumbnails | `~/.cache/thumbnails/{normal,large,x-large}` (freedesktop spec) |
+
+**Backups.** The folder is readable only by the user (0700), and so are the files (0600). Times in the names are in UTC.
+
+| Name | Is |
+|---|---|
+| `library-YYYY-MM-DD-HHMMSS.db` | the backup of a day |
+| `library-…-before-upgrade.db` | made before a newer Apertiph changed the tables |
+| `library-…-before-restore.db` | made before going back to another backup |
+| `damaged-….db` | a damaged library, as it was |
+
+SQLite's backup API makes the copy, `PRAGMA integrity_check` checks it, and then it is renamed into place.
+
+## Settings
+
+`settings.toml` has only what the user has chosen. Anything that is missing or can't be read has its default.
+
+| Setting | Value | Default |
+|---|---|---|
+| `language` | a language code, such as `"sv"` | the system's |
+| `tab` | the library tab that was shown last | Library |
+| `sort` | `"taken"`, `"name"`, `"rating"` or `"added"` | `"taken"` |
+| `sort-reverse` | true or false | false |
+| `slideshow-interval` | seconds | 5 |
+| `share-command` | a list of words: see [Send To…](design.md#send-to) | ostrobar's Share, if it is installed |
+| `xmp-sidecars` | true or false: write sidecar files (XMP, and SVG for quick edits) | false |
+| `places-online` | true or false: look up place names online | false |
+| `import-move` | true or false: move when importing | false |
+| `rename-pattern`, `import-pattern`, `export-pattern` | the name patterns that were used last | |
+| `export-size` | the longest side in pixels; 0 is the file as it is | 0 |
+| `export-folder` | the folder that was exported to last | |
 
 ## D-Bus
 
-`io.github.ostropunk.Apertiph` on the session bus, object `/io/github/ostropunk/Apertiph` (GApplication
-owns the name and puts its own `org.gtk.Application` there too). Paths must be whole (from `/`).
-Errors: `io.github.ostropunk.Apertiph.Error.Failed`, with a sentence for the user.
+The name is `io.github.ostropunk.Apertiph` on the session bus, and the object is `/io/github/ostropunk/Apertiph`.
+GApplication owns the name, and puts its own `org.gtk.Application` there too. Paths must be whole, from `/`. An error
+is `io.github.ostropunk.Apertiph.Error.Failed`, with a sentence for the user.
 
 | Member | Arguments | Does |
 |---|---|---|
-| `Open` | `as paths` | as `apertiph PATH…` |
-| `ShowAlbum` | `s name` | as `apertiph --album` |
-| `ShowFolder` | `s path` | as `apertiph --folder` |
-| `AddToAlbum` | `s name, as files` → `u added` | as `apertiph add-to-album`; `""` asks which album. Answers once the user has (if asked) |
-| `Slideshow` | `as paths, s album, u interval` | as `apertiph slideshow`; empty/0: not given |
-| `Current` | property `s` | the picture on screen, `""` when none |
-| `CurrentChanged` | signal `s path` | it changed (also `PropertiesChanged`) |
+| `Open` | `as paths` | the same as `apertiph PATH…` |
+| `ShowAlbum` | `s name` | the same as `apertiph --album` |
+| `ShowFolder` | `s path` | the same as `apertiph --folder` |
+| `AddToAlbum` | `s name, as files` → `u added` | the same as `apertiph add-to-album`. With the name `""` it asks which album. If the user is asked, the answer comes after that |
+| `Slideshow` | `as paths, s album, u interval` | the same as `apertiph slideshow`. An empty value or 0 means not given |
+| `Current` | property `s` | the picture on the screen, or `""` when there is none |
+| `CurrentChanged` | signal `s path` | that picture has changed (`PropertiesChanged` is sent too) |
 
-`data/io.github.ostropunk.Apertiph.service` (installed in `/usr/share/dbus-1/services/`) starts Apertiph
-for a call when it isn't running. `gdbus introspect --session --dest io.github.ostropunk.Apertiph
---object-path /io/github/ostropunk/Apertiph` lists it all.
+If Apertiph isn't running, a call starts it. For that, `data/io.github.ostropunk.Apertiph.service` is installed in
+`/usr/share/dbus-1/services/`. This lists everything:
+
+```sh
+gdbus introspect --session --dest io.github.ostropunk.Apertiph --object-path /io/github/ostropunk/Apertiph
+```
 
 ## Icons
 
-The icons Apertiph shows on its own pages (`data/icons`) are drawn for it (MIT), so it looks the same
-under any icon theme; the rest come from the user's theme.
+The icons on Apertiph's own pages (`data/icons`) are drawn for it (MIT), so it looks the same with any icon theme. The
+rest come from the user's theme.
 
-## Memory and speed targets
+## Memory and speed
 
-- A picture shows within 150 ms of opening it (12 MP JPEG on an ordinary desktop). Measured
-  2026-12-07 in the test VM: a 24 MP JPEG decodes in ~200 ms alone, ~400 ms while its two
-  neighbours decode alongside; so the opened one is read alone, then its neighbours. A spinner
-  shows only after 150 ms.
-- The next and the previous picture are kept ready, as large as the screen shows them (at
-  2560 × 1440 ~12 MB each, where a 24 MP picture's every pixel takes 96 MB); stepping shows them at
-  once. The shown picture's every pixel is read once it is zoomed or has been looked at for 0.6 s
-  (not in a slideshow). Pictures that are animated, can be seen through, or are hardly larger than
-  the screen are kept whole.
-- The viewer stays under ~200 MB with 12 MP pictures. Measured 2026-12-25 on the build machine, after
-  a grid of 110 MB: ~260 MB with 24 MP pictures at rest (~430 before the neighbours were made
-  smaller). While pictures are read it takes more for a moment: a 24 MP one ~170 MB.
-- The grid asks for thumbnails only for the pictures it shows; the latest asked are made first, on
-  half the processor's cores (2–8 threads). Up to 600 thumbnails stay in memory (≈150 MB at
-  256 px).
-- Thumbnails are 256 px (`large`), 512 px (`x-large`) on a screen scaled 2× or more.
-- A library of 100 000 pictures: rescan of an unchanged library under 2 s. Measured 2026-12-07 on
-  the build machine (`cargo test --release rescan_speed -- --ignored --nocapture`): 20 000 pictures
-  in 400 folders, first scan 0.5 s, rescan 10 ms.
-- The scanner waits 0.8 s after a change in the folders, so copying many files is one scan.
+**The viewer:**
+
+- **Target:** a 12-megapixel JPEG shows within 150 ms on an ordinary desktop. A spinner shows only after 150 ms.
+- **Measured** in a virtual machine on 2026-12-07: a 24-megapixel JPEG decodes in about 200 ms alone, and in about
+  400 ms while its two neighbours are decoded too. So the picture that is opened is read alone, and its neighbours after
+  it.
+- **The next and the previous picture** are kept ready, as large as the screen shows them, so stepping shows them at
+  once. At 2560 × 1440 that takes about 12 MB each. All pixels of a 24-megapixel picture take 96 MB.
+- **All pixels of the picture that shows** are read when it is zoomed, or after 0.6 seconds on the screen (but not in a
+  slideshow).
+- Pictures that are animated, can be seen through, or are hardly larger than the screen are kept whole.
+- **Memory, target:** under about 200 MB with 12-megapixel pictures.
+- **Memory, measured** on 2026-12-25 on a desktop computer, after a grid that took 110 MB: about 260 MB with 24-megapixel
+  pictures at rest. It was about 430 MB before the neighbours were made smaller. Reading a 24-megapixel picture takes
+  about 170 MB more for a moment.
+
+**The grid:**
+
+- It asks for thumbnails only for the cells that GTK has filled, which are up to about 960. Those where the grid is
+  scrolled to are made first, then those further down, then those above.
+- They are made on half of the processor's cores, with 2 to 8 threads.
+- Up to 600 thumbnails stay in memory (about 150 MB at 256 pixels).
+- They are 256 pixels (`large`), or 512 pixels (`x-large`) if a screen is scaled 2× or more.
+
+**The library:**
+
+- **Target:** scanning an unchanged library of 100,000 pictures takes under 2 seconds.
+- **Measured** on 2026-12-07 on a desktop computer, with 20,000 pictures in 400 folders: 0.5 seconds for the first scan,
+  and 10 ms for the next. The command is `cargo test --release rescan_speed -- --ignored --nocapture`.
+- The scanner waits 0.8 seconds after a change in the folders, so that copying many files gives one scan. If the changes
+  go on, it scans after 30 seconds all the same.
 
 ## License
 
-Apertiph: MIT. Everything above may be used by an MIT program; GTK and libadwaita are linked
-dynamically (LGPL). `data/places.tsv` is GeoNames' data (CC BY 4.0: credited in the README and
-the package's license files); Nominatim's answers are OpenStreetMap's (ODbL), kept only in the
-user's library.
+Apertiph is under the MIT license. Everything above may be used by a program under MIT. GTK, libadwaita, libheif, LibRaw
+and librsvg are linked dynamically, as the LGPL asks.
+
+- `data/places.tsv` is GeoNames' data, under CC BY 4.0. It is credited in the README and in the package's license files.
+- Nominatim's answers are OpenStreetMap's data, under ODbL. They are kept only in the user's own library.

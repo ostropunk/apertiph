@@ -4,19 +4,19 @@ Everything Apertiph knows about your pictures is in one SQLite file: `~/.local/s
 (`$XDG_DATA_HOME/apertiph/library.db`, if you have set that). The pictures themselves aren't in it, only
 where they are. This page describes schema version 9 (`PRAGMA user_version`).
 
-**Reading it is safe, also while Apertiph runs.** The file is in SQLite's WAL mode: one program can write
-while others read. Open it read-only:
+**Reading it is safe, also while Apertiph runs.** The file is in SQLite's WAL mode, which lets one program
+write while others read. Open it read-only:
 
 ```sh
 sqlite3 -readonly ~/.local/share/apertiph/library.db
 ```
 
-What was written last may still be in `library.db-wal` beside it. SQLite reads both, so leave the two
-files next to it alone, and don't copy the library with `cp` while Apertiph runs.
+The newest changes may still be in `library.db-wal` beside it. SQLite reads both files. So leave
+`library.db-wal` and `library.db-shm` alone, and don't copy the library with `cp` while Apertiph runs.
 
-**Don't write to it.** Apertiph relies on rules that the file can't enforce by itself. The `sqlite3` shell,
-for one, has foreign keys switched off, so deleting an album there leaves its places and the albums in it behind. To change
-marks from outside, use `apertiph export` and `apertiph import`.
+**Don't write to it.** Apertiph relies on rules that the file can't enforce by itself. For example, the
+`sqlite3` shell has foreign keys switched off: if you delete an album there, its rows in `album_pictures` and
+the albums in it are left behind. To change marks from outside, use `apertiph export` and `apertiph import`.
 
 ## How the tables connect
 
@@ -99,7 +99,7 @@ One row for each picture in an album: an album only points to pictures.
 | `album` | INTEGER | the album, `albums.id`. Never empty |
 | `picture` | INTEGER | the picture, `pictures.id`. Never empty |
 | `position` | INTEGER | its place: the lowest number was put in first. There can be gaps. An export lists an album in this order; the window sorts by what is chosen there. Never empty |
-| `stands_in_for` | INTEGER | the picture, `pictures.id`, that has gone missing and whose place this copy of it has until it is back. What the copy is given meanwhile (a rating, a tag) stays the copy's. Empty for all others, also for a copy that the user put into the album |
+| `stands_in_for` | INTEGER | the missing picture, `pictures.id`, whose place in the album this copy of it has until that one is back. A rating or tag that the copy is given meanwhile stays with the copy. Empty for all others, also for a copy that the user put into the album |
 
 ### `edits`
 
@@ -142,8 +142,8 @@ switched online place names on.
 
 ## Indexes
 
-They make questions faster and hold nothing of their own. (SQLite adds its own for keys and names that
-must be unique.)
+Indexes make questions to the database faster and hold no information of their own. (SQLite adds its own for
+keys and for names that must be unique.)
 
 | Index | On | For |
 |---|---|---|
@@ -157,7 +157,7 @@ must be unique.)
 
 ## How a picture keeps its identity
 
-- **`id`** is the picture. Tags, albums and edits hold on to it, so they stay when the file moves.
+- **`id`** identifies the picture. Tags, albums and edits refer to it, so they stay when the file moves.
 - **`path`** is where its file is now. When Apertiph moves or renames the file, it changes the path in the
   same row. (One moved out of the library's folders that is in no album is missing instead.)
 - **`fingerprint`** finds the file when another program moved it. A scan that comes upon a new file with
@@ -167,8 +167,8 @@ must be unique.)
   picture shows only in its albums.
 - **`outside`** marks a picture that has a row of its own without its folder being in the library: it was
   put in an album where it lay, or its folder was taken out of the library since.
-- **`trashed`** tells a file that Apertiph put in the trash from one that just isn't there. It doesn't show
-  as missing in albums, but gets its places back if the file comes back.
+- **`trashed`** tells a file that Apertiph put in the trash from one that just isn't there. A trashed picture
+  isn't shown as missing in its albums, but it is there again if the file comes back.
 
 If another file takes the path of a missing picture, the missing one keeps its row and gets a path that
 starts with `missing:`.
@@ -183,9 +183,9 @@ starts with `missing:`.
 | an album | its rows in `album_pictures` go; the pictures and their files stay. The albums in it go too. Apertiph first gives all their pictures rows for the album around it, if there is one |
 | a folder from the library | its row in `roots` goes. Its pictures count as missing; those in albums stay, with `outside` set |
 
-A picture's row isn't removed because its file is gone. It goes only when nothing would be lost with it:
-no rating, tag, album, edits, and not a favourite. Then it goes at a scan after 30 days missing; or, for
-one outside the library's folders, the next time Apertiph starts.
+A picture's row isn't removed just because its file is gone. It is removed only when nothing would be lost
+with it: it has no rating, tag, album or edits, and isn't a favourite. That happens at a scan after 30 days
+missing; or, for a picture outside the library's folders, the next time Apertiph starts.
 
 ## Versions
 
@@ -221,9 +221,9 @@ ones, a tag each; long paths and quick edits take more).
 | before going back to another | all for 30 days; then as those before an upgrade |
 | a damaged library, as it was | the last 3 |
 
-- That is 24 at the most, or about 170 MB with 20,000 pictures, and with them those from the last 30 days of
-  going back. There is no limit to the number of these, as each may hold work that is nowhere else: ten a day
-  for a month would be 2 GB more.
+- That is 24 backups at the most, or about 170 MB with 20,000 pictures. The backups made before going back to
+  another, in the last 30 days, come on top of that. Their number has no limit, as each may hold work that is
+  nowhere else: ten a day for a month would be 2 GB more.
 - Going back makes none if there is a backup of any kind that holds the same as the present library. That
   one is then kept for 30 days from that day, whatever its kind; its file's date tells the day.
 - The newest good one never goes, however old it is.
