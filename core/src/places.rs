@@ -2,7 +2,8 @@
 //! 5,000 people or more (`data/places.tsv`, CC BY 4.0, shipped inside Apertiph: offline), or, when
 //! chosen, OpenStreetMap's Nominatim online (ODbL; answers kept in the library).
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// A town further away than this isn't the picture's place: it was taken at sea or in the wilderness.
 const MAX_TOWN_DISTANCE_KM: f64 = 50.0;
@@ -120,22 +121,40 @@ fn look_up_online(conn: &rusqlite::Connection, lat: f64, lon: f64) -> Option<Pla
     Some(found_place)
 }
 
-/// One question to Nominatim, at least a second after the last. After any answer but 200 (a refusal such as
-/// 429, but also when there is no network) no more are asked this session.
-fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static LAST_ASKED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-    static WAS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if WAS_REFUSED.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
+/// How long no questions are asked after one that wasn't answered: without a network, each could take 10 seconds.
+const PAUSE_WITHOUT_ANSWER: Duration = Duration::from_secs(30);
+
+/// curl's HTTP status when no answer came.
+const NO_ANSWER: &str = "000";
+
+/// How long to ask nothing more after an answer with this HTTP status. No answer, or a fault in the server (5xx),
+/// may pass. Any other status but 200 is a refusal, such as 429: then nothing more is asked this session.
+fn pause_after(http_status: &str) -> Option<Duration> {
+    match http_status {
+        "200" => None,
+        NO_ANSWER => Some(PAUSE_WITHOUT_ANSWER),
+        _ if http_status.starts_with('5') => Some(PAUSE_WITHOUT_ANSWER),
+        _ => Some(Duration::MAX),
     }
-    let mut last_asked_at = crate::fsx::lock(&LAST_ASKED_AT);
-    if let Some(asked_at) = *last_asked_at {
+}
+
+/// One question to Nominatim, at least a second after the last. None is asked during a pause (see
+/// [`pause_after`]).
+fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
+    struct LastQuestion {
+        asked_at: Instant,
+        pause: Option<Duration>,
+    }
+    static LAST_QUESTION: Mutex<Option<LastQuestion>> = Mutex::new(None);
+    let mut last_question = crate::fsx::lock(&LAST_QUESTION);
+    if let Some(LastQuestion { asked_at, pause }) = &*last_question {
+        if pause.is_some_and(|pause| asked_at.elapsed() < pause) {
+            return None;
+        }
         let wait = Duration::from_millis(1100).saturating_sub(asked_at.elapsed());
         std::thread::sleep(wait);
     }
-    *last_asked_at = Some(Instant::now());
+    let question = last_question.insert(LastQuestion { asked_at: Instant::now(), pause: None });
     let language = crate::lang::code();
     let url = format!(
         "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat={lat}&lon={lon}&accept-language={language}"
@@ -148,9 +167,15 @@ fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let (body, status) = text.rsplit_once('\n')?;
-    if status != "200" {
-        glib::g_warning!("apertiph", "Nominatim answered {status}: no more questions this session");
-        WAS_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+    // (curl has the status 200 also when the rest of the answer didn't come.)
+    let http_status = if output.status.success() { status } else { NO_ANSWER };
+    question.pause = pause_after(http_status);
+    if let Some(pause) = question.pause {
+        let length = if pause == Duration::MAX { "this session" } else { "for a while" };
+        glib::g_warning!(
+            "apertiph",
+            "Nominatim didn't answer (status {http_status}): not asked again {length}"
+        );
         return None;
     }
     parse_nominatim(body)
@@ -174,6 +199,14 @@ mod tests {
 
     fn place_named(town: &str, country_code: &str) -> Option<PlaceName> {
         Some(PlaceName { town: town.into(), country_code: country_code.into() })
+    }
+
+    #[test]
+    fn a_moment_without_network_is_only_a_pause() {
+        assert_eq!(pause_after("200"), None);
+        assert_eq!(pause_after(NO_ANSWER), Some(PAUSE_WITHOUT_ANSWER));
+        assert_eq!(pause_after("503"), Some(PAUSE_WITHOUT_ANSWER));
+        assert_eq!(pause_after("429"), Some(Duration::MAX), "a refusal is for the whole session");
     }
 
     #[test]

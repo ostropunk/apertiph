@@ -140,8 +140,8 @@ the copy on the disk.
 
 **Place names.** The built-in list has about 65,000 of GeoNames' towns (2.3 MB). A picture gets the biggest town whose
 reach covers its position, or else the nearest town within 50 km. The reach grows with the population, so a part of a
-big city gets the city's name. Nominatim is asked through `curl`, with one question a second. If it refuses, Apertiph
-asks no more until it is started again. Its answers are kept in the library's table `places`.
+big city gets the city's name. Nominatim is asked through `curl`, with one question a second. If no answer comes,
+or the server has a fault, Apertiph waits 30 seconds. If it refuses, Apertiph asks no more until it is started again. Its answers are kept in the library's table `places`.
 
 **The first start after Snaps.** Apertiph copies Snaps' library, backups, settings, style and languages. SQLite copies
 the library, so this works while Snaps runs too. The copies are made in a folder of their own first.
