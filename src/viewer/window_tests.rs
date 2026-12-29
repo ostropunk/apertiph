@@ -12,9 +12,13 @@ pub async fn open(app: &adw::Application, folder: &Path, count: usize) -> (Rc<Vi
     let (toasts, nav) = (adw::ToastOverlay::new(), adw::NavigationView::new());
     toasts.set_child(Some(&nav));
     let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-    let conn = Rc::new(library::open_in_memory().unwrap());
-    let organiser =
-        Organiser::new(conn.clone(), library::Writer::start(library::default_path()), &window, &toasts);
+    let conn = Rc::new(library::TABLES.open_in_memory().unwrap());
+    let organiser = Organiser::new(
+        conn.clone(),
+        library::Writer::start(&library::TABLES, library::default_path()),
+        &window,
+        &toasts,
+    );
     let viewer = Viewer::new(&window, &nav, conn, organiser);
     nav.add(&adw::NavigationPage::builder().title(t!("library.pictures")).child(&adw::Bin::new()).build());
     viewer.open_list(files.clone(), 0);

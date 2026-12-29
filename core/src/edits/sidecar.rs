@@ -61,7 +61,7 @@ fn write_linked(picture: &Path, svg: &str, old: Option<&[u8]>) -> io::Result<()>
     if old == Some(new.as_bytes()) {
         return Ok(());
     }
-    fsx::write_atomic(&sidecar(picture), new.as_bytes(), None)
+    fsx::write_atomic(&sidecar(picture), new.as_bytes())
 }
 
 /// Whether Apertiph wrote this file, also if it was changed since. (`photo.jpg.svg` can as well be a

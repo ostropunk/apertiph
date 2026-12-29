@@ -15,6 +15,7 @@ pub fn in_a_window(test: impl AsyncFnOnce(&adw::Application) + 'static) {
         eprintln!("no display for tests (tests/grid.sh has one): skipped");
         return;
     }
+    apertiph_core::start();
     gio::resources_register_include!("apertiph.gresource").unwrap();
     let app = adw::Application::builder()
         .application_id("org.example.ApertiphTest")

@@ -120,7 +120,7 @@ fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
     if REFUSED.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = crate::fsx::lock(&LAST);
     if let Some(t) = *last {
         let wait = Duration::from_millis(1100).saturating_sub(t.elapsed());
         std::thread::sleep(wait);

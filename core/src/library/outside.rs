@@ -5,7 +5,7 @@
 //! No scan looks where these are, so every scan looks at each of them (see `scan::scan_telling`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, Transaction, params};
 
@@ -17,8 +17,7 @@ use crate::folder;
 /// Whether scans look at a file at `path`: it is in one of the library's folders (`roots`), and in none
 /// that is hidden there.
 pub fn is_scanned(roots: &[PathBuf], path: &Path) -> bool {
-    let is_hidden = |c: Component| c.as_os_str().to_string_lossy().starts_with('.');
-    roots.iter().any(|r| path.strip_prefix(r).is_ok_and(|rest| !rest.components().any(is_hidden)))
+    roots.iter().any(|root| tiph::watch::is_shown_in(root, path))
 }
 
 /// Where files don't last: they are gone after a restart, or when some program tidies up.

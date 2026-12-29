@@ -182,7 +182,7 @@ fn write(dest: &Path, img: &RgbaImage, uri: &str, mtime: u64) -> std::io::Result
         w.write_image_data(img.as_raw()).map_err(std::io::Error::other)?;
         w.finish().map_err(std::io::Error::other)?;
     }
-    crate::fsx::write_atomic(dest, &png_bytes, Some(0o600))
+    crate::fsx::write_atomic_as(dest, &png_bytes, 0o600)
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ impl Drop for UnderWay<'_> {
 
 impl TurnLog {
     fn files(&self) -> MutexGuard<'_, HashMap<PathBuf, FileTurns>> {
-        self.0.by_path.lock().unwrap_or_else(|e| e.into_inner())
+        crate::fsx::lock(&self.0.by_path)
     }
 
     /// The files, once nobody turns `path`.

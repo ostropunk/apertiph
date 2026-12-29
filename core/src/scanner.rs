@@ -1,11 +1,11 @@
 //! Keeps the library up to date in the background: scans when asked and when the folders change.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Component, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use notify::{RecursiveMode, Watcher};
+use tiph::watch::{Failures, LONGEST_SETTLE, LOOK_AGAIN, SETTLE, Watched};
 
 use crate::library;
 
@@ -38,70 +38,13 @@ pub struct Scanner {
     tx: mpsc::Sender<Command>,
 }
 
-/// Wait this long after a change in the folders before scanning, so a copy of many files is
-/// one scan.
-const SETTLE: Duration = Duration::from_millis(800);
-
-/// But no longer than this in all: a file that is written to for an hour (a film being recorded) doesn't
-/// keep the pictures that came meanwhile from showing.
-const LONGEST_SETTLE: Duration = Duration::from_secs(if crate::IS_TEST { 3 } else { 30 });
-
-/// Wait this long after a scan that failed (another program has the library locked), and twice as long
-/// after each more, but never longer than the second: it may fail for ever (a full disk).
-const TRY_AGAIN: Duration = Duration::from_millis(if crate::IS_TEST { 300 } else { 5000 });
-const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// The scans that failed since one worked.
-#[derive(Default)]
-struct Failures {
-    count: u32,
-    /// When to try again.
-    next: Option<Instant>,
-}
-
-impl Failures {
-    fn wait(&self) -> Duration {
-        let doubled = 2u32.saturating_pow(self.count.saturating_sub(1));
-        TRY_AGAIN.saturating_mul(doubled).min(LONGEST_WAIT)
-    }
-
-    /// Another one failed. Whether it is the first.
-    fn add(&mut self) -> bool {
-        self.count += 1;
-        self.next = Some(Instant::now() + self.wait());
-        self.count == 1
-    }
-
-    /// Something changed in the folders: no reason to think that it works now, but the user may wait
-    /// for the new pictures. As soon as after the first failure, however many changes there are.
-    fn folders_changed(&mut self) {
-        if let Some(next) = &mut self.next {
-            *next = (*next).min(Instant::now() + TRY_AGAIN);
-        }
-    }
-
-    fn time_left(&self) -> Option<Duration> {
-        self.next.map(|next| next.saturating_duration_since(Instant::now()))
-    }
-}
-
-/// How often to look whether a library folder that isn't there has come back.
-const LOOK_AGAIN: Duration = Duration::from_secs(if crate::IS_TEST { 1 } else { 30 });
-
 /// How often to look whether the day's backup is due.
 const BACKUP_CHECK: Duration = Duration::from_secs(3600);
 
-/// The pictures outside the library's folders, for the watcher's thread: of all that happens in the
-/// folders they are in, only what happens to them matters.
-type Outside = Arc<Mutex<HashSet<PathBuf>>>;
-
-fn hidden(p: &std::path::Path) -> bool {
-    p.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
-}
-
-/// What a lock holds, also after a thread that had it stopped by a fault.
-fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    of.lock().unwrap_or_else(|e| e.into_inner())
+/// Watches the library's folders, and the pictures outside them.
+fn watch(watched: &mut Watched, conn: &rusqlite::Connection) {
+    let roots = library::roots(conn).unwrap_or_default().into_iter().collect();
+    watched.set(roots, library::outside_pictures(conn).unwrap_or_default());
 }
 
 impl Scanner {
@@ -139,65 +82,10 @@ impl Scanner {
                 }
                 // Changes in the folders become scans of the folders they happened in.
                 let watcher_tx = wtx.clone();
-                let outside = Outside::default();
-                let watched_roots = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
-                let (outside_now, roots_now) = (outside.clone(), watched_roots.clone());
-                let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                    let Ok(ev) = res else { return };
-                    if ev.kind.is_access() {
-                        return;
-                    }
-                    let force: Vec<PathBuf> = ev
-                        .paths
-                        .iter()
-                        .filter(|p| {
-                            let is_scanned =
-                                !hidden(p) && lock(&roots_now).iter().any(|root| p.starts_with(root));
-                            is_scanned || lock(&outside_now).contains(*p)
-                        })
-                        .filter_map(|p| p.parent().map(Into::into))
-                        .collect();
-                    if !force.is_empty() {
-                        let _ = watcher_tx.send(Command::Scan { full: false, force });
-                    }
-                })
-                .ok();
-                let mut watched: HashMap<PathBuf, RecursiveMode> = HashMap::new();
-                // Watches the library's folders that are there, and those with pictures outside them;
-                // gives those that aren't, or are empty (`away`: those it gave before).
-                let mut rewatch = |conn: &rusqlite::Connection, away: &HashSet<PathBuf>| {
-                    let roots: HashSet<PathBuf> =
-                        library::roots(conn).unwrap_or_default().into_iter().collect();
-                    let pictures = library::outside_pictures(conn).unwrap_or_default();
-                    // Their folders, but for those in a library folder: that is watched as a whole.
-                    let folders = pictures.iter().filter_map(|p| p.parent());
-                    let mut wanted: HashMap<PathBuf, RecursiveMode> = folders
-                        .filter(|f| f.is_absolute() && !roots.iter().any(|r| f.starts_with(r)))
-                        .map(|f| (f.to_path_buf(), RecursiveMode::NonRecursive))
-                        .collect();
-                    wanted.extend(roots.iter().map(|r| (r.clone(), RecursiveMode::Recursive)));
-                    *lock(&outside) = pictures;
-                    *lock(&watched_roots) = roots;
-                    let now_away: HashSet<PathBuf> =
-                        wanted.keys().filter(|f| library::is_away(f)).cloned().collect();
-                    if let Some(w) = watcher.as_mut() {
-                        // One that is back is another folder than the one watched: its disk's.
-                        watched.retain(|folder, how| {
-                            let stays = wanted.get(folder) == Some(how) && !away.contains(folder);
-                            if !stays {
-                                let _ = w.unwatch(folder);
-                            }
-                            stays
-                        });
-                        for (new, how) in wanted {
-                            if !watched.contains_key(&new) && w.watch(&new, how).is_ok() {
-                                watched.insert(new, how);
-                            }
-                        }
-                    }
-                    now_away
-                };
-                let mut away = rewatch(&conn, &HashSet::new());
+                let mut watched = Watched::start(move |force| {
+                    let _ = watcher_tx.send(Command::Scan { full: false, force });
+                });
+                watch(&mut watched, &conn);
                 let mut pending: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
                 let mut failures = Failures::default();
                 // Since when there is something to scan.
@@ -209,7 +97,7 @@ impl Scanner {
                     // (Not before the first scan: what that finds is in it then.)
                     if pending.is_none() && !is_damaged && Instant::now() >= next_backup {
                         next_backup = Instant::now() + BACKUP_CHECK;
-                        match library::backup::make_daily(&conn, &db) {
+                        match library::TABLES.make_daily_backup(&conn, &db) {
                             Ok(made) => {
                                 if let Some(b) = made {
                                     glib::g_debug!("apertiph", "backup {}", b.path.display());
@@ -241,13 +129,13 @@ impl Scanner {
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
-                    } else if !away.is_empty() {
+                    } else if !watched.away().is_empty() {
                         // Its disk may be plugged in at any time, and nothing tells of that.
                         match rx.recv_timeout(LOOK_AGAIN) {
                             Ok(c) => Some(c),
                             Err(mpsc::RecvTimeoutError::Timeout) => {
-                                if away.iter().any(|r| !library::is_away(r)) {
-                                    away = rewatch(&conn, &away);
+                                if watched.is_one_back() {
+                                    watch(&mut watched, &conn);
                                     pending = Some((false, HashSet::new()));
                                 }
                                 continue;
@@ -264,7 +152,7 @@ impl Scanner {
                     match cmd {
                         Some(Command::NewLibrary) => {
                             is_damaged = false;
-                            away = rewatch(&conn, &away);
+                            watch(&mut watched, &conn);
                             pending = Some((true, HashSet::new()));
                             failures = Failures::default();
                         }
@@ -280,7 +168,7 @@ impl Scanner {
                             if let Err(e) = library::add_root(&conn, &path) {
                                 let _ = etx.send_blocking(Event::Error(e.to_string()));
                             }
-                            away = rewatch(&conn, &away);
+                            watch(&mut watched, &conn);
                             let _ = etx.send_blocking(Event::Changed);
                             pending.get_or_insert_with(|| (false, HashSet::new()));
                             failures = Failures::default();
@@ -289,13 +177,13 @@ impl Scanner {
                             if let Err(e) = library::remove_root(&conn, &path) {
                                 let _ = etx.send_blocking(Event::Error(e.to_string()));
                             }
-                            away = rewatch(&conn, &away);
+                            watch(&mut watched, &conn);
                             let _ = etx.send_blocking(Event::Changed);
                             failures = Failures::default();
                         }
                         None => {
                             let (full, force) = pending.take().unwrap_or_default();
-                            away = rewatch(&conn, &away);
+                            watch(&mut watched, &conn);
                             let _ = etx.send_blocking(Event::Busy(true));
                             let t = std::time::Instant::now();
                             let mut r = library::ScanReport::default();
@@ -313,7 +201,7 @@ impl Scanner {
                                     failures = Failures::default();
                                     // A picture outside the library's folders was found elsewhere.
                                     if r.moved > 0 {
-                                        away = rewatch(&conn, &away);
+                                        watch(&mut watched, &conn);
                                     }
                                 }
                                 Err(e) if library::backup::is_damage(&e) => {
@@ -347,6 +235,7 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use std::path::Path;
+    use tiph::watch::TRY_AGAIN;
 
     /// The pictures come first, then something goes wrong: the window is told of them, with the offer
     /// to repair a name. The next scan finds nothing new.
@@ -386,24 +275,6 @@ mod tests {
         }
         assert_eq!(told, ["busy", "changed", "misnamed", "error"]);
         assert!(library::known(&conn, &root.join("a.png")).unwrap());
-    }
-
-    #[test]
-    fn the_wait_after_failures_grows_to_some_minutes() {
-        let wait = |count| Failures { count, next: None }.wait();
-        assert_eq!([1, 2, 3].map(wait), [TRY_AGAIN, TRY_AGAIN * 2, TRY_AGAIN * 4]);
-        assert_eq!([12, 40, u32::MAX].map(wait), [LONGEST_WAIT; 3]);
-        // A change in the folders shortens a long one, and many changes don't put it off.
-        let mut failures = Failures { count: 11, next: None };
-        failures.add();
-        assert!(failures.time_left().unwrap() > TRY_AGAIN * 2);
-        failures.folders_changed();
-        let next = failures.next.unwrap();
-        assert!(failures.time_left().unwrap() <= TRY_AGAIN);
-        std::thread::sleep(Duration::from_millis(20));
-        failures.folders_changed();
-        assert_eq!(failures.next, Some(next));
-        assert_eq!(failures.wait(), LONGEST_WAIT, "it goes on growing from there");
     }
 
     /// A library that can't be written is tried less and less often, till the user changes something.

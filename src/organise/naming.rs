@@ -305,9 +305,7 @@ impl Organiser {
 
         // The name.
         let start = match &job {
-            Job::Rename(p) if p.len() == 1 => {
-                p[0].file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-            }
+            Job::Rename(p) if p.len() == 1 => fsx::stem_of(&p[0]),
             Job::Rename(_) => {
                 apertiph_core::settings::pattern("rename").unwrap_or_else(|| "{date}_{n}".into())
             }

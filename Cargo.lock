@@ -96,6 +96,7 @@ dependencies = [
  "libc",
  "librsvg-rebind",
  "rusqlite",
+ "tiph",
 ]
 
 [[package]]
@@ -113,13 +114,13 @@ dependencies = [
  "librsvg-rebind",
  "md-5",
  "moxcms",
- "notify",
  "png",
  "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tiph",
  "toml 0.9.12+spec-1.1.0",
  "turbojpeg",
 ]
@@ -2040,6 +2041,20 @@ dependencies = [
  "quick-error",
  "weezl",
  "zune-jpeg 0.4.21",
+]
+
+[[package]]
+name = "tiph"
+version = "0.1.0"
+source = "git+https://github.com/ostropunk/tiph?tag=v0.1.0#4ce557218c107b5fae994fc623ffdb577a46d42a"
+dependencies = [
+ "async-channel",
+ "glib",
+ "libc",
+ "notify",
+ "rusqlite",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

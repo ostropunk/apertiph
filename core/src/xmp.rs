@@ -48,7 +48,7 @@ pub fn write(picture: &Path, rating: u8, tags: &[String]) -> std::io::Result<()>
     if old.as_deref() == Some(new.as_str()) {
         return Ok(());
     }
-    crate::fsx::write_atomic(&path, new.as_bytes(), None)
+    crate::fsx::write_atomic(&path, new.as_bytes())
 }
 
 fn is(name: &[u8], local: &[u8]) -> bool {

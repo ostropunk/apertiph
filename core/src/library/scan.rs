@@ -49,12 +49,6 @@ pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Whether a folder isn't there now: it can't be read, or is empty (the place where a disk that is
-/// unplugged was).
-pub fn is_away(folder: &Path) -> bool {
-    std::fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
-}
-
 /// Stops keeping track of a folder. Its pictures count as missing (so what only the library knows
 /// about them survives a while), unless another folder in the library still holds them, or an album has
 /// them.
@@ -529,7 +523,7 @@ fn may_be_back(conn: &Connection, read: &[Contents]) -> rusqlite::Result<HashSet
             let path = path?;
             let p = Path::new(&path);
             // (A relative path is no place: another picture has that now, see `give_up_path`.)
-            if p.is_absolute() && (p.exists() || p.parent().is_some_and(is_away)) {
+            if p.is_absolute() && (p.exists() || p.parent().is_some_and(super::is_away)) {
                 back.insert(path);
             }
         }

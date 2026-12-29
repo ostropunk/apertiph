@@ -15,7 +15,7 @@ const SMALLER_QUALITY: u8 = 90;
 /// Writes `picture` to `to`, in the format its name's ending says (JPEG, PNG or WebP), over a
 /// file that is there (the file dialog has asked).
 pub fn save(picture: &RgbaImage, to: &Path) -> Result<(), String> {
-    crate::fsx::write_atomic(to, &encoded(picture, to)?, None).map_err(|e| e.to_string())
+    crate::fsx::write_atomic(to, &encoded(picture, to)?).map_err(|e| e.to_string())
 }
 
 /// The same, but never over a file that is there.

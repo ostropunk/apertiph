@@ -146,7 +146,6 @@ title_many = "Taggar för {pictures}"
 title_one = "Taggar för ”{name}”"
 
 [files]
-changed_meanwhile = "den flyttades eller ändrades under tiden"
 copied_to = "{pictures} kopierade till ”{folder}”"
 copy_here = "Kopiera hit"
 copy_title = "Kopiera {pictures} till…"
@@ -156,17 +155,13 @@ misnamed = { one = "{count} bild saknar sin filändelse", other = "{count} bilde
 move_here = "Flytta hit"
 move_title = "Flytta {pictures} till…"
 moved_to = "{pictures} flyttade till ”{folder}”"
-not_the_same = "”{name}” och dess kopia är inte lika"
 originals_stay = { one = "{text}; {count} original är kvar: {error}", other = "{text}; {count} original är kvar: {error}" }
 partly_done = "{done} av {of} klara; {error}"
-relative_link = "”{name}” är en länk som inte skulle leda någonstans därifrån: den är kvar där den är"
 rename = "Byt namn"
 rename_title = "Byt namn på filen ”{name}”"
 renamed = "Heter nu ”{name}”"
 repair = "Laga"
 repaired = { one = "Lagade namnet på {count} bild", other = "Lagade namnen på {count} bilder" }
-same_file = "det är samma fil"
-there_already = "”{name}” finns redan där"
 trash_body = { one = "Du kan få tillbaka den från papperskorgen.", other = "Du kan få tillbaka dem från papperskorgen." }
 trash_many = { one = "Flytta filen till {count} bild till papperskorgen?", other = "Flytta filerna till {count} bilder till papperskorgen?" }
 trash_many_in_albums = { one = "De finns i {count} album, alla eller några, och försvinner därifrån också", other = "De finns i {count} album, alla eller några, och försvinner därifrån också" }
@@ -249,7 +244,6 @@ add_button_spoken = "Lägg till mapp eller album"
 add_folder_title = "Lägg till mapp i biblioteket"
 busy = "Går igenom mapparna"
 couldnt_open = "Kunde inte öppna biblioteket; inget som görs här sparas: {error}"
-newer = "det har ändrats av en nyare Apertiph, och den här känner inte till allt i det. Uppdatera Apertiph"
 not_a_folder = "”{name}” är ingen mapp i biblioteket"
 pictures = "Bilder"
 remove = "Ta bort"
@@ -408,31 +402,17 @@ too_many = { one = "Bara {count} bild åt gången", other = "Bara {count} bilder
 unreadable = "”{name}” går inte att läsa"
 
 [backup]
-before_upgrade = "kunde inte spara en kopia av biblioteket innan det uppdaterades: {error}"
-daily = "daglig"
-damaged = "biblioteksfilen är skadad: {error}"
 damaged_body = "Apertiph kan inte lita på filen med dina betyg, taggar, album och redigeringar. Själva bilderna påverkas inte."
 damaged_heading = "Biblioteket är skadat"
-emptied = "Biblioteket är tomt nu"
 failed = "Kunde inte säkerhetskopiera biblioteket: {error}"
-for_restore = "innan du gick tillbaka till en annan"
-for_upgrade = "före en uppgradering"
 go_back = "Gå tillbaka till kopian"
-gone = "biblioteksfilen är borta, men det finns säkerhetskopior av den: `apertiph backups` listar dem"
 gone_body = "Filen med dina betyg, taggar, album och redigeringar finns inte där den var. Själva bilderna påverkas inte."
 gone_heading = "Biblioteket är borta"
 is_kept = "Den skadade filen sparas."
-newer = "”{name}” gjordes av en nyare Apertiph"
 no_offer = "Det finns ingen hel säkerhetskopia att gå tillbaka till."
-no_such = "Ingen säkerhetskopia heter ”{name}”: `apertiph backups` listar dem"
-none = "Inga säkerhetskopior än: en görs om dagen, när något har ändrats"
-none_good = "Det finns ingen hel säkerhetskopia"
-not_a_library = "den är inget bibliotek"
 not_now = "Inte nu"
 not_now_means = "Med Inte nu sparas inget som görs här."
 offer = "Den senaste hela säkerhetskopian är från {time}. Det som ändrats efter det är förlorat."
-restored = "Biblioteket är som det var {time}"
-restored_and_kept = "{done}. Det som fanns före är sparat: {path}"
 start_again = "{done}. Starta om Apertiph för att se det"
 start_empty = "Börja med ett tomt bibliotek"
 
@@ -664,11 +644,7 @@ not_library_folder = "Ingen biblioteksmapp: visas i visaren"
 [error]
 file = "”{name}”: {error}"
 library = "Biblioteket: {error}"
-not_a_file = "”{name}” är inte en fil"
 stumbled = "Apertiph snubblade"
-
-[format]
-decimal_mark = ","
 
 [folder]
 no_such_file = "filen finns inte"

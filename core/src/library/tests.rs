@@ -273,12 +273,12 @@ fn an_old_library_is_brought_up_to_date() {
 /// all is in it, and the one backup is the library as it was.
 #[test]
 fn two_open_an_old_library_at_once() {
-    for version in 0..schema::VERSION {
+    for version in 0..TABLES.version {
         for round in 0..20 {
             let d = TempDir::new(&format!("lib-two-{version}-{round}"));
             let db = d.path().join("library.db");
             let old = Connection::open(&db).unwrap();
-            schema::upgrade(&old, 0, version).unwrap();
+            TABLES.upgrade_to(&old, 0, version).unwrap();
             if version > 0 {
                 old.execute_batch(
                     "INSERT INTO pictures (path, folder, size, mtime, fingerprint)
@@ -304,7 +304,7 @@ fn two_open_an_old_library_at_once() {
             });
             let c = open(&db).unwrap();
             backup::check(&c).unwrap();
-            assert!(matches!(schema::age(&c), Ok(schema::Age::Current)));
+            assert!(TABLES.age(&c) == Ok(tiph::library::Age::Current));
             let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
             assert_eq!(n("SELECT COUNT(*) FROM pictures"), i64::from(version > 0));
             assert_eq!(n("SELECT COUNT(*) FROM albums"), i64::from(version > 1));
@@ -324,7 +324,7 @@ fn an_upgrade_that_fails_changes_nothing() {
     let d = TempDir::new("lib-upgrade-fails");
     let db = d.path().join("library.db");
     let old = Connection::open(&db).unwrap();
-    schema::upgrade(&old, 0, 4).unwrap();
+    TABLES.upgrade_to(&old, 0, 4).unwrap();
     // The last step can't be done.
     old.execute_batch("ALTER TABLE pictures ADD COLUMN trashed; UPDATE folders SET mtime = 7").unwrap();
     let first = {
@@ -357,9 +357,9 @@ fn a_library_of_a_newer_apertiph_is_left_alone() {
     let d = TempDir::new("lib-newer");
     let db = d.path().join("library.db");
     drop(open(&db).unwrap());
-    Connection::open(&db).unwrap().pragma_update(None, "user_version", schema::VERSION + 1).unwrap();
+    Connection::open(&db).unwrap().pragma_update(None, "user_version", TABLES.version + 1).unwrap();
     let before = std::fs::read(&db).unwrap();
-    for error in [open(&db).unwrap_err(), open_to_read(&db).unwrap_err()] {
+    for error in [open(&db).unwrap_err(), TABLES.open_to_read(&db).unwrap_err()] {
         assert!(!backup::is_damage(&error));
         assert_eq!(error.to_string(), t!("library.newer"));
     }
@@ -653,7 +653,7 @@ fn export_and_import_into_another_library() {
 /// The fallback when the file can't be opened: an empty library that works.
 #[test]
 fn library_in_memory_works() {
-    let conn = open_in_memory().unwrap();
+    let conn = TABLES.open_in_memory().unwrap();
     assert!(roots(&conn).unwrap().is_empty());
     assert_eq!(create_album(&conn, "Trip").unwrap(), Some(1));
 }
@@ -987,7 +987,7 @@ fn changes_wait_for_the_lock_and_reading_never_does() {
 
     let lock = lock_for(&db, 1500);
     let start = std::time::Instant::now();
-    let window = open_to_read(&db).unwrap();
+    let window = TABLES.open_to_read(&db).unwrap();
     assert_eq!(pictures_in(&window, &View::All, Sort::default()).unwrap().len(), 4);
     assert!(set_rating(&window, &p, 1).is_err(), "the window's connection only reads");
     assert!(start.elapsed().as_millis() < 1000, "{} ms", start.elapsed().as_millis());
@@ -997,7 +997,7 @@ fn changes_wait_for_the_lock_and_reading_never_does() {
 #[test]
 fn the_writer_makes_changes_in_order() {
     let (d, conn, p) = three("lib-writer");
-    let writer = Writer::start(d.path().join("lib/library.db"));
+    let writer = Writer::start(&TABLES, d.path().join("lib/library.db"));
     glib::MainContext::new().block_on(async {
         for n in [1, 5, 2] {
             let p = p.clone();
@@ -1008,7 +1008,7 @@ fn the_writer_makes_changes_in_order() {
     // A library that can't be opened: the change fails, and the next one tries again.
     let db = d.path().join("other");
     std::fs::create_dir(&db).unwrap();
-    let writer = Writer::start(db.clone());
+    let writer = Writer::start(&TABLES, db.clone());
     let make = |name| writer.run(move |c| create_album(c, name));
     glib::MainContext::new().block_on(async {
         assert!(make("A").await.is_err());

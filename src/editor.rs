@@ -840,7 +840,7 @@ impl Editor {
     fn save_copy(self: &Rc<Self>) {
         let Some(copy) = self.copy_to_save() else { return };
         let path = &copy.path;
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = apertiph_core::fsx::stem_of(path);
         let ending = edits::copy_ending(path);
         let name = format!("{}.{ending}", t!("edit.copy_name", name = stem));
         let dialog = gtk::FileDialog::builder()

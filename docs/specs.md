@@ -23,11 +23,10 @@ What Apertiph is built from. What it does is in [design.md](design.md).
 | `image` | 0.25 | MIT OR Apache-2.0 | decoding JPEG, PNG, WebP, GIF, BMP, TIFF; thumbnails |
 | `kamadak-exif` | 0.6 | BSD-2-Clause | date taken, camera, orientation, place |
 | `rusqlite` (bundled SQLite: public domain) | 0.43 | MIT | the library |
-| `notify` | 9 | CC0-1.0 | watching folders (inotify) |
+| [`tiph`](https://github.com/ostropunk/tiph) (with `notify`, CC0-1.0, for watching folders) | 0.1 | MIT | what Apertiph has in common with Digistiph, a sample browser: texts, opening the library, its backups, careful file handling, folder watching, changing the settings file. From GitHub, a fixed version |
 | `md-5` | 0.11 | MIT OR Apache-2.0 | thumbnail file names (the spec's MD5 of the URI), fingerprints, whether an SVG sidecar is as Apertiph wrote it |
 | `png` | 0.18 | MIT OR Apache-2.0 | reading and writing the thumbnails' URI and date |
 | `async-channel` | 2 | Apache-2.0 OR MIT | from the scanner and thumbnail threads to the window |
-| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
 | `moxcms` | 0.7 | BSD-3-Clause OR Apache-2.0 | the colours of a copy, from the picture's colour profile to sRGB. (In the program before too: `image` uses it) |
 | `gio` | 0.22 (feature `v2_80`: GLib 2.80+) | MIT | the command line handed to the running Apertiph, and the D-Bus interface, on GApplication's own connection (no second D-Bus library) |
 | `clap` | 4 | MIT OR Apache-2.0 | the command line |
@@ -39,7 +38,7 @@ What Apertiph is built from. What it does is in [design.md](design.md).
 | `turbojpeg` (links the system's libjpeg-turbo: IJG, BSD-3-Clause, zlib) | 1.5 | Unlicense OR MIT | turning JPEG files losslessly |
 | `serde_json` | 1 | MIT OR Apache-2.0 | reading Nominatim's answers (places online) |
 | `thiserror` | 2 | MIT OR Apache-2.0 | typed errors in the library (`add_to_album::Error`) |
-| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks for moving files safely (`fsx.rs`): renaming only to a free name (`renameat2`), extended attributes, reading a copy back from the disk. (In the program before too: most crates here use it) |
+| `libc` | 0.2 | MIT OR Apache-2.0 | what Rust's own library lacks: the lock while Snaps' files are copied, LibRaw's types; limits on file sizes in tests. (In the program before too: most crates here use it) |
 | `glib-build-tools` | 0.22 | MIT | build time only: packs the icons into the program |
 
 
@@ -54,8 +53,8 @@ the core's dependencies, so nothing in it can come to need a window or a screen.
 
 | Where | What |
 |---|---|
-| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `writer` (the window's changes, on a thread of their own), `marks` (ratings, favourites, tags, albums), `add_to_album` (pictures into an album by name: only entries, no file touched), `outside` (pictures outside the library's folders: their entries, finding their files again, pointing one out), `backup` (copies of the library file), `transfer` (export and import, TOML); `tests.rs` |
-| `scanner.rs` | the scanner's thread: scans when asked and when the folders change |
+| `library.rs`, `library/` | the library file: `schema` (tables, upgrades), `scan` (folders, scanning), `views` (what the grid and sidebar show), `marks` (ratings, favourites, tags, albums), `add_to_album` (pictures into an album by name: only entries, no file touched), `outside` (pictures outside the library's folders: their entries, finding their files again, pointing one out), `transfer` (export and import, TOML); `tests.rs`. From the package `tiph`: opening and upgrading the file, `backup` (copies of it), `Writer` (the window's changes, on a thread of their own) |
+| `scanner.rs` | the scanner's thread: scans when asked and when the folders change (watched by `tiph`) |
 | `colour_profile.rs` | what a file says of its colours, and making a copy's sRGB |
 | `heif.rs`, `raw.rs` | HEIC/AVIF through libheif; RAW previews, and date and camera, through LibRaw |
 | `xmp.rs` | XMP sidecars: rating and tags, the rest of the file kept |
@@ -64,14 +63,14 @@ the core's dependencies, so nothing in it can come to need a window or a screen.
 | `turn.rs` | turning picture files for good (JPEG, PNG, WebP, BMP, TIFF) |
 | `edits.rs`, `edits/` | quick edits: the items, turning, steps back and forward; `crop` (its shapes, sizing it); `finished` (a file with its edits, for Send To, Export); `save` (writing a copy, only pixels); `sidecar` (the drawing as a file next to the picture); `svg` (reading and writing the drawing), `draw` (the picture with its edits, as pixels), `touch` (where the items are: hit, moved, sized) |
 | `turn_log.rs` | how far each file was turned while Apertiph runs, so that a picture read meanwhile is read again |
-| `fsx.rs` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
+| `fsx`, from the package `tiph` | files the one way everywhere: a file's name as text, moving and copying that never write over a file, replacing a file in one step. The only code that removes a user's file: after every byte of it was compared with its copy, on the disk |
 | `names.rs` | name patterns: the tokens, filling them from a picture's facts (EXIF date, GPS, camera), names that don't clash |
 | `places.rs`, `data/places.tsv` | place names: the town at a position from GeoNames' towns (built in, about 65,000, 2.3 MB; a big city's reach grows with its population, so its parts are the city), or Nominatim online (through `curl`, one question a second, stopping at a refusal, answers kept in the library's `places` table) |
 | `from_snaps.rs` | the first start after Snaps: copies its library (by SQLite's backup API, also while Snaps runs), backups, settings, style and languages, in a folder of its own first. If something can't be copied, Apertiph says so and doesn't start: it would make an empty library, and the copying wouldn't be done again. A library that is damaged or gone comes as it is, and Apertiph asks about it as always |
 | `cli.rs` | the command line, and the request that it makes |
 | `commands.rs` | what the commands do when they need no window: export, import, backups, restore, pictures into an album. The window does the same through these |
 | `settings.rs` | `settings.toml` |
-| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`), a user's own file over it; plural forms by CLDR's rules; month names from the system's locale, the file's as fallback; tests that each language agrees with English (`src/lang_tests.rs` tests that the code's keys do) |
+| `lang.rs`, `data/languages/` | every text by key (`t!`, `tn!`), one TOML file a language, built in (`include_str!`). How a text is found and filled in, and the texts about files and backups: the package `tiph`. `src/lang_tests.rs` tests that the code and all languages agree with English |
 
 **2. The window** (`src/`, GTK; checked by the VM tests):
 

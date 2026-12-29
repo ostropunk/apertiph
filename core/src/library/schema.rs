@@ -2,7 +2,6 @@
 //! is brought up to date when it is opened.
 
 use std::path::Path;
-use std::time::Duration;
 
 use rusqlite::Connection;
 
@@ -85,55 +84,7 @@ const SCHEMA_V9: &str = "
 /// The version of the tables that this Apertiph works with.
 pub(super) const VERSION: i64 = 9;
 
-/// Which Apertiph a library file is from.
-pub(super) enum Age {
-    /// It has no tables yet.
-    New,
-    Old,
-    Current,
-    FromNewerApertiph,
-}
-
-fn version(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
-}
-
-pub(super) fn age(conn: &Connection) -> rusqlite::Result<Age> {
-    Ok(match version(conn)? {
-        ..1 => Age::New,
-        1..VERSION => Age::Old,
-        VERSION => Age::Current,
-        _ => Age::FromNewerApertiph,
-    })
-}
-
-/// Makes the tables a new file needs, and brings an older one up to date: all of it, or nothing. First
-/// `keep` is called for an older one, while nobody else can change it. (Another Apertiph may do the same at
-/// the same time: the version counts that is there once it's this one's turn.)
-pub(super) fn bring_up_to_date(
-    conn: &Connection,
-    keep: impl FnOnce() -> rusqlite::Result<()>,
-) -> rusqlite::Result<()> {
-    if version(conn)? >= VERSION {
-        return Ok(());
-    }
-    // The other one may take its time, with a large library; it isn't a reason to fail.
-    conn.busy_timeout(Duration::from_secs(60))?;
-    let tx = super::begin(conn)?;
-    let from = version(&tx)?;
-    if from < VERSION {
-        if from > 0 {
-            keep()?;
-        }
-        upgrade(&tx, from, VERSION)?;
-        tx.commit()?;
-    } else {
-        drop(tx);
-    }
-    conn.busy_timeout(super::WAIT_FOR_LOCK)
-}
-
-/// The steps from one version to another, in a transaction of the caller's.
+/// The steps from one version to another, in a transaction of the caller's (`Tables::upgrade`).
 pub(super) fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     for version in from + 1..=to {
         match version {
@@ -161,7 +112,7 @@ pub(super) fn upgrade(tx: &Connection, from: i64, to: i64) -> rusqlite::Result<(
             _ => tx.execute_batch(SCHEMA_V9)?,
         }
     }
-    tx.pragma_update(None, "user_version", to)
+    Ok(())
 }
 
 /// Version 8: an album only points to pictures. `outside`: one that lies where no scan looks (outside

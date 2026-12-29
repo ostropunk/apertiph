@@ -11,7 +11,6 @@ pub mod decode;
 pub mod edits;
 pub mod folder;
 pub mod from_snaps;
-pub mod fsx;
 pub mod heif;
 pub mod info;
 pub mod library;
@@ -29,6 +28,21 @@ pub mod turn_log;
 pub mod xmp;
 pub mod zoom;
 
-/// Whether tests run this, the core's own or the window's. Texts are then English, waits are short, and the
-/// tests' own folders count as lasting.
+pub use tiph::fsx;
+
+/// What Apertiph has in common with other programs needs to know of it.
+pub static APP: tiph::App = tiph::App {
+    command: "apertiph",
+    name: "Apertiph",
+    old_commands: &["snaps"],
+    languages: lang::BUILT_IN,
+    language: settings::language,
+};
+
+/// To be called first of all, before there are other threads: see `tiph::start`.
+pub fn start() {
+    tiph::start(&APP);
+}
+
+/// Whether tests run this, the core's own or the window's. The tests' own folders count as lasting then.
 const IS_TEST: bool = cfg!(any(test, feature = "testing"));

@@ -12,33 +12,14 @@ pub fn path() -> PathBuf {
 }
 
 fn read() -> toml::Table {
-    read_from(&path()).unwrap_or_default()
+    tiph::settings::read(&path()).unwrap_or_default()
 }
 
-/// The settings in the file; none if there is no file yet.
-fn read_from(file: &Path) -> Result<toml::Table, String> {
-    match std::fs::read_to_string(file) {
-        Ok(s) => s.parse().map_err(|e: toml::de::Error| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-/// Saves a setting with the others in the file. A file that can't be read (a mistake typed in it,
-/// say) is left as it is: writing it anew would lose all that's in it.
+/// Saves a setting with the others in the file.
 fn change(edit: impl FnOnce(&mut toml::Table)) {
-    if let Err(e) = change_in(&path(), edit) {
+    if let Err(e) = tiph::settings::change(&path(), edit) {
         glib::g_warning!("apertiph", "couldn't save {}: {e}", path().display());
     }
-}
-
-fn change_in(file: &Path, edit: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
-    let mut t = read_from(file)?;
-    edit(&mut t);
-    if let Some(dir) = file.parent() {
-        crate::fsx::make_folder(dir).map_err(|e| e.to_string())?;
-    }
-    crate::fsx::write_atomic(file, t.to_string().as_bytes(), None).map_err(|e| e.to_string())
 }
 
 /// Seconds per picture in a slideshow.
@@ -223,29 +204,5 @@ mod tests {
         assert_eq!(share_command_in(&table("share-command = []"), |_| true), None);
         assert_eq!(share_command_in(&table(r#"share-command = "ostrobar share""#), |_| true), None);
         assert_eq!(share_command_in(&table(r#"share-command = ["a", 1]"#), |_| true), None);
-    }
-
-    #[test]
-    fn a_mistake_in_the_file_costs_nothing() {
-        let d = crate::testutil::TempDir::new("settings");
-        let (file, target) = (d.path().join("config/settings.toml"), d.path().join("mine.toml"));
-        let set = |t: &mut toml::Table| drop(t.insert("tab".into(), "all".into()));
-        change_in(&file, set).unwrap();
-        assert_eq!(read_from(&file).unwrap().len(), 1);
-        let typed = "language = \"sv\"\nshare-command = [\"a\"\n";
-        std::fs::write(&file, typed).unwrap();
-        assert!(change_in(&file, set).is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), typed);
-        // A link, to the user's dotfiles say, stays one.
-        std::fs::write(&target, "language = \"sv\"\n").unwrap();
-        std::fs::remove_file(&file).unwrap();
-        std::os::unix::fs::symlink(&target, &file).unwrap();
-        change_in(&file, set).unwrap();
-        assert!(file.is_symlink());
-        assert_eq!(read_from(&target).unwrap().len(), 2);
-        // Its target gone (a disk that isn't there): the link is left as it is.
-        std::fs::remove_file(&target).unwrap();
-        assert!(change_in(&file, set).is_err());
-        assert!(file.is_symlink() && !target.exists());
     }
 }

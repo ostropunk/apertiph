@@ -205,7 +205,7 @@ impl Organiser {
 pub(super) fn free_place(dir: &Path, from: &Path) -> (PathBuf, bool) {
     let name = name_of(from);
     let p = Path::new(&name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = fsx::stem_of(p);
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let mut to = dir.join(&name);
     let mut n = 2;

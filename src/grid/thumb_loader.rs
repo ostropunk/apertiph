@@ -59,11 +59,6 @@ fn next_index(q: &[Wish], at: u32) -> Option<usize> {
     (0..q.len()).min_by_key(|&i| key(q[i].pos))
 }
 
-/// What a lock holds, also after a thread that had it stopped by a fault.
-fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl ThumbLoader {
     pub(super) fn start(turn_log: &TurnLog) -> (ThumbLoader, async_channel::Receiver<Thumb>) {
         let queue: Queue = Arc::default();
@@ -82,11 +77,11 @@ impl ThumbLoader {
                     loop {
                         let Wish { path, edits, .. } = {
                             let (lock, cv) = &*queue;
-                            let mut q = locked(lock);
+                            let mut q = apertiph_core::fsx::lock(lock);
                             loop {
                                 // Those no longer wanted (scrolled past, another folder) go.
                                 {
-                                    let w = locked(&wanted);
+                                    let w = apertiph_core::fsx::lock(&wanted);
                                     q.retain(|wish| w.contains(&wish.path));
                                 }
                                 if let Some(i) = next_index(&q, at.load(Ordering::Relaxed)) {
@@ -95,7 +90,7 @@ impl ThumbLoader {
                                 q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
                             }
                         };
-                        if !locked(&wanted).contains(&path) {
+                        if !apertiph_core::fsx::lock(&wanted).contains(&path) {
                             continue;
                         }
                         // A fault in reading one picture doesn't take the thread with it.
@@ -119,9 +114,9 @@ impl ThumbLoader {
 
     /// A thumbnail for the picture at `pos` in the grid, with these edits.
     pub(super) fn request(&self, path: &Path, pos: u32, edits: EditsOf) {
-        let new = locked(&self.wanted).insert(path.to_path_buf());
+        let new = apertiph_core::fsx::lock(&self.wanted).insert(path.to_path_buf());
         let (lock, cv) = &*self.queue;
-        let mut q = locked(lock);
+        let mut q = apertiph_core::fsx::lock(lock);
         let wish = Wish { path: path.to_path_buf(), pos, edits };
         match q.iter_mut().find(|w| w.path == path) {
             Some(asked) => *asked = wish,
@@ -137,11 +132,11 @@ impl ThumbLoader {
     }
 
     pub(super) fn cancel(&self, path: &Path) {
-        locked(&self.wanted).remove(path);
+        apertiph_core::fsx::lock(&self.wanted).remove(path);
     }
 
     pub(super) fn done(&self, path: &Path) {
-        locked(&self.wanted).remove(path);
+        apertiph_core::fsx::lock(&self.wanted).remove(path);
     }
 }
 

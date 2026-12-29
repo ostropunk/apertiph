@@ -13,8 +13,12 @@ pub async fn open(app: &adw::Application, folder: &Path, size: (u32, u32)) -> (R
     let (toasts, nav) = (adw::ToastOverlay::new(), adw::NavigationView::new());
     toasts.set_child(Some(&nav));
     let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-    let organiser =
-        Organiser::new(conn.clone(), library::Writer::start(library::default_path()), &window, &toasts);
+    let organiser = Organiser::new(
+        conn.clone(),
+        library::Writer::start(&library::TABLES, library::default_path()),
+        &window,
+        &toasts,
+    );
     let editor = Editor::new(&window, &nav, conn, organiser);
     // As window.rs does.
     let weak = Rc::downgrade(&editor);

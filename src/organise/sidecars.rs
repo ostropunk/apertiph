@@ -101,7 +101,7 @@ impl Organiser {
         }
         self.run_to_end(|o| async move {
             while !left.is_empty() {
-                let write = move || match library::open_to_read(&library::default_path()) {
+                let write = move || match library::TABLES.open_to_read(&library::default_path()) {
                     Ok(conn) => write_all(&conn, left),
                     Err(e) => Written { errors: vec![e.to_string()], ..Written::default() },
                 };

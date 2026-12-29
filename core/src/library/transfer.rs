@@ -154,7 +154,7 @@ pub fn export(conn: &Connection, to: &Path) -> Result<Exported, Error> {
         toml::to_string(&file)?
     );
     // Whole or not at all.
-    crate::fsx::write_atomic(to, text.as_bytes(), None)?;
+    crate::fsx::write_atomic(to, text.as_bytes())?;
     Ok(done)
 }
 

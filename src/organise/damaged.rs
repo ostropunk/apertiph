@@ -33,7 +33,9 @@ impl Organiser {
         let o = self.clone();
         glib::spawn_future_local(async move {
             let db = library::default_path();
-            let look = move || (backup::latest_good(&db), std::fs::metadata(&db).is_ok_and(|m| m.len() > 0));
+            let look = move || {
+                (library::TABLES.latest_good_backup(&db), std::fs::metadata(&db).is_ok_and(|m| m.len() > 0))
+            };
             let (latest, is_there) = gio::spawn_blocking(look).await.unwrap_or((None, true));
             o.offer_backup(latest, is_there).await;
         });
@@ -65,8 +67,10 @@ impl Organiser {
         ui::whole_buttons(&dialog);
         let work: Box<dyn FnOnce() -> Result<Replaced, backup::Error> + Send> =
             match (dialog.choose_future(Some(&self.window)).await.as_str(), latest) {
-                ("backup", Some(b)) => Box::new(move || backup::restore(&library::default_path(), &b.name())),
-                ("empty", _) => Box::new(|| backup::start_empty(&library::default_path())),
+                ("backup", Some(b)) => {
+                    Box::new(move || library::TABLES.restore_backup(&library::default_path(), &b.name()))
+                }
+                ("empty", _) => Box::new(|| library::TABLES.start_empty(&library::default_path())),
                 _ => return,
             };
         self.run_to_end(async move |o| match gio::spawn_blocking(work).await {

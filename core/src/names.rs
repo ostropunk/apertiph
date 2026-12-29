@@ -107,11 +107,7 @@ pub fn fill(pattern: &str, path: &Path, facts: &Facts, given: &Given, n: usize, 
     out.push_str(rest);
     let parts: Vec<String> = out.split('/').map(tidy).filter(|p| !p.is_empty()).collect();
     let name = parts.join("/");
-    if name.is_empty() {
-        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-    } else {
-        name
-    }
+    if name.is_empty() { crate::fsx::stem_of(path) } else { name }
 }
 
 /// A token's value as a part of a name: no `/`, no control signs, no leading dot.

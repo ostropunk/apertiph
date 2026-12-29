@@ -512,8 +512,13 @@ mod tests {
         crate::testutil::in_a_window(async |app| {
             let toasts = adw::ToastOverlay::new();
             let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-            let conn = Rc::new(library::open_in_memory().unwrap());
-            let o = Organiser::new(conn, library::Writer::start(library::default_path()), &window, &toasts);
+            let conn = Rc::new(library::TABLES.open_in_memory().unwrap());
+            let o = Organiser::new(
+                conn,
+                library::Writer::start(&library::TABLES, library::default_path()),
+                &window,
+                &toasts,
+            );
             let up =
                 || o.toasts_up.borrow().iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
             let first = o.tell_done("first", Step::Trashed(vec![]));
@@ -535,8 +540,16 @@ mod tests {
         library::scan_with(&conn, true, &Default::default()).unwrap();
         let toasts = adw::ToastOverlay::new();
         let window = adw::ApplicationWindow::builder().application(app).content(&toasts).build();
-        let reading = Rc::new(library::open_to_read(db).unwrap());
-        (Organiser::new(reading, library::Writer::start(db.to_path_buf()), &window, &toasts), path)
+        let reading = Rc::new(library::TABLES.open_to_read(db).unwrap());
+        (
+            Organiser::new(
+                reading,
+                library::Writer::start(&library::TABLES, db.to_path_buf()),
+                &window,
+                &toasts,
+            ),
+            path,
+        )
     }
 
     /// Another program has the library locked: Undo says so, and can be asked for again. What only

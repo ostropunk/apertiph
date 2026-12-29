@@ -25,12 +25,12 @@ use std::path::PathBuf;
 
 use gtk::glib;
 
-use apertiph_core::{cli, from_snaps, lang};
+use apertiph_core::{cli, from_snaps};
 
 pub const APP_ID: &str = "io.github.ostropunk.Apertiph";
 
 fn main() -> glib::ExitCode {
-    lang::use_system_locale();
+    apertiph_core::start();
     let args: Vec<String> = std::env::args().collect();
     // Started by D-Bus (the .service file): GApplication's own flag, no command line of ours.
     let service = args.iter().any(|a| a == "--gapplication-service");

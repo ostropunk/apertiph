@@ -57,13 +57,19 @@ impl Window {
         // A library file that can't be opened (locked, damaged): the viewer still works, on an
         // empty library kept in memory, and says why. (Of a damaged one the scanner tells, once the
         // window is there to ask in: see `Organiser::library_is_damaged`.)
-        let (conn, failed) = match apertiph_core::library::open_to_read(&db) {
+        let (conn, failed) = match apertiph_core::library::TABLES.open_to_read(&db) {
             Ok(c) => (c, None),
-            Err(e) => (apertiph_core::library::open_in_memory().expect("a library in memory"), Some(e)),
+            Err(e) => {
+                (apertiph_core::library::TABLES.open_in_memory().expect("a library in memory"), Some(e))
+            }
         };
         let conn = Rc::new(conn);
-        let organiser =
-            Organiser::new(conn.clone(), apertiph_core::library::Writer::start(db.clone()), &window, &toasts);
+        let organiser = Organiser::new(
+            conn.clone(),
+            apertiph_core::library::Writer::start(&apertiph_core::library::TABLES, db.clone()),
+            &window,
+            &toasts,
+        );
         if let Some(e) = failed.filter(|e| !apertiph_core::library::backup::is_damage(e)) {
             glib::g_warning!("apertiph", "library {}: {e}", db.display());
             organiser.tell(&t!("library.couldnt_open", error = e));

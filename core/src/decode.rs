@@ -128,7 +128,7 @@ impl SharedMemory {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryQueue> {
-        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+        crate::fsx::lock(&self.queue)
     }
 
     /// Waits for its turn, and then until `bytes` are free.

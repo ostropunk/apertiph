@@ -31,8 +31,12 @@ impl Opened {
             .default_height(700)
             .content(&toasts)
             .build();
-        let organiser =
-            Organiser::new(conn.clone(), library::Writer::start(library::default_path()), &window, &toasts);
+        let organiser = Organiser::new(
+            conn.clone(),
+            library::Writer::start(&library::TABLES, library::default_path()),
+            &window,
+            &toasts,
+        );
         let view = LibraryView::new(&window, conn, &db, organiser);
         view.set_sort(library::Sort { by: library::SortBy::Name, reverse: false });
         let nav = adw::NavigationView::new();

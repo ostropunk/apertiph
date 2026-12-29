@@ -1183,7 +1183,7 @@ fn an_upgrade_to_sub_albums_loses_nothing() {
     let d = TempDir::new("album-version-9");
     let db = d.path().join("library.db");
     let old = Connection::open(&db).unwrap();
-    super::schema::upgrade(&old, 0, 8).unwrap();
+    TABLES.upgrade_to(&old, 0, 8).unwrap();
     old.execute_batch(
         "PRAGMA foreign_keys = OFF;
          INSERT INTO pictures (id, path, folder, size, mtime, fingerprint, missing_since)

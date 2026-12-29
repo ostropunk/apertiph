@@ -21,7 +21,8 @@ async-channel = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "ico", "tga", "qoi", "pnm", "rayon"] }
 libc = "0.2"
 librsvg-rebind = "0.3.0"
-rusqlite = { version = "0.43", features = ["backup", "bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+tiph = { git = "https://github.com/ostropunk/tiph", tag = "v0.1.0" }
 
 [dependencies]
 apertiph-core = { path = "core" }
@@ -32,6 +33,7 @@ async-channel.workspace = true
 image.workspace = true
 librsvg-rebind.workspace = true
 rusqlite.workspace = true
+tiph.workspace = true
 
 [dev-dependencies]
 apertiph-core = { path = "core", features = ["testing"] }

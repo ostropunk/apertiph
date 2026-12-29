@@ -59,5 +59,5 @@ pub fn import_library(from: &Path) -> Result<String, String> {
 
 /// Goes back to a backup of the user's library, by its name.
 pub fn restore_library(name: &str) -> Result<backup::Replaced, String> {
-    backup::restore(&library::default_path(), name).map_err(|e| e.to_string())
+    library::TABLES.restore_backup(&library::default_path(), name).map_err(|e| e.to_string())
 }

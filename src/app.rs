@@ -365,7 +365,7 @@ mod tests {
             {
                 let conn = library::open(&db).unwrap();
                 library::create_album(&conn, "One").unwrap();
-                backup::make(&conn, &db, backup::Why::Daily).unwrap();
+                library::TABLES.make_backup(&conn, &db, backup::Why::Daily).unwrap();
                 library::create_album(&conn, "Two").unwrap();
             }
             // Damaged from its start: nothing can be read.

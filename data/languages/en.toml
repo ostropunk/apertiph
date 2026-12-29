@@ -147,7 +147,6 @@ title_many = "Tags of {pictures}"
 title_one = "Tags of “{name}”"
 
 [files]
-changed_meanwhile = "it was moved or changed meanwhile"
 copied_to = "{pictures} copied to “{folder}”"
 copy_here = "Copy Here"
 copy_title = "Copy {pictures} to…"
@@ -157,17 +156,13 @@ misnamed = { one = "{count} picture lacks its file ending", other = "{count} pic
 move_here = "Move Here"
 move_title = "Move {pictures} to…"
 moved_to = "{pictures} moved to “{folder}”"
-not_the_same = "“{name}” and its copy aren't the same"
 originals_stay = { one = "{text}; {count} original is still there: {error}", other = "{text}; {count} originals are still there: {error}" }
 partly_done = "{done} of {of} done; {error}"
-relative_link = "“{name}” is a link that would lead nowhere from there: it stays where it is"
 rename = "Rename"
 rename_title = "Rename the File “{name}”"
 renamed = "Renamed to “{name}”"
 repair = "Repair"
 repaired = { one = "Repaired the name of {count} picture", other = "Repaired the names of {count} pictures" }
-same_file = "it is the same file"
-there_already = "“{name}” is there already"
 trash_body = { one = "You can get it back from the trash.", other = "You can get them back from the trash." }
 trash_many = { one = "Move the file of {count} picture to the trash?", other = "Move the files of {count} pictures to the trash?" }
 trash_many_in_albums = { one = "They are in {count} album, all or some, and go from there too", other = "They are in {count} albums, all or some, and go from there too" }
@@ -250,7 +245,6 @@ add_button_spoken = "Add folder or album"
 add_folder_title = "Add Folder to Library"
 busy = "Looking through the folders"
 couldnt_open = "Couldn't open the library; nothing done here is kept: {error}"
-newer = "it was changed by a newer Apertiph, and this one doesn't know all that is in it. Update Apertiph"
 not_a_folder = "“{name}” isn't a folder in the library"
 pictures = "Pictures"
 remove = "Remove"
@@ -409,31 +403,17 @@ too_many = { one = "Only {count} picture at a time", other = "Only {count} pictu
 unreadable = "“{name}” can't be read"
 
 [backup]
-before_upgrade = "couldn't keep a copy of the library before bringing it up to date: {error}"
-daily = "daily"
-damaged = "the library file is damaged: {error}"
 damaged_body = "Apertiph can't rely on the file with your ratings, tags, albums and edits. The pictures themselves aren't affected."
 damaged_heading = "The Library Is Damaged"
-emptied = "The library is empty now"
 failed = "Couldn't back up the library: {error}"
-for_restore = "before going back to another"
-for_upgrade = "before an upgrade"
 go_back = "Go Back to the Backup"
-gone = "the library file is gone, but there are backups of it: `apertiph backups` lists them"
 gone_body = "The file with your ratings, tags, albums and edits isn't where it was. The pictures themselves aren't affected."
 gone_heading = "The Library Is Gone"
 is_kept = "The damaged file is kept."
-newer = "“{name}” was made by a newer Apertiph"
 no_offer = "There is no good backup to go back to."
-no_such = "No backup is called “{name}”: `apertiph backups` lists them"
-none = "No backups yet: one is made a day, when something has changed"
-none_good = "There is no good backup"
-not_a_library = "it isn't a library"
 not_now = "Not Now"
 not_now_means = "With Not Now, nothing done here is kept."
 offer = "The newest good backup is from {time}. What was changed after that is lost."
-restored = "The library is as it was at {time}"
-restored_and_kept = "{done}. The one before is kept: {path}"
 start_again = "{done}. Start Apertiph again to see it"
 start_empty = "Start with an Empty Library"
 
@@ -665,11 +645,7 @@ not_library_folder = "Not a library folder: shown in the viewer"
 [error]
 file = "“{name}”: {error}"
 library = "The library: {error}"
-not_a_file = "“{name}” isn't a file"
 stumbled = "Apertiph stumbled"
-
-[format]
-decimal_mark = "."
 
 [folder]
 no_such_file = "no such file"
