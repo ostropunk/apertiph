@@ -947,7 +947,7 @@ impl NamingDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{TempDir, with_room_for};
+    use crate::testutil::{TempDir, run_with_file_size_limit};
 
     fn without_edits(path: &Path) -> PictureWithEdits {
         PictureWithEdits { path: path.to_path_buf(), edits: Ok(None) }
@@ -989,35 +989,44 @@ mod tests {
     /// goes out.
     #[test]
     fn a_full_disk_leaves_no_part_of_an_export() {
-        with_room_for(20_000, "organise::naming::tests::a_full_disk_leaves_no_part_of_an_export", || {
-            let temp_dir = TempDir::new("export-full");
-            let (original, export_folder) = (temp_dir.path().join("a.jpg"), temp_dir.path().join("out"));
-            // Noise, which takes much room at a good quality.
-            let mut noise = 1u32;
-            let noise_image = image::RgbImage::from_fn(300, 300, |_, _| {
-                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                image::Rgb([(noise >> 24) as u8, (noise >> 16) as u8, (noise >> 8) as u8])
-            });
-            let mut small_jpeg = vec![];
-            noise_image
-                .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut small_jpeg, 10))
-                .unwrap();
-            std::fs::write(&original, small_jpeg).unwrap();
-            let mut edits = edits::Edits::new((300, 300));
-            edits.set_crop(edits::PixelRect { x: 0, y: 0, w: 299, h: 299 });
-            let svg = edits.to_svg(None);
-            let saved_edits = library::SavedEdits { svg, fingerprint: library::fingerprint_now(&original) };
-            let picture_with_edits =
-                PictureWithEdits { path: original.clone(), edits: Ok(Some(saved_edits)) };
-            assert!(
-                export_picture(&without_edits(&original), &export_folder.join("smaller.jpg"), 1000).is_err()
-            );
-            assert!(export_picture(&picture_with_edits, &export_folder.join("edited.png"), 0).is_err());
-            assert_eq!(std::fs::read_dir(&export_folder).unwrap().count(), 0);
-            // There is room for a small one.
-            export_picture(&without_edits(&original), &export_folder.join("smaller.jpg"), 60).unwrap();
-            assert_eq!(std::fs::read_dir(&export_folder).unwrap().count(), 1);
-        });
+        run_with_file_size_limit(
+            20_000,
+            "organise::naming::tests::a_full_disk_leaves_no_part_of_an_export",
+            || {
+                let temp_dir = TempDir::new("export-full");
+                let (original, export_folder) = (temp_dir.path().join("a.jpg"), temp_dir.path().join("out"));
+                // Noise, which takes much room at a good quality.
+                let mut noise = 1u32;
+                let noise_image = image::RgbImage::from_fn(300, 300, |_, _| {
+                    noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    image::Rgb([(noise >> 24) as u8, (noise >> 16) as u8, (noise >> 8) as u8])
+                });
+                let mut small_jpeg = vec![];
+                noise_image
+                    .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                        &mut small_jpeg,
+                        10,
+                    ))
+                    .unwrap();
+                std::fs::write(&original, small_jpeg).unwrap();
+                let mut edits = edits::Edits::new((300, 300));
+                edits.set_crop(edits::PixelRect { x: 0, y: 0, w: 299, h: 299 });
+                let svg = edits.to_svg(None);
+                let saved_edits =
+                    library::SavedEdits { svg, fingerprint: library::fingerprint_now(&original) };
+                let picture_with_edits =
+                    PictureWithEdits { path: original.clone(), edits: Ok(Some(saved_edits)) };
+                assert!(
+                    export_picture(&without_edits(&original), &export_folder.join("smaller.jpg"), 1000)
+                        .is_err()
+                );
+                assert!(export_picture(&picture_with_edits, &export_folder.join("edited.png"), 0).is_err());
+                assert_eq!(std::fs::read_dir(&export_folder).unwrap().count(), 0);
+                // There is room for a small one.
+                export_picture(&without_edits(&original), &export_folder.join("smaller.jpg"), 60).unwrap();
+                assert_eq!(std::fs::read_dir(&export_folder).unwrap().count(), 1);
+            },
+        );
     }
 
     /// Pixels that are fully see-through can still hold a colour. It mustn't show in a copy: a JPEG has white

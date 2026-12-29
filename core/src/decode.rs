@@ -128,7 +128,7 @@ impl DecodeMemory {
     }
 
     fn lock_queue(&self) -> std::sync::MutexGuard<'_, MemoryQueue> {
-        crate::fsx::lock(&self.queue)
+        crate::fsx::lock_mutex(&self.queue)
     }
 
     /// Waits until this request is first in the queue and `bytes` are free, and reserves them.
@@ -750,7 +750,7 @@ pub(crate) mod tests {
     fn a_huge_colour_profile_isnt_unpacked() {
         // (In a process of its own, so that only its memory is measured. Its files may be any size.)
         let test_name = "decode::tests::a_huge_colour_profile_isnt_unpacked";
-        crate::testutil::with_room_for(u64::MAX, test_name, || {
+        crate::testutil::run_with_file_size_limit(u64::MAX, test_name, || {
             let temp_dir = TempDir::new("profile-memory");
             let path = temp_dir.path().join("a.png");
             write_png_with_profile(&path, 200 * MIB as usize, None);

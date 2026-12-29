@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use tiph::watch::{Failures, LONGEST_SETTLE, LOOK_AGAIN, SETTLE, Watched};
+use tiph::watch::{FOLDER_CHECK_INTERVAL, Failures, FolderWatcher, MAX_SCAN_DELAY, SCAN_DELAY};
 
 use crate::library;
 
@@ -43,9 +43,9 @@ pub struct Scanner {
 const BACKUP_CHECK_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// Watches the library's folders, and the pictures outside them.
-fn update_watched(watched: &mut Watched, conn: &rusqlite::Connection) {
+fn update_watched_folders(folder_watcher: &mut FolderWatcher, conn: &rusqlite::Connection) {
     let roots = library::roots(conn).unwrap_or_default().into_iter().collect();
-    watched.set(roots, library::outside_pictures(conn).unwrap_or_default());
+    folder_watcher.set_watched(roots, library::outside_pictures(conn).unwrap_or_default());
 }
 
 impl Scanner {
@@ -84,10 +84,10 @@ impl Scanner {
                 }
                 // Changes in the folders become scans of the folders they happened in.
                 let watcher_sender = scan_sender.clone();
-                let mut watched = Watched::start(move |forced_folders| {
+                let mut folder_watcher = FolderWatcher::start(move |forced_folders| {
                     let _ = watcher_sender.send(ScannerCommand::Scan { is_full: false, forced_folders });
                 });
-                update_watched(&mut watched, &conn);
+                update_watched_folders(&mut folder_watcher, &conn);
                 let mut pending_scan: Option<(bool, HashSet<PathBuf>)> = Some((false, HashSet::new()));
                 let mut failures = Failures::default();
                 // Since when there is something to scan.
@@ -126,20 +126,22 @@ impl Scanner {
                         }
                     } else if pending_scan.is_some() {
                         let waited = waiting_since.get_or_insert_with(Instant::now).elapsed();
-                        let settle_time = SETTLE.min(LONGEST_SETTLE.saturating_sub(waited));
-                        match command_receiver.recv_timeout(failures.time_left().unwrap_or(settle_time)) {
+                        let settle_time = SCAN_DELAY.min(MAX_SCAN_DELAY.saturating_sub(waited));
+                        match command_receiver
+                            .recv_timeout(failures.time_to_next_try().unwrap_or(settle_time))
+                        {
                             Ok(command) => Some(command),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
-                    } else if !watched.away().is_empty() {
+                    } else if !folder_watcher.away().is_empty() {
                         // A folder is away. Its disk may be plugged in at any time, and no event
                         // says so: look now and then.
-                        match command_receiver.recv_timeout(LOOK_AGAIN) {
+                        match command_receiver.recv_timeout(FOLDER_CHECK_INTERVAL) {
                             Ok(command) => Some(command),
                             Err(mpsc::RecvTimeoutError::Timeout) => {
-                                if watched.is_one_back() {
-                                    update_watched(&mut watched, &conn);
+                                if folder_watcher.is_one_back() {
+                                    update_watched_folders(&mut folder_watcher, &conn);
                                     pending_scan = Some((false, HashSet::new()));
                                 }
                                 continue;
@@ -158,7 +160,7 @@ impl Scanner {
                     match command {
                         Some(ScannerCommand::LibraryReplaced) => {
                             is_damaged = false;
-                            update_watched(&mut watched, &conn);
+                            update_watched_folders(&mut folder_watcher, &conn);
                             pending_scan = Some((true, HashSet::new()));
                             failures = Failures::default();
                         }
@@ -168,13 +170,13 @@ impl Scanner {
                             let scan = pending_scan.get_or_insert_with(|| (false, HashSet::new()));
                             scan.0 |= is_full;
                             scan.1.extend(forced_folders);
-                            failures.folders_changed();
+                            failures.bring_retry_forward();
                         }
                         Some(ScannerCommand::AddRoot(path)) => {
                             if let Err(e) = library::add_root(&conn, &path) {
                                 let _ = event_sender.send_blocking(ScannerEvent::Error(e.to_string()));
                             }
-                            update_watched(&mut watched, &conn);
+                            update_watched_folders(&mut folder_watcher, &conn);
                             let _ = event_sender.send_blocking(ScannerEvent::LibraryChanged);
                             pending_scan.get_or_insert_with(|| (false, HashSet::new()));
                             failures = Failures::default();
@@ -183,13 +185,13 @@ impl Scanner {
                             if let Err(e) = library::remove_root(&conn, &path) {
                                 let _ = event_sender.send_blocking(ScannerEvent::Error(e.to_string()));
                             }
-                            update_watched(&mut watched, &conn);
+                            update_watched_folders(&mut folder_watcher, &conn);
                             let _ = event_sender.send_blocking(ScannerEvent::LibraryChanged);
                             failures = Failures::default();
                         }
                         None => {
                             let (is_full, forced_folders) = pending_scan.take().unwrap_or_default();
-                            update_watched(&mut watched, &conn);
+                            update_watched_folders(&mut folder_watcher, &conn);
                             let _ = event_sender.send_blocking(ScannerEvent::Scanning(true));
                             let start = std::time::Instant::now();
                             let mut report = library::ScanReport::default();
@@ -212,7 +214,7 @@ impl Scanner {
                                     failures = Failures::default();
                                     // A picture outside the library's folders was found elsewhere.
                                     if report.moved > 0 {
-                                        update_watched(&mut watched, &conn);
+                                        update_watched_folders(&mut folder_watcher, &conn);
                                     }
                                 }
                                 Err(e) if library::backup::is_damage(&e) => {
@@ -247,7 +249,7 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use std::path::Path;
-    use tiph::watch::TRY_AGAIN;
+    use tiph::watch::RETRY_DELAY;
 
     /// The pictures come first, then something goes wrong: the window is told of them, with the offer
     /// to repair a name. The next scan finds nothing new.
@@ -313,13 +315,13 @@ mod tests {
         let starts: Vec<Instant> = (0..4).map(|_| next_scan()).collect();
         let waits: Vec<Duration> = starts.windows(2).map(|pair| pair[1] - pair[0]).collect();
         for (wait, times) in waits.iter().zip([1, 2, 4]) {
-            assert!(*wait >= TRY_AGAIN * times, "{waits:?}");
+            assert!(*wait >= RETRY_DELAY * times, "{waits:?}");
         }
         // The next wait would be 8 times as long.
         scanner.send(ScannerCommand::AddRoot(root));
         let (asked_at, started_at) = (Instant::now(), next_scan());
-        assert!(started_at - asked_at < SETTLE + TRY_AGAIN * 2, "{:?}", started_at - asked_at);
-        assert!(next_scan() - started_at < TRY_AGAIN * 4, "from the beginning again");
+        assert!(started_at - asked_at < SCAN_DELAY + RETRY_DELAY * 2, "{:?}", started_at - asked_at);
+        assert!(next_scan() - started_at < RETRY_DELAY * 4, "from the beginning again");
         assert_eq!(error_count, 2, "said once, and once after that");
     }
 
@@ -349,7 +351,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
             }
         };
-        std::thread::sleep(SETTLE * 2); // scanned while it is away
+        std::thread::sleep(SCAN_DELAY * 2); // scanned while it is away
         std::fs::rename(&away, &root).unwrap();
         wait_until_shown(&root.join("a.png"));
         save_picture(&root.join("b.png"), 2);
@@ -359,7 +361,7 @@ mod tests {
         let empty_folder = temp_dir.path().join("Empty");
         std::fs::create_dir(&empty_folder).unwrap();
         scanner.send(ScannerCommand::AddRoot(empty_folder.clone()));
-        std::thread::sleep(SETTLE * 2);
+        std::thread::sleep(SCAN_DELAY * 2);
         save_picture(&empty_folder.join("c.png"), 3);
         wait_until_shown(&empty_folder.join("c.png"));
         // The day's backup came by itself, after the first scan.
@@ -401,14 +403,14 @@ mod tests {
         let conn = library::open(&library_file).unwrap();
         library::add_root(&conn, &root).unwrap();
         let (_scanner, _events) = Scanner::start(library_file);
-        std::thread::sleep(SETTLE * 2);
+        std::thread::sleep(SCAN_DELAY * 2);
         image::RgbImage::new(8, 8).save(root.join("a.png")).unwrap();
         let mut film = std::fs::File::create(root.join("film.mkv")).unwrap();
         let start = Instant::now();
         while !library::is_in_library(&conn, &root.join("a.png")).unwrap() {
             assert!(start.elapsed() < Duration::from_secs(10), "it doesn't show");
             std::io::Write::write_all(&mut film, b"more").unwrap();
-            std::thread::sleep(SETTLE / 8);
+            std::thread::sleep(SCAN_DELAY / 8);
         }
     }
 }

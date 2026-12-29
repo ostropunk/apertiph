@@ -32,7 +32,7 @@ struct SidecarWriteResult {
 fn write_sidecars_blocking(conn: &Connection, sidecars: DueSidecars) -> SidecarWriteResult {
     let mut result = SidecarWriteResult::default();
     for (picture_id, kind) in sidecars {
-        let _file_guard = fsx::change_files();
+        let _file_guard = fsx::lock_file_changes();
         let write_result = match library::path_and_marks(conn, picture_id) {
             Ok(Some((path, marks))) if path.is_file() => write_sidecar(conn, &path, &marks, kind),
             Ok(Some(_)) => {
@@ -171,7 +171,7 @@ mod tests {
             SidecarKind::Marks,
         );
 
-        let file_guard = fsx::change_files();
+        let file_guard = fsx::lock_file_changes();
         let (thread_library_path, thread_sidecars) = (library_path.clone(), sidecars.clone());
         let writer_thread = std::thread::spawn(move || {
             write_sidecars_blocking(&library::open(&thread_library_path).unwrap(), thread_sidecars)

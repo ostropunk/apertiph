@@ -12,7 +12,7 @@ use libheif_rs::{
 };
 use moxcms::ColorProfile;
 
-pub use tiph::testing::with_room_for;
+pub use tiph::testing::run_with_file_size_limit;
 
 /// A fresh folder for a test, removed again when dropped. Most tests make it first, so it also tells the
 /// package `tiph` which program this is, as `main` does.

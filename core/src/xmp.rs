@@ -32,7 +32,7 @@ const XMP_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/";
 const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 
 /// Writes the rating and tags into the picture's sidecar. For a picture with neither, no sidecar is made,
-/// and one that is there loses its old rating and tags. (The caller holds [`crate::fsx::change_files`].)
+/// and one that is there loses its old rating and tags. (The caller holds [`crate::fsx::lock_file_changes`].)
 pub fn update_sidecar(picture: &Path, rating: u8, tags: &[String]) -> std::io::Result<()> {
     let path = sidecar_path(picture);
     let old_xml = match std::fs::read_to_string(&path) {

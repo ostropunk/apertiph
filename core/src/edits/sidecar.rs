@@ -28,7 +28,7 @@ pub fn sidecar_path(picture: &Path) -> PathBuf {
 
 /// Writes the picture's edits to a file next to it. None: it has no edits, and the file that Apertiph
 /// wrote there is removed. An error if there are edits to write, and a file is there that isn't as
-/// Apertiph wrote it. (The caller holds [`fsx::change_files`].)
+/// Apertiph wrote it. (The caller holds [`fsx::lock_file_changes`].)
 pub fn update_sidecar(picture: &Path, edits: Option<&SavedEdits>) -> io::Result<()> {
     let path = sidecar_path(picture);
     let old_bytes = match std::fs::read(&path) {
@@ -51,7 +51,7 @@ pub fn update_sidecar(picture: &Path, edits: Option<&SavedEdits>) -> io::Result<
 /// Call this once a picture and its sidecar have a new name: the link in the sidecar gets the
 /// picture's new name. A sidecar that was changed since Apertiph wrote it stays as it is.
 pub fn relink_sidecar(picture: &Path) -> io::Result<()> {
-    let _change_lock = fsx::change_files();
+    let _change_lock = fsx::lock_file_changes();
     let old_bytes = std::fs::read(sidecar_path(picture))?;
     unchanged_drawing(&old_bytes).map_or(Ok(()), |svg| write_linked_drawing(picture, svg, Some(&old_bytes)))
 }

@@ -153,7 +153,7 @@ fn make_albums_point_to_pictures(tx: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Version 4: `added` is when the file came to the computer (`arrived_of`), not when Apertiph first
+/// Version 4: `added` is when the file came to the computer (`arrival_secs`), not when Apertiph first
 /// saw it: pictures from a folder added to the library aren't all "Recently Added".
 fn set_added_from_arrival(conn: &Connection) -> rusqlite::Result<()> {
     let pictures: Vec<(i64, String)> = {
@@ -164,7 +164,7 @@ fn set_added_from_arrival(conn: &Connection) -> rusqlite::Result<()> {
         if let Ok(metadata) = std::fs::metadata(&path) {
             conn.execute(
                 "UPDATE pictures SET added = MIN(COALESCE(added, ?2), ?2) WHERE id = ?1",
-                rusqlite::params![id, super::arrived_of(&metadata)],
+                rusqlite::params![id, super::arrival_secs(&metadata)],
             )?;
         }
     }

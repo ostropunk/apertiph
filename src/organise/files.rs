@@ -261,7 +261,7 @@ pub(super) async fn trash_picture(picture: PathBuf) -> Result<Vec<PathBuf>, Stri
 }
 
 fn trash_picture_blocking(picture: PathBuf) -> Result<Vec<PathBuf>, String> {
-    let _file_guard = fsx::change_files();
+    let _file_guard = fsx::lock_file_changes();
     let move_to_trash = |path: &Path| gio::File::for_path(path).trash(gio::Cancellable::NONE);
     let sidecars = sidecars::existing_sidecars(&picture);
     move_to_trash(&picture).map_err(|e| e.to_string())?;

@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
 use super::albums::{ALBUM_NAME_SEPARATOR, album_and_sub_albums_sql};
 use super::scan::WHOLE_HASH_SEPARATOR;
-use super::{MAX_REWRITE_GAP_SECS, begin, now, path_as_text};
+use super::{MAX_REWRITE_GAP_SECS, begin_transaction, now, path_as_text};
 
 /// The id of the library's entry for a picture, if it has one.
 pub(super) fn picture_id(conn: &Connection, path: &Path) -> rusqlite::Result<Option<i64>> {
@@ -86,7 +86,7 @@ fn run_for_each_picture(
     sql: &str,
     args: &[&dyn ToSql],
 ) -> rusqlite::Result<usize> {
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let ids = picture_ids(&tx, paths)?;
     {
         let mut statement = tx.prepare_cached(sql)?;
@@ -126,7 +126,7 @@ pub fn clean_name(name: &str) -> Option<String> {
 
 pub fn add_tag(conn: &Connection, paths: &[PathBuf], name: &str) -> rusqlite::Result<usize> {
     let Some(name) = clean_name(name) else { return Ok(0) };
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let ids = picture_ids(&tx, paths)?;
     if ids.is_empty() {
         return Ok(0); // A tag that no picture has isn't made.
@@ -255,7 +255,7 @@ pub fn add_to_album_and_list_added(
     album: i64,
     paths: &[PathBuf],
 ) -> rusqlite::Result<Vec<PathBuf>> {
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let added_paths = append_to_album(&tx, album, paths)?;
     tx.commit()?;
     Ok(added_paths)
@@ -335,7 +335,7 @@ pub fn put_back_in_albums(
     fallback_album: i64,
     memberships: &[AlbumMembership],
 ) -> rusqlite::Result<()> {
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     {
         // (A missing picture may have been forgotten since. Then nothing is stood in for.)
         let mut statement = tx.prepare_cached(
@@ -570,7 +570,7 @@ pub fn last_known_path(path: &Path) -> &Path {
 pub fn record_move(conn: &Connection, from: &Path, to: &Path) -> rusqlite::Result<()> {
     let folder = to.parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
     let is_outside = !super::is_in_scanned_folder(&super::roots(conn)?, to);
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     // (If a scan came first, the entry has the new path already.)
     let Some(id) = picture_id(&tx, from)?.filter(|_| from != to) else { return Ok(()) };
     let stays_in_library: bool = tx.query_row(

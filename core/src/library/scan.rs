@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{KEEP_MISSING_SECS, MAX_REWRITE_GAP_SECS, begin, marks, mtime_of, now, path_as_text};
+use super::{KEEP_MISSING_SECS, MAX_REWRITE_GAP_SECS, begin_transaction, marks, mtime_of, now, path_as_text};
 use crate::folder;
 
 pub fn roots(conn: &Connection) -> rusqlite::Result<Vec<PathBuf>> {
@@ -59,7 +59,7 @@ pub fn add_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
 /// pictures outside the library's folders.
 pub fn remove_root(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     let Some(path_text) = path_as_text(path) else { return Ok(()) };
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let conn = &tx;
     conn.execute("DELETE FROM roots WHERE path = ?1", [path_text])?;
     let other_roots = roots(conn)?;
@@ -195,7 +195,7 @@ impl FoundFile {
             folder: path_as_text(path.parent()?)?.to_string(),
             size: metadata.len(),
             mtime: mtime_of(&metadata),
-            arrived_at: super::arrived_of(&metadata),
+            arrived_at: super::arrival_secs(&metadata),
             path,
             is_outside,
         })
@@ -420,7 +420,7 @@ fn look_then_lock<T>(
         let look_result = look()?;
         look_count += 1;
         let lock_asked_at = Instant::now();
-        let tx = begin(conn)?;
+        let tx = begin_transaction(conn)?;
         let is_fresh = lock_asked_at.elapsed() < MAX_LOCK_WAIT && data_version()? == version_before;
         if is_fresh || look_count == MAX_LOOKS {
             return Ok((tx, look_result));

@@ -191,7 +191,7 @@ fn write_thumbnail(path: &Path, thumbnail: &RgbaImage, uri: &str, mtime: u64) ->
         writer.write_image_data(thumbnail.as_raw()).map_err(std::io::Error::other)?;
         writer.finish().map_err(std::io::Error::other)?;
     }
-    crate::fsx::write_atomic_as(path, &png_bytes, 0o600)
+    crate::fsx::write_atomic_with_mode(path, &png_bytes, 0o600)
 }
 
 #[cfg(test)]

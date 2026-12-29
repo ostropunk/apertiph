@@ -13,7 +13,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use super::marks::{copy_marks, has_marks_sql, last_known_path, picture_id};
 use super::scan::{FoundFile, ReadPicture, scan_with, write_outside_pictures};
-use super::{begin, is_in_library, path_as_text, roots};
+use super::{begin_transaction, is_in_library, path_as_text, roots};
 use crate::folder;
 
 /// Whether scans reach a file at `path`: it is in one of the library's folders (`roots`), and not in a hidden
@@ -102,7 +102,7 @@ fn make_entries_once<'c>(conn: &'c Connection, paths: &[PathBuf]) -> rusqlite::R
         }
     }
     if new_paths.is_empty() {
-        return begin(conn);
+        return begin_transaction(conn);
     }
     let roots = roots(conn)?;
     let folders: HashSet<PathBuf> = new_paths
@@ -215,7 +215,7 @@ pub(super) fn let_copies_stand_in(conn: &Connection) -> rusqlite::Result<usize> 
     for (original, path, copy) in originals_and_copies {
         let may_still_exist = Path::new(&path).parent().is_some_and(super::is_away);
         if !replaced_originals.contains(&original) && !may_still_exist {
-            let tx = begin(conn)?;
+            let tx = begin_transaction(conn)?;
             let is_copy_marked = is_marked(&tx, copy)?;
             // (If the copy is already in the album, the missing one keeps its place, which doesn't show.)
             tx.execute(
@@ -245,7 +245,7 @@ pub(super) fn put_originals_back_in_albums(conn: &Connection) -> rusqlite::Resul
     {
         return Ok(0);
     }
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let restored_count = tx.execute(
         &format!(
             "UPDATE OR IGNORE album_pictures SET picture = stands_in_for, stands_in_for = NULL WHERE {ORIGINAL_IS_BACK_SQL}"
@@ -405,7 +405,7 @@ pub fn relink_missing_picture(
 
 pub fn undo_replacement(conn: &Connection, replacement: &Replacement) -> rusqlite::Result<()> {
     let Some(change) = &replacement.0 else { return Ok(()) };
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     change.undo(&tx)?;
     tx.commit()
 }

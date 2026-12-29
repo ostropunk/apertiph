@@ -87,12 +87,12 @@ impl ThumbnailLoader {
                     loop {
                         let ThumbnailRequest { path, edits, .. } = {
                             let (requests_lock, request_added) = &*queue;
-                            let mut requests = apertiph_core::fsx::lock(requests_lock);
+                            let mut requests = apertiph_core::fsx::lock_mutex(requests_lock);
                             loop {
                                 // Drop the requests that no cell needs any more (scrolled past, another
                                 // folder).
                                 {
-                                    let wanted_paths = apertiph_core::fsx::lock(&wanted_paths);
+                                    let wanted_paths = apertiph_core::fsx::lock_mutex(&wanted_paths);
                                     requests.retain(|request| wanted_paths.contains(&request.path));
                                 }
                                 if let Some(i) = next_request_index(
@@ -104,7 +104,7 @@ impl ThumbnailLoader {
                                 requests = request_added.wait(requests).unwrap_or_else(|e| e.into_inner());
                             }
                         };
-                        if !apertiph_core::fsx::lock(&wanted_paths).contains(&path) {
+                        if !apertiph_core::fsx::lock_mutex(&wanted_paths).contains(&path) {
                             continue;
                         }
                         // A fault in reading one picture doesn't take the thread with it.
@@ -128,9 +128,9 @@ impl ThumbnailLoader {
 
     /// Asks for a thumbnail of the picture at `position` in the grid, with these edits.
     pub(super) fn request(&self, path: &Path, position: u32, edits: PictureEdits) {
-        let is_newly_wanted = apertiph_core::fsx::lock(&self.wanted_paths).insert(path.to_path_buf());
+        let is_newly_wanted = apertiph_core::fsx::lock_mutex(&self.wanted_paths).insert(path.to_path_buf());
         let (requests_lock, request_added) = &*self.queue;
-        let mut requests = apertiph_core::fsx::lock(requests_lock);
+        let mut requests = apertiph_core::fsx::lock_mutex(requests_lock);
         let request = ThumbnailRequest { path: path.to_path_buf(), position, edits };
         match requests.iter_mut().find(|request| request.path == path) {
             Some(waiting_request) => *waiting_request = request,
@@ -147,7 +147,7 @@ impl ThumbnailLoader {
 
     /// The thumbnail is made, or its picture isn't in sight any more.
     pub(super) fn remove_request(&self, path: &Path) {
-        apertiph_core::fsx::lock(&self.wanted_paths).remove(path);
+        apertiph_core::fsx::lock_mutex(&self.wanted_paths).remove(path);
     }
 }
 

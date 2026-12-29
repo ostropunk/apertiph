@@ -146,7 +146,7 @@ fn ask_nominatim(lat: f64, lon: f64) -> Option<PlaceName> {
         pause: Option<Duration>,
     }
     static LAST_QUESTION: Mutex<Option<LastQuestion>> = Mutex::new(None);
-    let mut last_question = crate::fsx::lock(&LAST_QUESTION);
+    let mut last_question = crate::fsx::lock_mutex(&LAST_QUESTION);
     if let Some(LastQuestion { asked_at, pause }) = &*last_question {
         if pause.is_some_and(|pause| asked_at.elapsed() < pause) {
             return None;

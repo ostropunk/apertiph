@@ -14,6 +14,8 @@ used, can say what it is or does.**
   counter, `e` for an error, `conn` for the open library.
 - **What it is for, not how it works.** No metaphors.
 
+A test, `no_name_in_the_code_is_vague`, refuses names that are only a vague word, such as `what`, `done` or `gone`.
+
 ## One thing, one word
 
 | For | The word |

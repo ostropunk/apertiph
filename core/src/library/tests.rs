@@ -314,7 +314,7 @@ fn two_open_an_old_library_at_once() {
             });
             let conn = open(&library_file).unwrap();
             backup::check(&conn).unwrap();
-            assert!(TABLES.age(&conn) == Ok(tiph::library::Age::Current));
+            assert!(TABLES.schema_age(&conn) == Ok(tiph::library::SchemaAge::Current));
             let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
             assert_eq!(count("SELECT COUNT(*) FROM pictures"), i64::from(version > 0));
             assert_eq!(count("SELECT COUNT(*) FROM albums"), i64::from(version > 1));
@@ -386,7 +386,7 @@ fn added_is_when_the_file_arrived() {
     let temp_dir = TempDir::new("lib-arrived");
     let picture = temp_dir.path().join("a.png");
     std::fs::write(&picture, b"x").unwrap();
-    let arrived = super::arrived_of(&std::fs::metadata(&picture).unwrap());
+    let arrived = super::arrival_secs(&std::fs::metadata(&picture).unwrap());
     assert!(arrived <= now());
     let library_file = temp_dir.path().join("v3.db");
     {

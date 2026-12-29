@@ -9,8 +9,8 @@ fn the_texts_and_the_code_agree() {
         .filter(|text_key| !text_key.is_empty());
     let checks = tiph::testing::texts::Checks {
         app: &apertiph_core::APP,
-        code: &[&format!("{folder}/src"), &format!("{folder}/core/src")],
-        keys_made: &[
+        code_folders: &[&format!("{folder}/src"), &format!("{folder}/core/src")],
+        key_starts: &[
             "rotate.right_",
             "rotate.left_",
             "rotate.half_",
@@ -21,4 +21,11 @@ fn the_texts_and_the_code_agree() {
         other_keys: text_keys.map(str::to_string).collect(),
     };
     checks.run();
+}
+
+/// Somebody who sees only the name can tell what it is: see docs/names.md.
+#[test]
+fn no_name_in_the_code_is_vague() {
+    let folder = env!("CARGO_MANIFEST_DIR");
+    tiph::testing::names::refuse_vague_names(&[&format!("{folder}/src"), &format!("{folder}/core/src")]);
 }

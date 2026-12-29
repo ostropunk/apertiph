@@ -61,7 +61,7 @@ pub fn can_turn(path: &Path) -> bool {
 
 /// Turns the picture at `path` clockwise by `quarter_turns` (3: one to the left).
 pub fn turn_file(path: &Path, quarter_turns: u32) -> Result<TurnMethod, Error> {
-    let _change_lock = crate::fsx::change_files();
+    let _change_lock = crate::fsx::lock_file_changes();
     let path = fs::canonicalize(path)?; // a link: turn the picture it points to, keep the link
     if crate::heif::format_name(&path).is_some() || crate::raw::is_raw(&path) {
         return Err(Error::Unsupported(
@@ -88,7 +88,7 @@ pub fn turn_file(path: &Path, quarter_turns: u32) -> Result<TurnMethod, Error> {
     };
     if let Some(mut turned_data) = turned_data {
         turned_data.extend(data_after_picture(format, &data));
-        crate::fsx::write_changed(&path, &turned_data, &metadata_before)?;
+        crate::fsx::write_if_unchanged(&path, &turned_data, &metadata_before)?;
     }
     Ok(method)
 }

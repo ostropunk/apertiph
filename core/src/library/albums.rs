@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 #[cfg(any(test, feature = "testing"))]
 use super::TagOrAlbum;
 use super::marks::{give_copy_its_own_place, is_shown_in_album_sql};
-use super::{begin, clean_name, now};
+use super::{begin_transaction, clean_name, now};
 
 /// An album in the sidebar's tree.
 #[derive(Clone, Debug, PartialEq)]
@@ -266,7 +266,7 @@ pub enum MoveAlbumResult {
 
 /// Puts an album into another, or among the outermost (None).
 pub fn move_album(conn: &Connection, id: i64, parent: Option<i64>) -> rusqlite::Result<MoveAlbumResult> {
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let Some((name, _)) = album_and_parent(&tx, id)? else { return Ok(MoveAlbumResult::Impossible) };
     if let Some(parent) = parent {
         let sql = format!("SELECT 1 FROM albums WHERE id = ?2 AND id NOT IN {}", album_and_sub_albums_sql(1));
@@ -303,7 +303,7 @@ pub fn rename_album(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<
 /// Deletes an album and its sub-albums. If it was in another album, that one gets all their pictures: first
 /// the album's own, then each sub-album's, in the order of the sidebar.
 pub fn delete_album(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    let tx = begin(conn)?;
+    let tx = begin_transaction(conn)?;
     let Some((_, parent)) = album_and_parent(&tx, id)? else { return Ok(()) };
     if let Some((parent, _)) = parent {
         let tree = album_tree_without_counts(&tx)?;

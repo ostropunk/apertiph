@@ -729,7 +729,7 @@ mod tests {
             // (The file is turned back only after a while.)
             let (started_sender, started_receiver) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _file_guard = fsx::change_files();
+                let _file_guard = fsx::lock_file_changes();
                 started_sender.send(()).unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(300));
             });
@@ -882,7 +882,7 @@ mod tests {
         for file in &files {
             std::fs::write(file, "x").unwrap();
         }
-        let file_guard = fsx::change_files();
+        let file_guard = fsx::lock_file_changes();
         let picture_to_trash = picture.clone();
         let trash_thread = std::thread::spawn(move || {
             glib::MainContext::new().block_on(super::files::trash_picture(picture_to_trash))
