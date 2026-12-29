@@ -107,7 +107,7 @@ fn pictures_below_and_previews() {
 
 #[test]
 fn removed_then_moved_keeps_the_record() {
-    let (_temp_dir, mut conn, root) = setup("lib-move");
+    let (temp_dir, mut conn, root) = setup("lib-move");
     save_picture(&root.join("a/one.png"), 1);
     save_picture(&root.join("a/two.png"), 2);
     scan(&mut conn, false).unwrap();
@@ -127,8 +127,9 @@ fn removed_then_moved_keeps_the_record() {
     assert_eq!(new_id, id);
     assert_eq!(missing, None);
 
-    // Deleted: remembered as missing, not shown.
-    std::fs::remove_file(root.join("a/two.png")).unwrap();
+    // Gone: remembered as missing, not shown.
+    let place_outside = temp_dir.path().join("two.png");
+    std::fs::rename(root.join("a/two.png"), &place_outside).unwrap();
     let report = scan(&mut conn, true).unwrap();
     assert_eq!(report.missing, 1);
     assert_eq!(picture_names(&conn, None), ["first.png"]);
@@ -138,7 +139,7 @@ fn removed_then_moved_keeps_the_record() {
     // Back again: the same record.
     let id: i64 =
         conn.query_row("SELECT id FROM pictures WHERE path LIKE '%two.png'", [], |row| row.get(0)).unwrap();
-    save_picture(&root.join("a/two.png"), 2);
+    std::fs::rename(&place_outside, root.join("a/two.png")).unwrap();
     let report = scan(&mut conn, true).unwrap();
     assert_eq!(report.added, 1);
     let new_id: i64 =
